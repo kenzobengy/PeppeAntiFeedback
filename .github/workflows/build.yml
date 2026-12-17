@@ -70,17 +70,23 @@ jobs:
             pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.antifeedback \
                      --version "$VER" --install-location / component.pkg
             productbuild --package component.pkg PeppeAntiFeedback_V${VER}_Mac.pkg
+            # file separati, solo da archiviare
+            (cd "$ROOT/Library/Audio/Plug-Ins/VST3" && zip -qry "$GITHUB_WORKSPACE/PeppeAntiFeedback_V${VER}_Mac_file_separati.zip" PeppeAntiFeedback.vst3)
+            (cd "$ROOT/Library/Audio/Plug-Ins/Components" && zip -qry "$GITHUB_WORKSPACE/PeppeAntiFeedback_V${VER}_Mac_file_separati.zip" PeppeAntiFeedback.component)
+            (cd "$ROOT/Applications" && zip -qry "$GITHUB_WORKSPACE/PeppeAntiFeedback_V${VER}_Mac_file_separati.zip" PeppeAntiFeedback.app)
           else
             mkdir -p pkg
             cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" pkg/
             cp "$OUT/Standalone/PeppeAntiFeedback.exe" pkg/
-            (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows.zip . > /dev/null)
+            (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows_file_separati.zip . > /dev/null)
+            choco install innosetup -y --no-progress > /dev/null || true
+            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DVer=${VER}" installer.iss
           fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: PeppeAntiFeedback_V*_${{ matrix.name }}.*
+          path: PeppeAntiFeedback_V*_${{ matrix.name }}*
 
   release:
     needs: build
@@ -101,3 +107,4 @@ jobs:
           files: |
             dist/*.zip
             dist/*.pkg
+            dist/*.exe
