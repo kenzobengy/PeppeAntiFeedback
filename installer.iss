@@ -1,13 +1,13 @@
 ; Installer Windows di Peppe AntiFeedback (Inno Setup)
-#ifndef Ver
-  #define Ver "0"
+#ifndef PafVer
+  #define PafVer "0"
 #endif
 
 [Setup]
 AppId={{6C1E8A52-4F3B-4C7A-9E1D-50A1F0B7C9E1}
 AppName=Peppe AntiFeedback
-AppVersion={#Ver}
-AppVerName=Peppe AntiFeedback V{#Ver}
+AppVersion={#PafVer}
+AppVerName=Peppe AntiFeedback V{#PafVer}
 AppPublisher=Peppe
 DefaultDirName={autopf}\PeppeAntiFeedback
 DisableProgramGroupPage=yes
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 OutputDir=.
-OutputBaseFilename=PeppeAntiFeedback_V{#Ver}_Windows_Setup
+OutputBaseFilename=PeppeAntiFeedback_V{#PafVer}_Windows_Setup
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes

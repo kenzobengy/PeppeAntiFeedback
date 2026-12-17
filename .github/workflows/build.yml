@@ -80,7 +80,7 @@ jobs:
             cp "$OUT/Standalone/PeppeAntiFeedback.exe" pkg/
             (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows_file_separati.zip . > /dev/null)
             choco install innosetup -y --no-progress > /dev/null || true
-            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DVer=${VER}" installer.iss
+            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" installer.iss
           fi
 
       - uses: actions/upload-artifact@v4
