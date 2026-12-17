@@ -1,0 +1,190 @@
+#pragma once
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
+#include <vector>
+#include <array>
+
+// Origine di un notch fisso nel profilo
+enum class NotchSource { Auto = 0, Manuale = 1, Live = 2 };
+
+struct NotchInfo
+{
+    float freq = 1000.0f;
+    float depthDb = -6.0f;
+    float q = 14.4f;           // circa 1/10 di ottava
+    NotchSource source = NotchSource::Live;
+    int count = 1;
+};
+
+struct LearnedFreq
+{
+    float freq = 0.0f;
+    int count = 0;
+    float depthDb = -6.0f;
+};
+
+struct LiveParams
+{
+    float sensitivity = 50.0f;  // 0..100
+    float confirmMs   = 120.0f;
+    float maxDepthDb  = -12.0f;
+    int   numLive     = 6;
+    float releaseSec  = 15.0f;  // >= 61 = mai
+    bool  learn       = true;
+    bool  enabled     = true;
+};
+
+struct CalParams
+{
+    int   notchLimit   = 8;
+    float ceilingDb    = -6.0f;
+    float testLevelDb  = -30.0f;
+    float maxRampDb    = 12.0f;
+};
+
+enum class EngineMode { Live, CalManual, CalAuto };
+enum class AutoPhase  { Idle, Silence, Noise, Ramp, Done };
+
+struct EngineStatus
+{
+    EngineMode mode = EngineMode::Live;
+    AutoPhase  phase = AutoPhase::Idle;
+    float phaseProgress = 0.0f;
+    int   fixedCount = 0;
+    int   dynamicCount = 0;
+    int   calNotchLimit = 8;
+    bool  warnLimit = false;
+    bool  warnClip = false;
+    bool  ready = false;
+    float marginDb = 0.0f;
+    float rampGainDb = 0.0f;
+    float inputDb = -100.0f;
+    int   candidates = 0;       // candidati trovati dalla misura con rumore rosa
+    int   learnedRecurrent = 0;
+    bool  autoFinished = false;
+};
+
+class Engine
+{
+public:
+    static constexpr int maxNotches = 32;
+    static constexpr int maxFixed = 16;
+    static constexpr int specPoints = 200;
+    static constexpr int learnRecurrentCount = 3;
+
+    Engine();
+    void prepare (double sampleRate);
+    void reset();
+    void process (float* data, int numSamples);
+
+    void setLiveParams (const LiveParams& p);
+    void setCalParams  (const CalParams& p);
+
+    // Profilo
+    void setFixedNotches (const std::vector<NotchInfo>& n);
+    std::vector<NotchInfo> getFixedNotches() const;
+    void removeFixedNotch (int index);
+    void setFixedNotchDepth (int index, float depthDb);
+    std::vector<std::pair<float,float>> getDynamicNotches() const;
+
+    // Calibrazione
+    void startManual();
+    void startAuto();
+    void stopCalibration();
+
+    // Apprendimento live
+    std::vector<LearnedFreq> getLearnedRecurrent() const;
+    void clearLearned();
+
+    EngineStatus getStatus() const;
+
+    void setSpectrumEnabled (bool e) { spectrumOn.store (e); }
+    bool getSpectrum (std::array<float, specPoints>& out) const;
+    static float specPointFreq (int i);
+
+private:
+    struct RtNotch
+    {
+        bool used = false, fixed = false;
+        NotchSource source = NotchSource::Live;
+        float freq = 1000.0f, q = 14.4f;
+        float baseDb = 0.0f, extraTarget = 0.0f, extraDb = 0.0f, curDb = 0.0f;
+        double lastTrigger = 0.0;
+        int count = 0;
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        bool dirty = true;
+    };
+
+    struct Tracker
+    {
+        bool active = false;
+        float bin = 0.0f;
+        int frames = 0, misses = 0;
+        float firstMag = 0.0f, lastMag = 0.0f;
+        bool seen = false;
+    };
+
+    void updateCoeffs (RtNotch& n);
+    void runFrame();
+    void detect();
+    void onDetection (float freq);
+    void liveTrigger (float freq);
+    void calTrigger (float freq);
+    int  findNear (float freq, bool fixedOnly) const;
+    int  freeSlot() const;
+    int  countFixed() const;
+    int  countDynamic() const;
+    void addLearned (float freq, float depth);
+    void finishNoiseAnalysis();
+    float nextPink();
+    double now() const { return sampleCount / sr; }
+
+    mutable juce::SpinLock lock;
+    mutable juce::SpinLock specLock;
+
+    double sr = 48000.0;
+    double sampleCount = 0;
+    int fftOrder = 12, fftSize = 4096, hop = 512;
+    std::unique_ptr<juce::dsp::FFT> fft;
+    std::vector<float> window, fifo, noiseFifo, fftData, magDb;
+    int fifoPos = 0, hopCounter = 0;
+
+    std::array<RtNotch, maxNotches> notches;
+    std::array<Tracker, 16> trackers;
+
+    LiveParams live;
+    CalParams cal;
+    EngineMode mode = EngineMode::Live;
+    AutoPhase phase = AutoPhase::Idle;
+    double phaseStart = 0.0;
+
+    // stato calibrazione
+    bool warnLimit = false, ready = false, autoFinished = false;
+    double timeLastDetect = 0.0;
+    float levelFirstDetect = -100.0f, levelLastDetect = -100.0f, levelMax = -100.0f;
+    int calDetections = 0;
+    float rampGainDb = 0.0f;
+    double rampNextStep = 0.0, rampHoldUntil = 0.0;
+    int candidates = 0;
+    float marginDb = 0.0f;
+
+    // livelli
+    float rmsSq = 0.0f, rmsCoeff = 0.999f, inputDb = -100.0f, peakHold = 0.0f;
+    double clipUntil = 0.0;
+
+    // limiter
+    float limGain = 1.0f, limRelease = 0.9999f;
+
+    // rumore rosa
+    juce::Random rng;
+    float pk0 = 0, pk1 = 0, pk2 = 0, pinkNorm = 1.0f;
+    std::vector<double> accX, accY, accN;
+    int accFramesXY = 0, accFramesN = 0;
+
+    std::vector<LearnedFreq> learned;
+
+    std::atomic<bool> spectrumOn { true };
+    std::array<float, specPoints> spec {};
+    std::array<int, specPoints + 1> specBinEdges {};
+    bool specFresh = false;
+};

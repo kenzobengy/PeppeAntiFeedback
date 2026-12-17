@@ -1,0 +1,629 @@
+#include "PluginEditor.h"
+
+using namespace juce;
+
+namespace col
+{
+    static const Colour bg       (0xff15181d);
+    static const Colour panel    (0xff1f242b);
+    static const Colour text     (0xffe8eaed);
+    static const Colour dim      (0xff9aa3ad);
+    static const Colour accent   (0xff2fa8e0);
+    static const Colour orange   (0xffff9f1c);
+    static const Colour red      (0xffff4d4d);
+    static const Colour green    (0xff3ccf6e);
+}
+
+static String fmtFreq (float f)
+{
+    return f >= 1000.0f ? String (f / 1000.0f, 2) + " kHz" : String ((int) std::round (f)) + " Hz";
+}
+
+static String srcName (NotchSource s)
+{
+    switch (s) { case NotchSource::Auto: return "Automatica"; case NotchSource::Manuale: return "Manuale"; default: return "Live"; }
+}
+
+//==============================================================================
+PafLookAndFeel::PafLookAndFeel()
+{
+    setColour (ResizableWindow::backgroundColourId, col::bg);
+    setColour (TextButton::buttonColourId, col::panel.brighter (0.08f));
+    setColour (TextButton::buttonOnColourId, col::accent);
+    setColour (TextButton::textColourOffId, col::text);
+    setColour (TextButton::textColourOnId, Colours::white);
+    setColour (Label::textColourId, col::text);
+    setColour (Slider::thumbColourId, col::accent);
+    setColour (Slider::trackColourId, col::accent.withAlpha (0.6f));
+    setColour (Slider::backgroundColourId, col::panel.brighter (0.15f));
+    setColour (Slider::textBoxTextColourId, col::text);
+    setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+    setColour (ToggleButton::textColourId, col::text);
+    setColour (ToggleButton::tickColourId, col::accent);
+    setColour (ListBox::backgroundColourId, col::panel);
+    setColour (AlertWindow::backgroundColourId, col::panel);
+    setColour (AlertWindow::textColourId, col::text);
+    setColour (TextEditor::backgroundColourId, col::bg);
+    setColour (TextEditor::textColourId, col::text);
+}
+
+//==============================================================================
+float SpectrumView::xFor (float f) const
+{
+    return (float) getWidth() * std::log (f / 30.0f) / std::log (20000.0f / 30.0f);
+}
+
+float SpectrumView::yFor (float db) const
+{
+    return jlimit (0.0f, (float) getHeight(), (float) getHeight() * (-db / 110.0f));
+}
+
+void SpectrumView::setData (const std::array<float, Engine::specPoints>& s,
+                            std::vector<NotchInfo> f, std::vector<std::pair<float,float>> d)
+{
+    spec = s; fixed = std::move (f); dyn = std::move (d);
+    repaint();
+}
+
+void SpectrumView::resized()
+{
+    if (getWidth() <= 0 || getHeight() <= 0) return;
+    grid = Image (Image::RGB, getWidth(), getHeight(), true);
+    Graphics g (grid);
+    g.fillAll (Colour (0xff0e1013));
+    g.setFont (FontOptions (11.0f));
+    for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+    {
+        float x = xFor (f);
+        g.setColour (Colours::white.withAlpha (0.08f));
+        g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
+        g.setColour (col::dim);
+        g.drawText (f >= 1000 ? String ((int) (f / 1000)) + "k" : String ((int) f), (int) x + 2, getHeight() - 14, 40, 12, Justification::left);
+    }
+    for (int db = -20; db >= -100; db -= 20)
+    {
+        float y = yFor ((float) db);
+        g.setColour (Colours::white.withAlpha (0.06f));
+        g.drawHorizontalLine ((int) y, 0.0f, (float) getWidth());
+        g.setColour (col::dim);
+        g.drawText (String (db), 2, (int) y - 12, 40, 12, Justification::left);
+    }
+}
+
+void SpectrumView::paint (Graphics& g)
+{
+    if (grid.isValid()) g.drawImageAt (grid, 0, 0);
+
+    Path p;
+    for (int i = 0; i < Engine::specPoints; ++i)
+    {
+        float x = xFor (Engine::specPointFreq (i)), y = yFor (spec[(size_t) i]);
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+    g.setColour (col::accent);
+    g.strokePath (p, PathStrokeType (1.5f));
+
+    g.setFont (FontOptions (11.0f));
+    for (auto& n : fixed)
+    {
+        float x = xFor (n.freq);
+        g.setColour (col::orange.withAlpha (0.8f));
+        g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight() * jlimit (0.1f, 1.0f, -n.depthDb / 18.0f));
+    }
+    for (auto& d : dyn)
+    {
+        float x = xFor (d.first);
+        g.setColour (col::red);
+        g.fillRect (x - 1.5f, 0.0f, 3.0f, (float) getHeight() * jlimit (0.05f, 1.0f, -d.second / 18.0f));
+    }
+    g.setColour (col::dim);
+    g.drawText ("arancio = profilo   rosso = live", getWidth() - 200, 2, 196, 14, Justification::right);
+}
+
+void LevelMeter::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (col::panel.brighter (0.1f));
+    g.fillRoundedRectangle (r, 3.0f);
+    float frac = jlimit (0.0f, 1.0f, (level + 60.0f) / 60.0f);
+    g.setColour (level > -6.0f ? col::red : level > -18.0f ? col::orange : col::green);
+    g.fillRoundedRectangle (r.withWidth (r.getWidth() * frac), 3.0f);
+}
+
+//==============================================================================
+void PafEditor::ProfileListModel::paintListBoxItem (int row, Graphics& g, int w, int h, bool sel)
+{
+    if (row < 0 || row >= items.size()) return;
+    if (sel) g.fillAll (col::accent.withAlpha (0.5f));
+    g.setColour (col::text);
+    g.setFont (FontOptions (17.0f));
+    auto t = items[row] + (items[row] == current ? "   (caricato)" : "");
+    g.drawText (t, 10, 0, w - 20, h, Justification::centredLeft);
+}
+
+void PafEditor::NotchListModel::paintListBoxItem (int row, Graphics& g, int w, int h, bool sel)
+{
+    if (row < 0 || row >= (int) items.size()) return;
+    if (sel) g.fillAll (col::accent.withAlpha (0.5f));
+    auto& n = items[(size_t) row];
+    g.setColour (col::text);
+    g.setFont (FontOptions (17.0f));
+    g.drawText (fmtFreq (n.freq), 10, 0, w / 3, h, Justification::centredLeft);
+    g.drawText (String (n.depthDb, 1) + " dB", w / 3, 0, w / 4, h, Justification::centredLeft);
+    g.setColour (col::dim);
+    g.drawText (srcName (n.source), w / 3 + w / 4, 0, w / 3, h, Justification::centredLeft);
+}
+
+//==============================================================================
+void PafEditor::setupKnob (Knob& k, Component& parent, const String& id, const String& text)
+{
+    k.label.setText (text, dontSendNotification);
+    k.label.setFont (FontOptions (16.0f));
+    k.slider.setTextBoxStyle (Slider::TextBoxRight, false, 90, 28);
+    k.slider.setSliderSnapsToMousePosition (false);
+    k.slider.setVelocityBasedMode (false);
+    parent.addAndMakeVisible (k.label);
+    parent.addAndMakeVisible (k.slider);
+    k.att = std::make_unique<SA> (proc.apvts, id, k.slider);
+}
+
+PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
+{
+    setLookAndFeel (&lnf);
+
+    title.setText (String ("Peppe AntiFeedback ") + PAF_VERSION_TEXT, dontSendNotification);
+    title.setFont (FontOptions (20.0f, Font::bold));
+    addAndMakeVisible (title);
+
+    onBtn.setClickingTogglesState (true);
+    onBtn.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
+    onAtt = std::make_unique<BA> (proc.apvts, "on", onBtn);
+    addAndMakeVisible (onBtn);
+
+    const char* tabNames[3] = { "LIVE", "CALIBRAZIONE", "PROFILI" };
+    for (int i = 0; i < 3; ++i)
+    {
+        tabBtns[i].setButtonText (tabNames[i]);
+        tabBtns[i].setRadioGroupId (100);
+        tabBtns[i].setClickingTogglesState (true);
+        tabBtns[i].onClick = [this, i] { showPage (i); };
+        addAndMakeVisible (tabBtns[i]);
+        addChildComponent (pages[i]);
+    }
+
+    profileLabel.setFont (FontOptions (16.0f));
+    profileLabel.setJustificationType (Justification::centredRight);
+    addAndMakeVisible (profileLabel);
+
+    specAtt = std::make_unique<BA> (proc.apvts, "spectrum", specToggle);
+    specToggle.onClick = [this] { resized(); };
+    addAndMakeVisible (specToggle);
+    addAndMakeVisible (meter);
+    addChildComponent (spectrum);
+
+    // ---- LIVE
+    auto& lp = pages[0];
+    const char* pn[4] = { "Morbido", "Normale", "Aggressivo", "Personalizzato" };
+    for (int i = 0; i < 4; ++i)
+    {
+        presetBtns[i].setButtonText (pn[i]);
+        presetBtns[i].onClick = [this, i] {
+            if (i < 3) proc.applyPreset (i);
+            else if (auto* prm = proc.apvts.getParameter ("preset")) prm->setValueNotifyingHost (prm->convertTo0to1 (3.0f));
+        };
+        lp.addAndMakeVisible (presetBtns[i]);
+    }
+    setupKnob (kSens, lp, "sens", String::fromUTF8 ("Sensibilit\xc3\xa0"));
+    setupKnob (kConfirm, lp, "confirm", "Tempo di conferma");
+    setupKnob (kDepth, lp, "maxdepth", String::fromUTF8 ("Profondit\xc3\xa0 max notch"));
+    setupKnob (kNum, lp, "numlive", "Numero filtri live");
+    setupKnob (kRelease, lp, "release", "Rilascio");
+    learnAtt = std::make_unique<BA> (proc.apvts, "learn", learnToggle);
+    lp.addAndMakeVisible (learnToggle);
+    for (auto* l : { &liveInfo, &learnedInfo }) { l->setFont (FontOptions (16.0f)); lp.addAndMakeVisible (*l); }
+    reviewBtn.onClick = [this] { reviewLearned(); };
+    lp.addAndMakeVisible (reviewBtn);
+
+    // ---- CALIBRAZIONE
+    auto& cp = pages[1];
+    manTitle.setText ("CALIBRAZIONE MANUALE - alza tu il gain piano piano", dontSendNotification);
+    autoTitle.setText ("CALIBRAZIONE COMPLETA - rumore rosa + aumento automatico del gain", dontSendNotification);
+    commonTitle.setText ("SICUREZZA (vale per entrambe)", dontSendNotification);
+    for (auto* l : { &manTitle, &autoTitle, &commonTitle })
+    { l->setFont (FontOptions (16.0f, Font::bold)); l->setColour (Label::textColourId, col::accent); cp.addAndMakeVisible (*l); }
+    for (auto* l : { &manStatus, &autoStatus })
+    { l->setFont (FontOptions (16.0f)); l->setJustificationType (Justification::topLeft); cp.addAndMakeVisible (*l); }
+    setupKnob (kLimit, cp, "callimit", "Limite notch");
+    setupKnob (kTest, cp, "testlevel", "Livello rumore di test");
+    setupKnob (kRamp, cp, "maxramp", "Aumento gain max");
+    setupKnob (kCeiling, cp, "ceiling", "Limiter di sicurezza");
+    manBtn.onClick = [this] {
+        if (proc.engine.getStatus().mode == EngineMode::CalManual) proc.engine.stopCalibration();
+        else proc.engine.startManual();
+    };
+    autoBtn.onClick = [this] {
+        if (proc.engine.getStatus().mode == EngineMode::CalAuto) proc.engine.stopCalibration();
+        else proc.engine.startAuto();
+    };
+    cp.addAndMakeVisible (manBtn);
+    cp.addAndMakeVisible (autoBtn);
+
+    // ---- PROFILI
+    auto& pp = pages[2];
+    profTitle.setText ("Profili salvati", dontSendNotification);
+    notchTitle.setText ("Frequenze del profilo attuale", dontSendNotification);
+    for (auto* l : { &profTitle, &notchTitle })
+    { l->setFont (FontOptions (16.0f, Font::bold)); l->setColour (Label::textColourId, col::accent); pp.addAndMakeVisible (*l); }
+    profList.setRowHeight (38);
+    notchList.setRowHeight (34);
+    pp.addAndMakeVisible (profList);
+    pp.addAndMakeVisible (notchList);
+    for (auto* b : { &bNew, &bLoad, &bSave, &bRename, &bDelete, &bImport, &bExport, &bRemoveNotch })
+        pp.addAndMakeVisible (*b);
+    notchDepth.setRange (-24.0, -1.0, 0.5);
+    notchDepth.setTextValueSuffix (" dB");
+    notchDepth.setTextBoxStyle (Slider::TextBoxRight, false, 90, 28);
+    notchDepth.setEnabled (false);
+    pp.addAndMakeVisible (notchDepth);
+
+    notchModel.onSelect = [this] {
+        int r = notchList.getSelectedRow();
+        bool ok = r >= 0 && r < (int) notchModel.items.size();
+        notchDepth.setEnabled (ok);
+        if (ok) notchDepth.setValue (notchModel.items[(size_t) r].depthDb, dontSendNotification);
+    };
+    notchDepth.onValueChange = [this] {
+        int r = notchList.getSelectedRow();
+        if (r >= 0) proc.engine.setFixedNotchDepth (r, (float) notchDepth.getValue());
+    };
+    bRemoveNotch.onClick = [this] {
+        int r = notchList.getSelectedRow();
+        if (r >= 0) { proc.engine.removeFixedNotch (r); notchList.deselectAllRows(); refreshNotches(); }
+    };
+
+    bNew.onClick = [this] {
+        askName ("Nuovo profilo", "Profilo " + Time::getCurrentTime().formatted ("%d-%m-%Y"), [this] (String n) {
+            n = ProfileManager::uniqueName (n);
+            proc.newProfile (n); refreshProfiles(); refreshNotches();
+        });
+    };
+    bLoad.onClick = [this] {
+        auto n = selectedProfile();
+        if (n.isEmpty()) { info ("Seleziona un profilo dalla lista."); return; }
+        if (! proc.loadProfile (n)) info ("Impossibile caricare il profilo.");
+        refreshProfiles(); refreshNotches();
+    };
+    bSave.onClick = [this] {
+        if (proc.hasProfile()) { proc.saveProfile(); info ("Profilo \"" + proc.getProfileName() + "\" salvato."); refreshProfiles(); }
+        else askName ("Salva profilo", "Profilo " + Time::getCurrentTime().formatted ("%d-%m-%Y"), [this] (String n) {
+            proc.saveProfileAs (ProfileManager::uniqueName (n)); refreshProfiles();
+        });
+    };
+    bRename.onClick = [this] {
+        auto n = selectedProfile();
+        if (n.isEmpty()) { info ("Seleziona un profilo dalla lista."); return; }
+        askName ("Rinomina profilo", n, [this, n] (String nn) {
+            nn = ProfileManager::sanitize (nn);
+            if (nn == n) return;
+            if (ProfileManager::fileFor (nn).exists()) { info (String::fromUTF8 ("Esiste gi\xc3\xa0 un profilo con questo nome.")); return; }
+            if (ProfileManager::rename (n, nn) && proc.getProfileName() == n) proc.setProfileNameOnly (nn);
+            refreshProfiles();
+        });
+    };
+    bDelete.onClick = [this] {
+        auto n = selectedProfile();
+        if (n.isEmpty()) { info ("Seleziona un profilo dalla lista."); return; }
+        askConfirm ("Elimina profilo", "Eliminare il profilo \"" + n + "\"?", [this, n] {
+            ProfileManager::remove (n);
+            if (proc.getProfileName() == n) proc.setProfileNameOnly ({});
+            refreshProfiles();
+        });
+    };
+    bExport.onClick = [this] {
+        auto n = selectedProfile();
+        if (n.isEmpty()) { info ("Seleziona un profilo dalla lista."); return; }
+        chooser = std::make_unique<FileChooser> ("Esporta profilo",
+                    File::getSpecialLocation (File::userDesktopDirectory).getChildFile (n + ".paf"), "*.paf");
+        chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
+                              | FileBrowserComponent::warnAboutOverwriting, [this, n] (const FileChooser& fc) {
+            auto f = fc.getResult();
+            if (f != File()) info (ProfileManager::exportTo (n, f) ? "Profilo esportato." : "Esportazione non riuscita.");
+        });
+    };
+    bImport.onClick = [this] {
+        chooser = std::make_unique<FileChooser> ("Importa profilo", File::getSpecialLocation (File::userDesktopDirectory), "*.paf");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
+            auto f = fc.getResult();
+            if (f == File()) return;
+            String name;
+            if (ProfileManager::importFrom (f, name)) { refreshProfiles(); info ("Importato come \"" + name + "\"."); }
+            else info ("File non valido.");
+        });
+    };
+
+    tabBtns[0].setToggleState (true, dontSendNotification);
+    showPage (0);
+    refreshProfiles();
+    refreshNotches();
+
+    setResizable (true, true);
+    setResizeLimits (760, 560, 1800, 1200);
+    setSize (960, 680);
+    startTimerHz (15);
+}
+
+PafEditor::~PafEditor()
+{
+    stopTimer();
+    setLookAndFeel (nullptr);
+}
+
+void PafEditor::showPage (int p)
+{
+    currentPage = p;
+    for (int i = 0; i < 3; ++i) pages[i].setVisible (i == p);
+    if (p == 2) { refreshProfiles(); refreshNotches(); }
+}
+
+String PafEditor::selectedProfile() const
+{
+    int r = profList.getSelectedRow();
+    return r >= 0 && r < profModel.items.size() ? profModel.items[r] : String();
+}
+
+void PafEditor::refreshProfiles()
+{
+    auto sel = selectedProfile();
+    profModel.items = ProfileManager::list();
+    profModel.current = proc.getProfileName();
+    profList.updateContent();
+    int idx = profModel.items.indexOf (sel.isNotEmpty() ? sel : profModel.current);
+    if (idx >= 0) profList.selectRow (idx); else profList.deselectAllRows();
+    profList.repaint();
+}
+
+void PafEditor::refreshNotches()
+{
+    auto list = proc.engine.getFixedNotches();
+    bool changed = list.size() != notchModel.items.size();
+    for (size_t i = 0; ! changed && i < list.size(); ++i)
+        changed = std::abs (list[i].freq - notchModel.items[i].freq) > 0.01f || std::abs (list[i].depthDb - notchModel.items[i].depthDb) > 0.01f;
+    if (! changed) return;
+    notchModel.items = list;
+    notchList.updateContent();
+    notchList.repaint();
+    notchModel.onSelect();
+}
+
+void PafEditor::askName (const String& t, const String& def, std::function<void (String)> cb)
+{
+    auto* aw = new AlertWindow (t, "Nome:", MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", def);
+    aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([aw, cb] (int r) {
+        auto s = aw->getTextEditorContents ("n").trim();
+        if (r == 1 && s.isNotEmpty()) cb (s);
+    }), true);
+}
+
+void PafEditor::askConfirm (const String& t, const String& msg, std::function<void()> cb)
+{
+    auto* aw = new AlertWindow (t, msg, MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (String::fromUTF8 ("S\xc3\xac"), 1);
+    aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([cb] (int r) { if (r == 1) cb(); }), true);
+}
+
+void PafEditor::info (const String& msg)
+{
+    auto* aw = new AlertWindow ("Peppe AntiFeedback", msg, MessageBoxIconType::NoIcon, this);
+    aw->addButton ("OK", 0, KeyPress (KeyPress::returnKey));
+    aw->enterModalState (true, nullptr, true);
+}
+
+void PafEditor::reviewLearned()
+{
+    auto learned = proc.engine.getLearnedRecurrent();
+    if (learned.empty()) { info ("Nessuna frequenza ricorrente imparata (servono almeno "
+                                 + String (Engine::learnRecurrentCount) + " inneschi sulla stessa frequenza)."); return; }
+    String msg = "Frequenze ricorrenti trovate durante il live:\n\n";
+    for (auto& l : learned) msg << fmtFreq (l.freq) << "   (" << l.count << " volte, " << String (l.depthDb, 1) << " dB)\n";
+    auto* aw = new AlertWindow ("Frequenze imparate", msg, MessageBoxIconType::NoIcon, this);
+    if (proc.hasProfile()) aw->addButton ("Unisci a \"" + proc.getProfileName() + "\"", 1);
+    aw->addButton ("Salva come nuovo profilo", 2);
+    aw->addButton ("Scarta", 3);
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
+        if (r == 1) { proc.mergeLearnedIntoCurrent(); refreshNotches(); info ("Frequenze aggiunte e profilo salvato."); }
+        else if (r == 2)
+            askName ("Nuovo profilo", "Live " + Time::getCurrentTime().formatted ("%d-%m-%Y"), [this] (String n) {
+                proc.saveLearnedAsNew (n); refreshProfiles(); refreshNotches();
+                info ("Profilo \"" + proc.getProfileName() + "\" creato e caricato.");
+            });
+        else if (r == 3) askConfirm ("Scarta", "Scartare le frequenze imparate?", [this] { proc.engine.clearLearned(); });
+    }), true);
+}
+
+void PafEditor::timerCallback()
+{
+    const auto st = proc.engine.getStatus();
+    meter.setLevel (st.inputDb);
+
+    const auto pname = proc.getProfileName();
+    if (pname != lastProfileShown)
+    {
+        lastProfileShown = pname;
+        profileLabel.setText (pname.isEmpty() ? "Nessun profilo" : "Profilo: " + pname, dontSendNotification);
+    }
+
+    const int preset = (int) proc.apvts.getRawParameterValue ("preset")->load();
+    if (preset != lastPresetShown)
+    {
+        lastPresetShown = preset;
+        for (int i = 0; i < 4; ++i) presetBtns[i].setToggleState (i == preset, dontSendNotification);
+    }
+
+    if (currentPage == 0)
+    {
+        liveInfo.setText ("Filtri live attivi: " + String (st.dynamicCount) + "      Notch del profilo: " + String (st.fixedCount)
+                          + (st.mode != EngineMode::Live ? "      (calibrazione in corso)" : ""), dontSendNotification);
+        learnedInfo.setText ("Frequenze ricorrenti imparate: " + String (st.learnedRecurrent), dontSendNotification);
+        reviewBtn.setEnabled (st.learnedRecurrent > 0);
+    }
+    else if (currentPage == 1)
+    {
+        const bool man = st.mode == EngineMode::CalManual, aut = st.mode == EngineMode::CalAuto;
+        manBtn.setButtonText (man ? "FERMA" : "AVVIA MANUALE");
+        autoBtn.setButtonText (aut ? "FERMA" : "AVVIA COMPLETA");
+        manBtn.setColour (TextButton::buttonColourId, man ? col::red.darker (0.3f) : col::panel.brighter (0.08f));
+        autoBtn.setColour (TextButton::buttonColourId, aut ? col::red.darker (0.3f) : col::panel.brighter (0.08f));
+        manBtn.setEnabled (! aut);
+        autoBtn.setEnabled (! man);
+
+        String warn;
+        if (st.warnLimit) warn << "\nLIMITE NOTCH RAGGIUNTO: gain eccessivo, oppure rivedi la posizione di microfono e casse.";
+        if (st.warnClip)  warn << "\nIngresso vicino alla saturazione: abbassa il gain d'ingresso.";
+        const String saveHint = "\nRicordati di salvare il profilo nella pagina PROFILI.";
+
+        String m;
+        if (man)
+        {
+            m << "In corso: alza piano il gain. Notch: " << st.fixedCount << " / " << st.calNotchLimit << warn;
+            if (st.ready) m << "\nPROFILO PRONTO. Margine guadagnato stimato: " << String (st.marginDb, 1) << " dB" << saveHint;
+        }
+        else m << "Ferma.";
+        manStatus.setText (m, dontSendNotification);
+
+        String a;
+        if (aut)
+        {
+            switch (st.phase)
+            {
+                case AutoPhase::Silence: a << "1/3  Misura del rumore di fondo (silenzio)... " << (int) (st.phaseProgress * 100) << "%"; break;
+                case AutoPhase::Noise:   a << "2/3  Rumore rosa in corso... " << (int) (st.phaseProgress * 100) << "%"; break;
+                case AutoPhase::Ramp:    a << "3/3  Aumento gain: " << (st.rampGainDb >= 0 ? "+" : "") << String (st.rampGainDb, 0)
+                                           << " dB   Candidati dal rumore rosa: " << st.candidates
+                                           << "   Notch: " << st.fixedCount << " / " << st.calNotchLimit; break;
+                default: break;
+            }
+            a << warn;
+        }
+        else if (st.autoFinished)
+            a << "Completata. Candidati dal rumore rosa: " << st.candidates << ".  Margine raggiunto: +" << String (st.marginDb, 0)
+              << " dB" << (st.ready ? "\nPROFILO PRONTO." : "") << warn << saveHint;
+        else a << "Ferma.";
+        autoStatus.setText (a, dontSendNotification);
+    }
+    else
+    {
+        refreshNotches();
+        if (profModel.current != pname) refreshProfiles();
+    }
+
+    if (spectrum.isVisible())
+    {
+        std::array<float, Engine::specPoints> s;
+        proc.engine.getSpectrum (s);
+        spectrum.setData (s, proc.engine.getFixedNotches(), proc.engine.getDynamicNotches());
+    }
+}
+
+void PafEditor::paint (Graphics& g)
+{
+    g.fillAll (col::bg);
+    g.setColour (col::panel);
+    g.fillRect (getLocalBounds().removeFromTop (110));
+}
+
+void PafEditor::resized()
+{
+    auto r = getLocalBounds();
+    auto top = r.removeFromTop (110).reduced (10, 8);
+
+    auto row1 = top.removeFromTop (44);
+    onBtn.setBounds (row1.removeFromLeft (90));
+    row1.removeFromLeft (12);
+    title.setBounds (row1.removeFromLeft (300));
+    specToggle.setBounds (row1.removeFromRight (120));
+    meter.setBounds (row1.removeFromRight (140).reduced (0, 14));
+    row1.removeFromRight (10);
+    profileLabel.setBounds (row1);
+
+    top.removeFromTop (8);
+    auto row2 = top;
+    const int tw = row2.getWidth() / 3;
+    for (int i = 0; i < 3; ++i) tabBtns[i].setBounds (row2.removeFromLeft (tw).reduced (3, 0));
+
+    const bool showSpec = proc.apvts.getRawParameterValue ("spectrum")->load() > 0.5f || specToggle.getToggleState();
+    spectrum.setVisible (showSpec && specToggle.getToggleState());
+    if (spectrum.isVisible())
+        spectrum.setBounds (r.removeFromBottom (jmax (140, getHeight() / 4)).reduced (10, 6));
+
+    for (auto& p : pages) p.setBounds (r.reduced (12, 8));
+
+    auto knobRow = [] (Knob& k, Rectangle<int> b) {
+        k.label.setBounds (b.removeFromLeft (220));
+        k.slider.setBounds (b);
+    };
+
+    // LIVE
+    {
+        auto b = pages[0].getLocalBounds();
+        auto pr = b.removeFromTop (54);
+        const int pw = pr.getWidth() / 4;
+        for (int i = 0; i < 4; ++i) presetBtns[i].setBounds (pr.removeFromLeft (pw).reduced (4, 2));
+        b.removeFromTop (8);
+        const int rh = jmax (34, jmin (46, (b.getHeight() - 150) / 5));
+        for (auto* k : { &kSens, &kConfirm, &kDepth, &kNum, &kRelease })
+            knobRow (*k, b.removeFromTop (rh).reduced (4, 3));
+        b.removeFromTop (6);
+        learnToggle.setBounds (b.removeFromTop (34));
+        liveInfo.setBounds (b.removeFromTop (28));
+        auto lr = b.removeFromTop (44);
+        reviewBtn.setBounds (lr.removeFromRight (300).reduced (2));
+        learnedInfo.setBounds (lr);
+    }
+
+    // CALIBRAZIONE
+    {
+        auto b = pages[1].getLocalBounds();
+        const int rh = 38;
+        manTitle.setBounds (b.removeFromTop (26));
+        auto m1 = b.removeFromTop (rh + 6);
+        manBtn.setBounds (m1.removeFromRight (220).reduced (2));
+        knobRow (kLimit, m1.reduced (4, 3));
+        manStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 4)));
+
+        autoTitle.setBounds (b.removeFromTop (26));
+        auto a1 = b.removeFromTop (rh + 6);
+        autoBtn.setBounds (a1.removeFromRight (220).reduced (2));
+        knobRow (kTest, a1.reduced (4, 3));
+        knobRow (kRamp, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
+        autoStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 2)));
+
+        commonTitle.setBounds (b.removeFromTop (26));
+        knobRow (kCeiling, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
+    }
+
+    // PROFILI
+    {
+        auto b = pages[2].getLocalBounds();
+        auto left = b.removeFromLeft (b.getWidth() / 2).reduced (0, 0).withTrimmedRight (8);
+        profTitle.setBounds (left.removeFromTop (26));
+        auto btns1 = left.removeFromBottom (48);
+        auto btns2 = left.removeFromBottom (48);
+        profList.setBounds (left.withTrimmedBottom (6));
+        const int bw1 = btns1.getWidth() / 4, bw2 = btns2.getWidth() / 3;
+        for (auto* bt : { &bNew, &bLoad, &bSave, &bRename }) bt->setBounds (btns2.removeFromLeft (bt == &bNew ? bw1 : bw1).reduced (3));
+        for (auto* bt : { &bDelete, &bImport, &bExport }) bt->setBounds (btns1.removeFromLeft (bw2).reduced (3));
+
+        auto right = b.withTrimmedLeft (8);
+        notchTitle.setBounds (right.removeFromTop (26));
+        auto rb = right.removeFromBottom (48);
+        auto ds = right.removeFromBottom (44);
+        notchList.setBounds (right.withTrimmedBottom (6));
+        notchDepth.setBounds (ds.reduced (2, 6));
+        bRemoveNotch.setBounds (rb.reduced (3));
+    }
+}

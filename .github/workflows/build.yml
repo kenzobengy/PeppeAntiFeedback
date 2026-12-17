@@ -1,0 +1,86 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: Mac
+          - os: windows-latest
+            name: Windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versione
+        shell: bash
+        run: echo "VER=$(tr -d '[:space:]' < VERSION)" >> $GITHUB_ENV
+
+      - name: Scarica JUCE
+        shell: bash
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Scarica ASIO SDK (solo Windows, facoltativo)
+        if: runner.os == 'Windows'
+        shell: bash
+        continue-on-error: true
+        run: |
+          curl -L -f -o asio.zip https://www.steinberg.net/asiosdk && unzip -q asio.zip -d asio_tmp && \
+          echo "ASIO_DIR=$(cd asio_tmp/* && pwd -W)" >> $GITHUB_ENV || echo "ASIO non scaricato, uso WASAPI"
+
+      - name: Configura
+        shell: bash
+        run: |
+          if [ -n "$ASIO_DIR" ]; then EXTRA="-DASIO_SDK_DIR=$ASIO_DIR"; fi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release $EXTRA
+
+      - name: Compila
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Impacchetta
+        shell: bash
+        run: |
+          OUT=build/PeppeAntiFeedback_artefacts/Release
+          mkdir -p pkg
+          cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" pkg/
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            cp -R "$OUT/AU/PeppeAntiFeedback.component" pkg/
+            cp -R "$OUT/Standalone/PeppeAntiFeedback.app" pkg/
+            codesign --force --deep -s - pkg/PeppeAntiFeedback.vst3 pkg/PeppeAntiFeedback.component pkg/PeppeAntiFeedback.app
+            (cd pkg && zip -qry ../PeppeAntiFeedback_V${VER}_Mac.zip .)
+          else
+            cp "$OUT/Standalone/PeppeAntiFeedback.exe" pkg/
+            (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows.zip . > /dev/null)
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: PeppeAntiFeedback_V*_${{ matrix.name }}.zip
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < VERSION)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: V${{ env.VER }}
+          name: PeppeAntiFeedback V${{ env.VER }}
+          files: dist/*.zip
