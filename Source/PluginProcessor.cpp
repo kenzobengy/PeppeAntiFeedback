@@ -42,7 +42,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PafProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::release, 1 }, "Rilascio", NormalisableRange<float> (1, 61, 1), 15.0f,
                      AudioParameterFloatAttributes().withLabel ("s")
                          .withStringFromValueFunction ([] (float v, int) { return v >= 61 ? String ("Mai") : String ((int) v) + " s"; })));
-    p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::learn, 1 }, "Impara durante il live", true));
+    p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::learn, 1 }, "Memorizza inneschi durante il live", true));
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::spectrum, 1 }, "Grafico spettro", true));
     p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::callimit, 1 }, "Limite notch calibrazione", 1, 16, 8));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::ceiling, 1 }, "Limiter sicurezza", NormalisableRange<float> (-24, 0, 0.5f), -6.0f, dbAttr));

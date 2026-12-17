@@ -431,23 +431,23 @@ void PafEditor::info (const String& msg)
 void PafEditor::reviewLearned()
 {
     auto learned = proc.engine.getLearnedRecurrent();
-    if (learned.empty()) { info ("Nessuna frequenza ricorrente imparata (servono almeno "
+    if (learned.empty()) { info ("Nessun innesco ricorrente memorizzato (servono almeno "
                                  + String (Engine::learnRecurrentCount) + " inneschi sulla stessa frequenza)."); return; }
-    String msg = "Frequenze ricorrenti trovate durante il live:\n\n";
+    String msg = "Inneschi ricorrenti memorizzati durante il live:\n\n";
     for (auto& l : learned) msg << fmtFreq (l.freq) << "   (" << l.count << " volte, " << String (l.depthDb, 1) << " dB)\n";
-    auto* aw = new AlertWindow ("Frequenze imparate", msg, MessageBoxIconType::NoIcon, this);
+    auto* aw = new AlertWindow ("Inneschi memorizzati", msg, MessageBoxIconType::NoIcon, this);
     if (proc.hasProfile()) aw->addButton ("Unisci a \"" + proc.getProfileName() + "\"", 1);
     aw->addButton ("Salva come nuovo profilo", 2);
     aw->addButton ("Scarta", 3);
     aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
-        if (r == 1) { proc.mergeLearnedIntoCurrent(); refreshNotches(); info ("Frequenze aggiunte e profilo salvato."); }
+        if (r == 1) { proc.mergeLearnedIntoCurrent(); refreshNotches(); info ("Inneschi aggiunti e profilo salvato."); }
         else if (r == 2)
             askName ("Nuovo profilo", "Live " + Time::getCurrentTime().formatted ("%d-%m-%Y"), [this] (String n) {
                 proc.saveLearnedAsNew (n); refreshProfiles(); refreshNotches();
                 info ("Profilo \"" + proc.getProfileName() + "\" creato e caricato.");
             });
-        else if (r == 3) askConfirm ("Scarta", "Scartare le frequenze imparate?", [this] { proc.engine.clearLearned(); });
+        else if (r == 3) askConfirm ("Scarta", "Scartare gli inneschi memorizzati?", [this] { proc.engine.clearLearned(); });
     }), true);
 }
 
@@ -478,7 +478,7 @@ void PafEditor::timerCallback()
                                  : "Solo profilo: notch fissi attivi, nessun controllo degli inneschi", dontSendNotification);
         liveInfo.setText ("Filtri live attivi: " + String (st.dynamicCount) + "      Notch del profilo: " + String (st.fixedCount)
                           + (st.mode != EngineMode::Live ? "      (calibrazione in corso)" : ""), dontSendNotification);
-        learnedInfo.setText ("Frequenze ricorrenti imparate: " + String (st.learnedRecurrent), dontSendNotification);
+        learnedInfo.setText ("Inneschi ricorrenti trovati: " + String (st.learnedRecurrent), dontSendNotification);
         reviewBtn.setEnabled (st.learnedRecurrent > 0);
     }
     else if (currentPage == 1)

@@ -103,10 +103,10 @@ private:
     juce::Label liveModeInfo;
     juce::TextButton presetBtns[4];
     Knob kSens, kConfirm, kDepth, kNum, kRelease;
-    juce::ToggleButton learnToggle { "Impara durante il live (crea o migliora il profilo)" };
+    juce::ToggleButton learnToggle { "Memorizza gli inneschi durante il live (crea o migliora il profilo)" };
     std::unique_ptr<BA> learnAtt;
     juce::Label liveInfo, learnedInfo;
-    juce::TextButton reviewBtn { "Rivedi frequenze imparate" };
+    juce::TextButton reviewBtn { "Inneschi memorizzati" };
 
     // CALIBRAZIONE
     juce::Label manTitle, autoTitle, manStatus, autoStatus, commonTitle;
