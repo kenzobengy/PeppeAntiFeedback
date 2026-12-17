@@ -32,6 +32,7 @@ struct LiveParams
     float releaseSec  = 15.0f;  // >= 61 = mai
     bool  learn       = true;
     bool  enabled     = true;
+    bool  liveDetect  = true;   // controllo inneschi attivo
 };
 
 struct CalParams

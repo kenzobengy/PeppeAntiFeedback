@@ -26,6 +26,7 @@ juce::var Profile::toVar() const
     lo->setProperty ("profondita_max", live.maxDepthDb);
     lo->setProperty ("filtri_live", live.numLive);
     lo->setProperty ("rilascio_s", live.releaseSec);
+    lo->setProperty ("live_attivo", live.liveDetect);
     o->setProperty ("live", juce::var (lo));
     return juce::var (o);
 }
@@ -54,6 +55,7 @@ Profile Profile::fromVar (const juce::var& v)
         p.live.maxDepthDb = (float) l.getProperty ("profondita_max", -12.0);
         p.live.numLive = (int) l.getProperty ("filtri_live", 6);
         p.live.releaseSec = (float) l.getProperty ("rilascio_s", 15.0);
+        p.live.liveDetect = (bool) l.getProperty ("live_attivo", true);
     }
     return p;
 }

@@ -4,6 +4,7 @@
 namespace ids
 {
     static const char* on = "on";
+    static const char* livemode = "livemode";
     static const char* preset = "preset";
     static const char* sens = "sens";
     static const char* confirm = "confirm";
@@ -30,6 +31,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PafProcessor::createLayout()
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
     auto dbAttr = AudioParameterFloatAttributes().withLabel ("dB");
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::on, 1 }, "Attivo", true));
+    p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::livemode, 1 }, "Live (controllo inneschi)", true));
     p.push_back (std::make_unique<AudioParameterChoice>(ParameterID { ids::preset, 1 }, "Preset Live",
                      StringArray { "Morbido", "Normale", "Aggressivo", "Personalizzato" }, 1));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::sens, 1 }, "Sensibilita", NormalisableRange<float> (0, 100, 1), 50.0f));
@@ -88,6 +90,7 @@ void PafProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     LiveParams lp;
     lp.enabled     = apvts.getRawParameterValue (ids::on)->load() > 0.5f;
+    lp.liveDetect  = apvts.getRawParameterValue (ids::livemode)->load() > 0.5f;
     lp.sensitivity = apvts.getRawParameterValue (ids::sens)->load();
     lp.confirmMs   = apvts.getRawParameterValue (ids::confirm)->load();
     lp.maxDepthDb  = apvts.getRawParameterValue (ids::maxdepth)->load();
@@ -168,6 +171,7 @@ void PafProcessor::applyLiveToParams (const LiveParams& lp, int preset)
     setParam (apvts, ids::maxdepth, lp.maxDepthDb);
     setParam (apvts, ids::numlive, (float) lp.numLive);
     setParam (apvts, ids::release, lp.releaseSec);
+    setParam (apvts, ids::livemode, lp.liveDetect ? 1.0f : 0.0f);
     applyingPreset = false;
 }
 
@@ -182,6 +186,7 @@ Profile PafProcessor::makeProfile (const juce::String& name) const
     p.live.maxDepthDb  = apvts.getRawParameterValue (ids::maxdepth)->load();
     p.live.numLive     = (int) apvts.getRawParameterValue (ids::numlive)->load();
     p.live.releaseSec  = apvts.getRawParameterValue (ids::release)->load();
+    p.live.liveDetect  = apvts.getRawParameterValue (ids::livemode)->load() > 0.5f;
     return p;
 }
 

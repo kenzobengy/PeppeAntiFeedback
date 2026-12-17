@@ -203,6 +203,12 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
 
     // ---- LIVE
     auto& lp = pages[0];
+    liveBtn.setClickingTogglesState (true);
+    liveBtn.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
+    liveAtt = std::make_unique<BA> (proc.apvts, "livemode", liveBtn);
+    lp.addAndMakeVisible (liveBtn);
+    liveModeInfo.setFont (FontOptions (16.0f));
+    lp.addAndMakeVisible (liveModeInfo);
     const char* pn[4] = { "Morbido", "Normale", "Aggressivo", "Personalizzato" };
     for (int i = 0; i < 4; ++i)
     {
@@ -466,6 +472,10 @@ void PafEditor::timerCallback()
 
     if (currentPage == 0)
     {
+        const bool lv = liveBtn.getToggleState();
+        liveBtn.setButtonText (lv ? "LIVE ACCESO" : "LIVE SPENTO");
+        liveModeInfo.setText (lv ? "Profilo + controllo continuo degli inneschi"
+                                 : "Solo profilo: notch fissi attivi, nessun controllo degli inneschi", dontSendNotification);
         liveInfo.setText ("Filtri live attivi: " + String (st.dynamicCount) + "      Notch del profilo: " + String (st.fixedCount)
                           + (st.mode != EngineMode::Live ? "      (calibrazione in corso)" : ""), dontSendNotification);
         learnedInfo.setText ("Frequenze ricorrenti imparate: " + String (st.learnedRecurrent), dontSendNotification);
@@ -570,11 +580,15 @@ void PafEditor::resized()
     // LIVE
     {
         auto b = pages[0].getLocalBounds();
+        auto lr0 = b.removeFromTop (50);
+        liveBtn.setBounds (lr0.removeFromLeft (220).reduced (4, 2));
+        liveModeInfo.setBounds (lr0.withTrimmedLeft (12));
+        b.removeFromTop (6);
         auto pr = b.removeFromTop (54);
         const int pw = pr.getWidth() / 4;
         for (int i = 0; i < 4; ++i) presetBtns[i].setBounds (pr.removeFromLeft (pw).reduced (4, 2));
         b.removeFromTop (8);
-        const int rh = jmax (34, jmin (46, (b.getHeight() - 150) / 5));
+        const int rh = jmax (32, jmin (46, (b.getHeight() - 150) / 5));
         for (auto* k : { &kSens, &kConfirm, &kDepth, &kNum, &kRelease })
             knobRow (*k, b.removeFromTop (rh).reduced (4, 3));
         b.removeFromTop (6);

@@ -113,6 +113,7 @@ void Engine::process (float* data, int numSamples)
             auto& n = notches[(size_t) i];
             if (! n.used) continue;
 
+            if (! live.liveDetect && mode == EngineMode::Live) n.extraTarget = 0.0f;
             if (live.releaseSec < 61.0f && n.extraTarget < 0.0f && t - n.lastTrigger > live.releaseSec)
                 n.extraTarget = 0.0f;
 
@@ -185,6 +186,9 @@ void Engine::process (float* data, int numSamples)
 void Engine::runFrame()
 {
     hopCounter = 0;
+    inputDb = 10.0f * std::log10 (rmsSq + 1e-12f);
+    // solo profilo e grafico spento: nessuna analisi necessaria
+    if (mode == EngineMode::Live && (! live.enabled || ! live.liveDetect) && ! spectrumOn.load()) return;
     const int nb = (int) magDb.size();
     const float norm = 4.0f / (float) fftSize;
 
@@ -281,7 +285,7 @@ void Engine::runFrame()
         return;
     }
 
-    if (live.enabled) detect();
+    if (live.enabled && live.liveDetect) detect();
 }
 
 void Engine::finishNoiseAnalysis()

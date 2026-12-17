@@ -98,6 +98,9 @@ private:
     int currentPage = 0;
 
     // LIVE
+    juce::TextButton liveBtn;
+    std::unique_ptr<BA> liveAtt;
+    juce::Label liveModeInfo;
     juce::TextButton presetBtns[4];
     Knob kSens, kConfirm, kDepth, kNum, kRelease;
     juce::ToggleButton learnToggle { "Impara durante il live (crea o migliora il profilo)" };
