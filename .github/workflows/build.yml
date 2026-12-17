@@ -51,14 +51,28 @@ jobs:
         shell: bash
         run: |
           OUT=build/PeppeAntiFeedback_artefacts/Release
-          mkdir -p pkg
-          cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" pkg/
           if [ "$RUNNER_OS" == "macOS" ]; then
-            cp -R "$OUT/AU/PeppeAntiFeedback.component" pkg/
-            cp -R "$OUT/Standalone/PeppeAntiFeedback.app" pkg/
-            codesign --force --deep -s - pkg/PeppeAntiFeedback.vst3 pkg/PeppeAntiFeedback.component pkg/PeppeAntiFeedback.app
-            (cd pkg && zip -qry ../PeppeAntiFeedback_V${VER}_Mac.zip .)
+            ROOT=pkgroot
+            mkdir -p "$ROOT/Library/Audio/Plug-Ins/VST3" "$ROOT/Library/Audio/Plug-Ins/Components" "$ROOT/Applications"
+            cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" "$ROOT/Library/Audio/Plug-Ins/VST3/"
+            cp -R "$OUT/AU/PeppeAntiFeedback.component" "$ROOT/Library/Audio/Plug-Ins/Components/"
+            cp -R "$OUT/Standalone/PeppeAntiFeedback.app" "$ROOT/Applications/"
+            for b in "$ROOT/Library/Audio/Plug-Ins/VST3/PeppeAntiFeedback.vst3" "$ROOT/Library/Audio/Plug-Ins/Components/PeppeAntiFeedback.component" "$ROOT/Applications/PeppeAntiFeedback.app"; do
+              codesign --force --deep -s - "$b"
+            done
+            # i bundle vanno sempre nelle cartelle giuste (non "rilocabili")
+            pkgbuild --analyze --root "$ROOT" comp.plist
+            i=0
+            while plutil -extract $i xml1 -o /dev/null comp.plist 2>/dev/null; do
+              plutil -replace $i.BundleIsRelocatable -bool NO comp.plist
+              i=$((i+1))
+            done
+            pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.antifeedback \
+                     --version "$VER" --install-location / component.pkg
+            productbuild --package component.pkg PeppeAntiFeedback_V${VER}_Mac.pkg
           else
+            mkdir -p pkg
+            cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" pkg/
             cp "$OUT/Standalone/PeppeAntiFeedback.exe" pkg/
             (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows.zip . > /dev/null)
           fi
@@ -66,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: PeppeAntiFeedback_V*_${{ matrix.name }}.zip
+          path: PeppeAntiFeedback_V*_${{ matrix.name }}.*
 
   release:
     needs: build
@@ -84,4 +98,6 @@ jobs:
         with:
           tag_name: V${{ env.VER }}
           name: PeppeAntiFeedback V${{ env.VER }}
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.pkg
