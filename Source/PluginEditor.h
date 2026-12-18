@@ -126,6 +126,9 @@ private:
     juce::Label profTitle, notchTitle;
     juce::Slider notchDepth { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::TextButton bRemoveNotch { "Elimina frequenza" };
+    juce::TextButton bMixerList { "Elenco inneschi" };
+    void showMixerList();
+    juce::String mixerListText() const;
 
     SpectrumView spectrum;
     std::unique_ptr<juce::FileChooser> chooser;

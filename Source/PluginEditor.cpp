@@ -273,7 +273,7 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     notchList.setRowHeight (34);
     pp.addAndMakeVisible (profList);
     pp.addAndMakeVisible (notchList);
-    for (auto* b : { &bNew, &bLoad, &bSave, &bRename, &bDelete, &bImport, &bExport, &bRemoveNotch })
+    for (auto* b : { &bNew, &bLoad, &bSave, &bRename, &bDelete, &bImport, &bExport, &bRemoveNotch, &bMixerList })
         pp.addAndMakeVisible (*b);
     notchDepth.setRange (-24.0, -1.0, 0.5);
     notchDepth.setTextValueSuffix (" dB");
@@ -291,6 +291,7 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
         int r = notchList.getSelectedRow();
         if (r >= 0) proc.engine.setFixedNotchDepth (r, (float) notchDepth.getValue());
     };
+    bMixerList.onClick = [this] { showMixerList(); };
     bRemoveNotch.onClick = [this] {
         int r = notchList.getSelectedRow();
         if (r >= 0) { proc.engine.removeFixedNotch (r); notchList.deselectAllRows(); refreshNotches(); }
@@ -458,6 +459,94 @@ void PafEditor::reviewLearned()
             });
         else if (r == 3) askConfirm ("Scarta", "Scartare gli inneschi memorizzati?", [this] { proc.engine.clearLearned(); });
     }), true);
+}
+
+//==============================================================================
+// Finestra "Elenco Inneschi": frequenze da impostare su un EQ parametrico
+namespace
+{
+    class MixerListContent : public Component
+    {
+    public:
+        MixerListContent (const String& text, const String& profile) : profileName (profile)
+        {
+            editor.setMultiLine (true);
+            editor.setReadOnly (true);
+            editor.setScrollbarsShown (true);
+            editor.setFont (FontOptions (Font::getDefaultMonospacedFontName(), 16.0f, Font::plain));
+            editor.setColour (TextEditor::backgroundColourId, col::bg);
+            editor.setColour (TextEditor::textColourId, col::text);
+            editor.setText (text, false);
+            addAndMakeVisible (editor);
+            saveBtn.onClick = [this] {
+                auto def = File::getSpecialLocation (File::userDesktopDirectory)
+                               .getChildFile (File::createLegalFileName ("Elenco Inneschi - " + profileName) + ".txt");
+                chooser = std::make_unique<FileChooser> ("Salva elenco come testo", def, "*.txt");
+                chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
+                                      | FileBrowserComponent::warnAboutOverwriting, [this] (const FileChooser& fc) {
+                    auto f = fc.getResult();
+                    if (f == File()) return;
+                    if (! f.hasFileExtension ("txt")) f = f.withFileExtension ("txt");
+                    const bool ok = f.replaceWithText (editor.getText());
+                    saveBtn.setButtonText (ok ? "Salvato" : "Errore nel salvataggio");
+                });
+            };
+            closeBtn.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
+            addAndMakeVisible (saveBtn);
+            addAndMakeVisible (closeBtn);
+            setSize (700, 520);
+        }
+        void paint (Graphics& g) override { g.fillAll (col::panel); }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (10);
+            auto b = r.removeFromBottom (48);
+            closeBtn.setBounds (b.removeFromRight (160).reduced (3));
+            saveBtn.setBounds (b.removeFromRight (240).reduced (3));
+            editor.setBounds (r.withTrimmedBottom (6));
+        }
+    private:
+        String profileName;
+        TextEditor editor;
+        TextButton saveBtn { "Salva come testo" }, closeBtn { "Chiudi" };
+        std::unique_ptr<FileChooser> chooser;
+    };
+}
+
+String PafEditor::mixerListText() const
+{
+    auto list = proc.engine.getFixedNotches();
+    const auto name = proc.hasProfile() ? proc.getProfileName() : String::fromUTF8 ("Profilo non salvato");
+    String t;
+    t << "Elenco Inneschi - " << name << "\n" << Time::getCurrentTime().formatted ("%d/%m/%Y") << "\n";
+    t << String::fromUTF8 ("Ordinate per rischio (le prime sono le pi\xc3\xb9 importanti)") << "\n\n";
+    if (list.empty()) { t << "Nessuna frequenza nel profilo.\n"; return t; }
+    int i = 1;
+    for (auto& n : list)
+    {
+        const int lvl = riskLevel (notchRisk (n.count, n.needDb, n.peakDb));
+        const double oct = 2.0 / std::log (2.0) * std::asinh (1.0 / (2.0 * n.q));
+        String oct10 = oct > 0.09 && oct < 0.11 ? "1/10 ottava" : String (oct, 2) + " ottave";
+        t << String (i++).paddedLeft (' ', 2) << ". "
+          << fmtFreq (n.freq).paddedRight (' ', 10)
+          << "taglio " << String (n.depthDb, 0).paddedLeft (' ', 3) << " dB   "
+          << "Q " << String (n.q, 0) << " (" << oct10 << ")   "
+          << "Rischio " << (lvl == 2 ? "ALTO" : lvl == 1 ? "MEDIO" : "BASSO") << "\n";
+    }
+    return t;
+}
+
+void PafEditor::showMixerList()
+{
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (new MixerListContent (mixerListText(), proc.hasProfile() ? proc.getProfileName() : String ("Profilo")));
+    o.dialogTitle = "Elenco Inneschi - " + (proc.hasProfile() ? proc.getProfileName() : String::fromUTF8 ("Profilo non salvato"));
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = false;
+    o.resizable = true;
+    o.componentToCentreAround = this;
+    o.launchAsync();
 }
 
 void PafEditor::timerCallback()
@@ -653,6 +742,7 @@ void PafEditor::resized()
         auto ds = right.removeFromBottom (44);
         notchList.setBounds (right.withTrimmedBottom (6));
         notchDepth.setBounds (ds.reduced (2, 6));
+        bMixerList.setBounds (rb.removeFromRight (rb.getWidth() / 2).reduced (3));
         bRemoveNotch.setBounds (rb.reduced (3));
     }
 }
