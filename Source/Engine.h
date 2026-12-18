@@ -80,7 +80,7 @@ struct EngineStatus
 class Engine
 {
 public:
-    static constexpr int maxNotches = 52;
+    static constexpr int maxNotches = 80;
     static constexpr int maxFixed = 40;
     static constexpr int specPoints = 200;
     static constexpr int learnRecurrentCount = 3;

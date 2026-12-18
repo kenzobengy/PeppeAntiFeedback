@@ -182,6 +182,10 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     onBtn.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
     onAtt = std::make_unique<BA> (proc.apvts, "on", onBtn);
     addAndMakeVisible (onBtn);
+    micBtn.setClickingTogglesState (true);
+    micBtn.setColour (TextButton::buttonOnColourId, col::red.darker (0.2f));
+    micAtt = std::make_unique<BA> (proc.apvts, "micmute", micBtn);
+    addAndMakeVisible (micBtn);
 
     const char* tabNames[3] = { "LIVE", "CALIBRAZIONE", "PROFILI" };
     for (int i = 0; i < 3; ++i)
@@ -552,6 +556,7 @@ void PafEditor::showMixerList()
 void PafEditor::timerCallback()
 {
     const auto st = proc.engine.getStatus();
+    micBtn.setButtonText (micBtn.getToggleState() ? "MIC MUTO" : "MIC");
     meter.setLevel (st.inputDb);
 
     const auto pname = proc.getProfileName();
@@ -653,8 +658,10 @@ void PafEditor::resized()
 
     auto row1 = top.removeFromTop (44);
     onBtn.setBounds (row1.removeFromLeft (90));
+    row1.removeFromLeft (8);
+    micBtn.setBounds (row1.removeFromLeft (130));
     row1.removeFromLeft (12);
-    title.setBounds (row1.removeFromLeft (300));
+    title.setBounds (row1.removeFromLeft (290));
     specToggle.setBounds (row1.removeFromRight (120));
     meter.setBounds (row1.removeFromRight (140).reduced (0, 14));
     row1.removeFromRight (10);

@@ -5,6 +5,7 @@ namespace ids
 {
     static const char* on = "on";
     static const char* livemode = "livemode";
+    static const char* micmute = "micmute";
     static const char* preset = "preset";
     static const char* sens = "sens";
     static const char* confirm = "confirm";
@@ -33,13 +34,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout PafProcessor::createLayout()
     auto dbAttr = AudioParameterFloatAttributes().withLabel ("dB");
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::on, 1 }, "Attivo", true));
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::livemode, 1 }, "Live (controllo inneschi)", true));
+    p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::micmute, 1 }, "Microfono muto", false));
     p.push_back (std::make_unique<AudioParameterChoice>(ParameterID { ids::preset, 1 }, "Preset Live",
                      StringArray { "Morbido", "Normale", "Aggressivo", "Personalizzato" }, 1));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::sens, 1 }, "Sensibilita", NormalisableRange<float> (0, 100, 1), 50.0f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::confirm, 1 }, "Tempo di conferma", NormalisableRange<float> (20, 500, 1), 120.0f,
                      AudioParameterFloatAttributes().withLabel ("ms")));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxdepth, 1 }, "Profondita max", NormalisableRange<float> (-24, -3, 0.5f), -12.0f, dbAttr));
-    p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::numlive, 1 }, "Filtri live", 1, 12, 6));
+    p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::numlive, 1 }, "Filtri live", 1, 40, 6));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::release, 1 }, "Rilascio", NormalisableRange<float> (1, 61, 1), 15.0f,
                      AudioParameterFloatAttributes().withLabel ("s")
                          .withStringFromValueFunction ([] (float v, int) { return v >= 61 ? String ("Mai") : String ((int) v) + " s"; })));
@@ -111,6 +113,9 @@ void PafProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     engine.setCalParams (cp);
     engine.setSpectrumEnabled (apvts.getRawParameterValue (ids::spectrum)->load() > 0.5f);
 
+    const bool micMuted = apvts.getRawParameterValue (ids::micmute)->load() > 0.5f;
+    if (micMuted) buffer.clear();   // microfono muto: niente entra e niente esce
+
     if (ch == 1)
     {
         engine.process (buffer.getWritePointer (0), n);
@@ -125,6 +130,7 @@ void PafProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         for (int c = 0; c < buffer.getNumChannels(); ++c)
             buffer.copyFrom (c, 0, mono.data(), n);
     }
+    if (micMuted) buffer.clear();
 }
 
 void PafProcessor::parameterChanged (const juce::String& id, float)

@@ -87,6 +87,8 @@ private:
     // barra superiore
     juce::Label title;
     juce::TextButton onBtn { "ON" };
+    juce::TextButton micBtn { "MIC" };
+    std::unique_ptr<BA> micAtt;
     std::unique_ptr<BA> onAtt;
     juce::TextButton tabBtns[3];
     juce::Label profileLabel;
