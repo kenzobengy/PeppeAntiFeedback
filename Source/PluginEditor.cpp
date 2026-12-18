@@ -150,8 +150,11 @@ void PafEditor::NotchListModel::paintListBoxItem (int row, Graphics& g, int w, i
     g.setFont (FontOptions (17.0f));
     g.drawText (fmtFreq (n.freq), 10, 0, w / 3, h, Justification::centredLeft);
     g.drawText (String (n.depthDb, 1) + " dB", w / 3, 0, w / 4, h, Justification::centredLeft);
+    const int lvl = riskLevel (notchRisk (n.count, n.needDb, n.peakDb));
+    g.setColour (lvl == 2 ? col::red : lvl == 1 ? col::orange : col::green);
+    g.drawText (lvl == 2 ? "Alto" : lvl == 1 ? "Medio" : "Basso", w / 3 + w / 4, 0, w / 6, h, Justification::centredLeft);
     g.setColour (col::dim);
-    g.drawText (srcName (n.source), w / 3 + w / 4, 0, w / 3, h, Justification::centredLeft);
+    g.drawText (srcName (n.source), w / 3 + w / 4 + w / 6, 0, w / 4, h, Justification::centredLeft);
 }
 
 //==============================================================================
@@ -263,7 +266,7 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     // ---- PROFILI
     auto& pp = pages[2];
     profTitle.setText ("Profili salvati", dontSendNotification);
-    notchTitle.setText ("Frequenze del profilo attuale", dontSendNotification);
+    notchTitle.setText ("Frequenze del profilo (ordinate per rischio)", dontSendNotification);
     for (auto* l : { &profTitle, &notchTitle })
     { l->setFont (FontOptions (16.0f, Font::bold)); l->setColour (Label::textColourId, col::accent); pp.addAndMakeVisible (*l); }
     profList.setRowHeight (38);
@@ -500,6 +503,7 @@ void PafEditor::timerCallback()
         String warn;
         if (st.warnLimit) warn << "\nLIMITE NOTCH RAGGIUNTO: gain eccessivo, oppure rivedi la posizione di microfono e casse.";
         if (st.warnClip)  warn << "\nIngresso vicino alla saturazione: abbassa il gain d'ingresso.";
+        if (st.replaced > 0) warn << "\nLimite pieno: sostituiti " << st.replaced << " notch meno a rischio.";
         const String saveHint = "\nRicordati di salvare il profilo nella pagina PROFILI.";
 
         String m;

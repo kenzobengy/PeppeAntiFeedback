@@ -14,7 +14,16 @@ struct NotchInfo
     float q = 14.4f;           // circa 1/10 di ottava
     NotchSource source = NotchSource::Live;
     int count = 1;
+    float needDb = 0.0f;   // taglio piu profondo servito in calibrazione
+    float peakDb = 0.0f;   // altezza del picco nella misura (sweep/rumore rosa)
 };
+
+// punteggio di rischio di innesco di un notch
+inline float notchRisk (int count, float needDb, float peakDb)
+{
+    return (float) count + (-needDb) / 3.0f + peakDb / 2.0f;
+}
+inline int riskLevel (float r) { return r >= 7.0f ? 2 : r >= 4.0f ? 1 : 0; } // 2 alto, 1 medio, 0 basso
 
 struct LearnedFreq
 {
@@ -65,13 +74,14 @@ struct EngineStatus
     int   learnedRecurrent = 0;
     bool  autoFinished = false;
     int   testSignal = 0;
+    int   replaced = 0;
 };
 
 class Engine
 {
 public:
-    static constexpr int maxNotches = 32;
-    static constexpr int maxFixed = 16;
+    static constexpr int maxNotches = 52;
+    static constexpr int maxFixed = 40;
     static constexpr int specPoints = 200;
     static constexpr int learnRecurrentCount = 3;
 
@@ -111,6 +121,7 @@ private:
         bool used = false, fixed = false;
         NotchSource source = NotchSource::Live;
         float freq = 1000.0f, q = 14.4f;
+        float needDb = 0.0f, peakDb = 0.0f;
         float baseDb = 0.0f, extraTarget = 0.0f, extraDb = 0.0f, curDb = 0.0f;
         double lastTrigger = 0.0;
         int count = 0;
@@ -168,7 +179,9 @@ private:
     int calDetections = 0;
     float rampGainDb = 0.0f;
     double rampNextStep = 0.0, rampHoldUntil = 0.0;
-    int candidates = 0;
+    int candidates = 0, replaced = 0, lastLimit = -1;
+    int leastRiskyFixed() const;
+    void trimFixedTo (int n);
     float marginDb = 0.0f;
 
     // livelli

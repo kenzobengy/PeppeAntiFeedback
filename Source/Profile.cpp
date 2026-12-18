@@ -15,6 +15,8 @@ juce::var Profile::toVar() const
         no->setProperty ("q", n.q);
         no->setProperty ("origine", (int) n.source);
         no->setProperty ("conteggio", n.count);
+        no->setProperty ("bisogno_db", n.needDb);
+        no->setProperty ("picco_db", n.peakDb);
         arr.add (juce::var (no));
     }
     o->setProperty ("notch", arr);
@@ -44,6 +46,8 @@ Profile Profile::fromVar (const juce::var& v)
             ni.q = (float) n.getProperty ("q", 14.4);
             ni.source = (NotchSource) juce::jlimit (0, 2, (int) n.getProperty ("origine", 2));
             ni.count = (int) n.getProperty ("conteggio", 1);
+            ni.needDb = (float) n.getProperty ("bisogno_db", (double) ni.depthDb);
+            ni.peakDb = (float) n.getProperty ("picco_db", 0.0);
             if (ni.freq > 20.0f && ni.freq < 24000.0f) p.notches.push_back (ni);
         }
     auto l = v.getProperty ("live", {});

@@ -51,6 +51,7 @@ public:
     bool saveLearnedAsNew (const juce::String& name);
 
     void applyPreset (int index);
+    void ensureLimitFits (int n);
 
     juce::AudioProcessorValueTreeState apvts;
     Engine engine;

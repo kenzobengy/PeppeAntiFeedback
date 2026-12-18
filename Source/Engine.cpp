@@ -76,7 +76,37 @@ float Engine::nextPink()
 }
 
 void Engine::setLiveParams (const LiveParams& p) { Lock l (lock); live = p; }
-void Engine::setCalParams  (const CalParams& p)  { Lock l (lock); cal = p; }
+void Engine::setCalParams (const CalParams& p)
+{
+    Lock l (lock);
+    // limite abbassato: restano i notch piu a rischio
+    if (lastLimit > 0 && p.notchLimit < lastLimit && countFixed() > p.notchLimit) trimFixedTo (p.notchLimit);
+    lastLimit = p.notchLimit;
+    cal = p;
+}
+
+int Engine::leastRiskyFixed() const
+{
+    int best = -1; float br = 1e9f;
+    for (int i = 0; i < maxNotches; ++i)
+    {
+        auto& n = notches[(size_t) i];
+        if (! n.used || ! n.fixed) continue;
+        const float r = notchRisk (n.count, n.needDb, n.peakDb);
+        if (r < br) { br = r; best = i; }
+    }
+    return best;
+}
+
+void Engine::trimFixedTo (int limit)
+{
+    while (countFixed() > limit)
+    {
+        const int i = leastRiskyFixed();
+        if (i < 0) break;
+        notches[(size_t) i] = RtNotch();
+    }
+}
 
 void Engine::updateCoeffs (RtNotch& n)
 {
@@ -353,7 +383,7 @@ void Engine::finishNoiseAnalysis()
     }
     const float r = std::pow (2.0f, 1.0f / 6.0f);
 
-    struct Cand { float bin, h; };
+    struct Cand { float bin, h, excess; };
     std::vector<Cand> cands;
     for (int k = kmin + 1; k < kmax; ++k)
     {
@@ -368,7 +398,7 @@ void Engine::finishNoiseAnalysis()
             float a = H[(size_t) k - 1], b = H[(size_t) k], c = H[(size_t) k + 1];
             float den = a - 2 * b + c;
             float p = std::abs (den) > 1e-6f ? 0.5f * (a - c) / den : 0.0f;
-            cands.push_back ({ (float) k + p, b });
+            cands.push_back ({ (float) k + p, b, H[(size_t) k] - env });
         }
     }
     std::sort (cands.begin(), cands.end(), [] (const Cand& a, const Cand& b) { return a.h > b.h; });
@@ -384,7 +414,7 @@ void Engine::finishNoiseAnalysis()
         auto& n = notches[(size_t) slot];
         n = RtNotch();
         n.used = true; n.fixed = true; n.source = NotchSource::Auto;
-        n.freq = f; n.baseDb = -3.0f; n.count = 1; n.lastTrigger = now();
+        n.freq = f; n.baseDb = -3.0f; n.needDb = -3.0f; n.peakDb = c.excess; n.count = 1; n.lastTrigger = now();
         ++candidates;
     }
 }
@@ -573,21 +603,31 @@ void Engine::calTrigger (float freq)
     {
         auto& n = notches[(size_t) idx];
         n.baseDb = std::max (-18.0f, n.baseDb - 3.0f);
+        n.needDb = std::min (n.needDb, n.baseDb);
         n.count++; n.lastTrigger = t;
     }
-    else if (countFixed() < std::min (cal.notchLimit, maxFixed))
+    else
     {
-        const int slot = freeSlot();
+        int slot = -1;
+        if (countFixed() < std::min (cal.notchLimit, maxFixed)) slot = freeSlot();
+        else
+        {
+            // limite pieno: sostituisce il notch meno a rischio, se lo e meno di uno nuovo
+            const int w = leastRiskyFixed();
+            if (w >= 0 && notchRisk (notches[(size_t) w].count, notches[(size_t) w].needDb, notches[(size_t) w].peakDb)
+                              <= notchRisk (1, -9.0f, 0.0f))
+            { slot = w; ++replaced; }
+        }
         if (slot >= 0)
         {
             auto& n = notches[(size_t) slot];
             n = RtNotch();
             n.used = true; n.fixed = true;
             n.source = mode == EngineMode::CalAuto ? NotchSource::Auto : NotchSource::Manuale;
-            n.freq = freq; n.baseDb = -9.0f; n.count = 1; n.lastTrigger = t;
+            n.freq = freq; n.baseDb = -9.0f; n.needDb = -9.0f; n.count = 1; n.lastTrigger = t;
         }
     }
-    else
+    if (idx < 0 && countFixed() >= std::min (cal.notchLimit, maxFixed) && findNear (freq, true) < 0)
     {
         warnLimit = true;
         if (mode == EngineMode::CalAuto)
@@ -644,6 +684,7 @@ void Engine::setFixedNotches (const std::vector<NotchInfo>& list)
         n = RtNotch();
         n.used = true; n.fixed = true; n.source = ni.source;
         n.freq = ni.freq; n.baseDb = ni.depthDb; n.q = ni.q; n.count = ni.count;
+        n.needDb = ni.needDb; n.peakDb = ni.peakDb;
         n.lastTrigger = now();
     }
 }
@@ -654,8 +695,11 @@ std::vector<NotchInfo> Engine::getFixedNotches() const
     std::vector<NotchInfo> out;
     for (auto& n : notches)
         if (n.used && n.fixed)
-            out.push_back ({ n.freq, n.baseDb, n.q, n.source, n.count });
-    std::sort (out.begin(), out.end(), [] (auto& a, auto& b) { return a.freq < b.freq; });
+            out.push_back ({ n.freq, n.baseDb, n.q, n.source, n.count, n.needDb, n.peakDb });
+    // ordinati per rischio (dal piu alto), a parita per frequenza
+    std::sort (out.begin(), out.end(), [] (auto& a, auto& b) {
+        const float ra = notchRisk (a.count, a.needDb, a.peakDb), rb = notchRisk (b.count, b.needDb, b.peakDb);
+        return std::abs (ra - rb) > 0.01f ? ra > rb : a.freq < b.freq; });
     return out;
 }
 
@@ -693,7 +737,7 @@ void Engine::startManual()
     mode = EngineMode::CalManual; phase = AutoPhase::Idle;
     warnLimit = ready = autoFinished = false;
     calDetections = 0; levelMax = levelFirstDetect = levelLastDetect = -100.0f; marginDb = 0.0f;
-    rampGainDb = 0.0f; candidates = 0; limGain = 1.0f;
+    rampGainDb = 0.0f; candidates = 0; replaced = 0; limGain = 1.0f;
 }
 
 void Engine::startAuto()
@@ -704,7 +748,7 @@ void Engine::startAuto()
     mode = EngineMode::CalAuto; phase = AutoPhase::Silence; phaseStart = now();
     warnLimit = ready = autoFinished = false;
     calDetections = 0; levelMax = levelFirstDetect = levelLastDetect = -100.0f; marginDb = 0.0f;
-    rampGainDb = 0.0f; candidates = 0; limGain = 1.0f;
+    rampGainDb = 0.0f; candidates = 0; replaced = 0; limGain = 1.0f;
     std::fill (accN.begin(), accN.end(), 0.0); accFramesN = 0; accFramesXY = 0;
 }
 
@@ -723,7 +767,7 @@ EngineStatus Engine::getStatus() const
     s.phaseProgress = phase == AutoPhase::Silence ? (float) (el / 1.5)
                     : phase == AutoPhase::Sweep   ? (float) (el / (sweepSec + sweepTail))
                     : phase == AutoPhase::Noise   ? (float) (el / 8.0) : 0.0f;
-    s.testSignal = cal.testSignal;
+    s.testSignal = cal.testSignal; s.replaced = replaced;
     s.fixedCount = countFixed(); s.dynamicCount = countDynamic();
     s.calNotchLimit = cal.notchLimit;
     s.warnLimit = warnLimit; s.warnClip = now() < clipUntil;

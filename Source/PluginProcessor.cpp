@@ -45,7 +45,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PafProcessor::createLayout()
                          .withStringFromValueFunction ([] (float v, int) { return v >= 61 ? String ("Mai") : String ((int) v) + " s"; })));
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::learn, 1 }, "Memorizza inneschi durante il live", true));
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::spectrum, 1 }, "Grafico spettro", true));
-    p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::callimit, 1 }, "Limite notch calibrazione", 1, 16, 8));
+    p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::callimit, 1 }, "Limite notch calibrazione", 2, 40, 10));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::ceiling, 1 }, "Limiter sicurezza", NormalisableRange<float> (-24, 0, 0.5f), -6.0f, dbAttr));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::testlevel, 1 }, "Livello segnale di test", NormalisableRange<float> (-50, -10, 0.5f), -30.0f, dbAttr));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxramp, 1 }, "Aumento gain max", NormalisableRange<float> (3, 24, 1), 12.0f, dbAttr));
@@ -179,6 +179,14 @@ void PafProcessor::applyLiveToParams (const LiveParams& lp, int preset)
     applyingPreset = false;
 }
 
+void PafProcessor::ensureLimitFits (int n)
+{
+    // un profilo con piu notch del limite alza il limite, cosi nessun notch viene tolto
+    if (auto* p = apvts.getParameter (ids::callimit))
+        if ((int) apvts.getRawParameterValue (ids::callimit)->load() < n)
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) juce::jmin (40, n)));
+}
+
 Profile PafProcessor::makeProfile (const juce::String& name) const
 {
     Profile p;
@@ -205,6 +213,7 @@ bool PafProcessor::loadProfile (const juce::String& name)
 {
     Profile p;
     if (! ProfileManager::load (name, p)) return false;
+    ensureLimitFits ((int) p.notches.size());
     engine.setFixedNotches (p.notches);
     applyLiveToParams (p.live, p.preset);
     profileName = p.name;
@@ -242,7 +251,7 @@ void PafProcessor::mergeLearnedIntoCurrent()
             if (r < semi) { near = true; f.count += l.count; f.depthDb = std::min (f.depthDb, juce::jlimit (-18.0f, -3.0f, l.depthDb)); break; }
         }
         if (! near && (int) fixed.size() < Engine::maxFixed)
-            fixed.push_back ({ l.freq, juce::jlimit (-18.0f, -3.0f, l.depthDb), 14.4f, NotchSource::Live, l.count });
+            fixed.push_back ({ l.freq, juce::jlimit (-18.0f, -3.0f, l.depthDb), 14.4f, NotchSource::Live, l.count, juce::jlimit (-18.0f, -3.0f, l.depthDb), 0.0f });
     }
     engine.setFixedNotches (fixed);
     engine.clearLearned();
@@ -275,7 +284,10 @@ void PafProcessor::setStateInformation (const void* data, int size)
     profileName = xml->getStringAttribute ("profileName");
     Profile p;
     if (Profile::fromJson (xml->getStringAttribute ("profileJson"), p))
+    {
+        ensureLimitFits ((int) p.notches.size());
         engine.setFixedNotches (p.notches);
+    }
 }
 
 juce::AudioProcessorEditor* PafProcessor::createEditor() { return new PafEditor (*this); }
