@@ -17,6 +17,7 @@ namespace ids
     static const char* ceiling = "ceiling";
     static const char* testlevel = "testlevel";
     static const char* maxramp = "maxramp";
+    static const char* testsignal = "testsignal";
 }
 
 struct PresetValues { float sens, confirm, maxdepth, numlive, release; };
@@ -46,8 +47,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PafProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool>  (ParameterID { ids::spectrum, 1 }, "Grafico spettro", true));
     p.push_back (std::make_unique<AudioParameterInt>   (ParameterID { ids::callimit, 1 }, "Limite notch calibrazione", 1, 16, 8));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::ceiling, 1 }, "Limiter sicurezza", NormalisableRange<float> (-24, 0, 0.5f), -6.0f, dbAttr));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::testlevel, 1 }, "Livello rumore di test", NormalisableRange<float> (-50, -10, 0.5f), -30.0f, dbAttr));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::testlevel, 1 }, "Livello segnale di test", NormalisableRange<float> (-50, -10, 0.5f), -30.0f, dbAttr));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxramp, 1 }, "Aumento gain max", NormalisableRange<float> (3, 24, 1), 12.0f, dbAttr));
+    p.push_back (std::make_unique<AudioParameterChoice>(ParameterID { ids::testsignal, 1 }, "Segnale di test",
+                     StringArray { "Sweep", "Rumore rosa", "Entrambi" }, 0));
     return { p.begin(), p.end() };
 }
 
@@ -104,6 +107,7 @@ void PafProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     cp.ceilingDb   = apvts.getRawParameterValue (ids::ceiling)->load();
     cp.testLevelDb = apvts.getRawParameterValue (ids::testlevel)->load();
     cp.maxRampDb   = apvts.getRawParameterValue (ids::maxramp)->load();
+    cp.testSignal  = (int) apvts.getRawParameterValue (ids::testsignal)->load();
     engine.setCalParams (cp);
     engine.setSpectrumEnabled (apvts.getRawParameterValue (ids::spectrum)->load() > 0.5f);
 

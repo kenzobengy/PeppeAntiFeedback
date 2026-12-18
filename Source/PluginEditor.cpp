@@ -233,15 +233,21 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     // ---- CALIBRAZIONE
     auto& cp = pages[1];
     manTitle.setText ("2. CALIBRAZIONE MANUALE - alza tu il gain piano piano (da sola o dopo la completa)", dontSendNotification);
-    autoTitle.setText ("1. CALIBRAZIONE COMPLETA - rumore rosa + aumento automatico del gain", dontSendNotification);
-    commonTitle.setText ("SICUREZZA (vale per entrambe)", dontSendNotification);
+    autoTitle.setText ("1. CALIBRAZIONE COMPLETA - misura (sweep / rumore rosa) + aumento automatico del gain", dontSendNotification);
+    commonTitle.setText ("LIMITI E SICUREZZA (valgono per entrambe)", dontSendNotification);
     for (auto* l : { &manTitle, &autoTitle, &commonTitle })
     { l->setFont (FontOptions (16.0f, Font::bold)); l->setColour (Label::textColourId, col::accent); cp.addAndMakeVisible (*l); }
     for (auto* l : { &manStatus, &autoStatus })
     { l->setFont (FontOptions (16.0f)); l->setJustificationType (Justification::topLeft); cp.addAndMakeVisible (*l); }
     setupKnob (kLimit, cp, "callimit", "Limite notch");
-    setupKnob (kTest, cp, "testlevel", "Livello rumore di test");
+    setupKnob (kTest, cp, "testlevel", "Livello segnale di test");
     setupKnob (kRamp, cp, "maxramp", "Aumento gain max");
+    testSigLabel.setText ("Segnale di test", dontSendNotification);
+    testSigLabel.setFont (FontOptions (16.0f));
+    testSigBox.addItemList ({ "Sweep", "Rumore rosa", "Entrambi (sweep + rumore rosa)" }, 1);
+    cp.addAndMakeVisible (testSigLabel);
+    cp.addAndMakeVisible (testSigBox);
+    testSigAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "testsignal", testSigBox);
     setupKnob (kCeiling, cp, "ceiling", "Limiter di sicurezza");
     manBtn.onClick = [this] {
         if (proc.engine.getStatus().mode == EngineMode::CalManual) proc.engine.stopCalibration();
@@ -510,17 +516,18 @@ void PafEditor::timerCallback()
         {
             switch (st.phase)
             {
-                case AutoPhase::Silence: a << "1/3  Misura del rumore di fondo (silenzio)... " << (int) (st.phaseProgress * 100) << "%"; break;
-                case AutoPhase::Noise:   a << "2/3  Rumore rosa in corso... " << (int) (st.phaseProgress * 100) << "%"; break;
-                case AutoPhase::Ramp:    a << "3/3  Aumento gain: " << (st.rampGainDb >= 0 ? "+" : "") << String (st.rampGainDb, 0)
-                                           << " dB   Candidati dal rumore rosa: " << st.candidates
+                case AutoPhase::Silence: a << "Misura del rumore di fondo (silenzio)... " << (int) (st.phaseProgress * 100) << "%"; break;
+                case AutoPhase::Sweep:   a << "Sweep in corso (20 Hz - 20 kHz)... " << (int) jmin (100.0f, st.phaseProgress * 100) << "%"; break;
+                case AutoPhase::Noise:   a << "Rumore rosa in corso... " << (int) jmin (100.0f, st.phaseProgress * 100) << "%"; break;
+                case AutoPhase::Ramp:    a << "Aumento gain: " << (st.rampGainDb >= 0 ? "+" : "") << String (st.rampGainDb, 0)
+                                           << " dB   Frequenze trovate dalla misura: " << st.candidates
                                            << "   Notch: " << st.fixedCount << " / " << st.calNotchLimit; break;
                 default: break;
             }
             a << warn;
         }
         else if (st.autoFinished)
-            a << "Completata. Candidati dal rumore rosa: " << st.candidates << ".  Margine raggiunto: +" << String (st.marginDb, 0)
+            a << "Completata. Frequenze trovate dalla misura: " << st.candidates << ".  Margine raggiunto: +" << String (st.marginDb, 0)
               << " dB" << (st.ready ? "\nPROFILO PRONTO." : "") << warn << saveHint;
         else a << "Ferma.";
         autoStatus.setText (a, dontSendNotification);
@@ -602,21 +609,25 @@ void PafEditor::resized()
     // CALIBRAZIONE
     {
         auto b = pages[1].getLocalBounds();
-        const int rh = 38;
+        const int rh = 34;
         autoTitle.setBounds (b.removeFromTop (26));
         auto a1 = b.removeFromTop (rh + 6);
         autoBtn.setBounds (a1.removeFromRight (220).reduced (2));
-        knobRow (kTest, a1.reduced (4, 3));
+        a1 = a1.reduced (4, 3);
+        testSigLabel.setBounds (a1.removeFromLeft (220));
+        testSigBox.setBounds (a1.removeFromLeft (320));
+        knobRow (kTest, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
         knobRow (kRamp, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
-        autoStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 4)));
+        autoStatus.setBounds (b.removeFromTop (54));
 
         manTitle.setBounds (b.removeFromTop (26));
-        auto m1 = b.removeFromTop (rh + 6);
-        manBtn.setBounds (m1.removeFromRight (220).reduced (2));
-        knobRow (kLimit, m1.reduced (4, 3));
-        manStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 2)));
+        auto m1 = b.removeFromTop (60);
+        manBtn.setBounds (m1.removeFromRight (220).removeFromTop (rh + 6).reduced (2));
+        manStatus.setBounds (m1.reduced (0, 2));
+        b.removeFromTop (4);
 
         commonTitle.setBounds (b.removeFromTop (26));
+        knobRow (kLimit, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
         knobRow (kCeiling, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
     }
 

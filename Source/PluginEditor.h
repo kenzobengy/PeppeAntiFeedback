@@ -112,6 +112,9 @@ private:
     juce::Label manTitle, autoTitle, manStatus, autoStatus, commonTitle;
     Knob kLimit, kTest, kRamp, kCeiling;
     juce::TextButton manBtn, autoBtn;
+    juce::Label testSigLabel;
+    juce::ComboBox testSigBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> testSigAtt;
 
     // PROFILI
     ProfileListModel profModel;

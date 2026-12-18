@@ -34,6 +34,7 @@ void Engine::prepare (double sampleRate)
     accX.assign (magDb.size(), 0.0);
     accY.assign (magDb.size(), 0.0);
     accN.assign (magDb.size(), 0.0);
+    accYmax.assign (magDb.size(), 0.0);
     fifoPos = hopCounter = 0;
 
     rmsCoeff = std::exp (-1.0f / (0.3f * (float) sr));
@@ -162,6 +163,20 @@ void Engine::process (float* data, int numSamples)
             float gen = 0.0f;
             if (mode == EngineMode::CalAuto && phase == AutoPhase::Silence) y = 0.0f;
             else if (mode == EngineMode::CalAuto && phase == AutoPhase::Noise) { gen = nextPink() * testAmp; y = gen; }
+            else if (mode == EngineMode::CalAuto && phase == AutoPhase::Sweep)
+            {
+                // sweep sinusoidale logaritmico 20 Hz -> 20 kHz con brevi dissolvenze
+                const double el = now() - phaseStart;
+                if (el < sweepSec)
+                {
+                    const double f = 20.0 * std::exp (el / sweepSec * std::log (1000.0));
+                    sweepPhase += 2.0 * juce::MathConstants<double>::pi * f / sr;
+                    if (sweepPhase > 6.283185307179586) sweepPhase -= 6.283185307179586;
+                    const double fade = std::min (1.0, std::min (el, sweepSec - el) / 0.05);
+                    gen = (float) (std::sin (sweepPhase) * fade) * testAmp * 1.41421356f;
+                }
+                y = gen;
+            }
 
             if (calibrating)
             {
@@ -233,24 +248,29 @@ void Engine::runFrame()
                 for (int k = 0; k < nb; ++k) accN[(size_t) k] += std::pow (10.0, magDb[(size_t) k] / 10.0);
                 ++accFramesN;
             }
-            if (el > 1.5) { phase = AutoPhase::Noise; phaseStart = t; accFramesXY = 0;
-                            std::fill (accX.begin(), accX.end(), 0.0); std::fill (accY.begin(), accY.end(), 0.0); }
+            if (el > 1.5) startMeasure (cal.testSignal == 1 ? AutoPhase::Noise : AutoPhase::Sweep, t);
             return;
         }
-        if (phase == AutoPhase::Noise)
+        if (phase == AutoPhase::Noise || phase == AutoPhase::Sweep)
         {
-            if (el > 0.5)
+            const bool sweep = phase == AutoPhase::Sweep;
+            if (el > (sweep ? 0.0 : 0.5))
             {
-                for (int k = 0; k < nb; ++k) accY[(size_t) k] += std::pow (10.0, magDb[(size_t) k] / 10.0);
+                for (int k = 0; k < nb; ++k)
+                {
+                    const double p = std::pow (10.0, magDb[(size_t) k] / 10.0);
+                    accY[(size_t) k] += p;
+                    accYmax[(size_t) k] = std::max (accYmax[(size_t) k], p);
+                }
                 doFft (noiseFifo);
                 for (int k = 0; k < nb; ++k) { double m = fftData[(size_t) k] * norm; accX[(size_t) k] += m * m + 1e-18; }
                 ++accFramesXY;
             }
-            if (el > 8.0)
+            if (el > (sweep ? sweepSec + sweepTail : 8.0))
             {
                 finishNoiseAnalysis();
-                phase = AutoPhase::Ramp; phaseStart = t;
-                rampGainDb = 0.0f; rampNextStep = t + 1.5; rampHoldUntil = t; timeLastDetect = t;
+                if (sweep && cal.testSignal == 2) startMeasure (AutoPhase::Noise, t);
+                else endMeasure (t);
             }
             return;
         }
@@ -288,6 +308,20 @@ void Engine::runFrame()
     if (live.enabled && live.liveDetect) detect();
 }
 
+void Engine::startMeasure (AutoPhase p, double t)
+{
+    phase = p; phaseStart = t; accFramesXY = 0; sweepPhase = 0.0;
+    std::fill (accX.begin(), accX.end(), 0.0);
+    std::fill (accY.begin(), accY.end(), 0.0);
+    std::fill (accYmax.begin(), accYmax.end(), 0.0);
+}
+
+void Engine::endMeasure (double t)
+{
+    phase = AutoPhase::Ramp; phaseStart = t;
+    rampGainDb = 0.0f; rampNextStep = t + 1.5; rampHoldUntil = t; timeLastDetect = t;
+}
+
 void Engine::finishNoiseAnalysis()
 {
     const int nb = (int) magDb.size();
@@ -303,7 +337,7 @@ void Engine::finishNoiseAnalysis()
         const double y = accY[(size_t) k] / accFramesXY;
         const double x = accX[(size_t) k] / accFramesXY;
         const double n = accFramesN > 0 ? accN[(size_t) k] / accFramesN : 0.0;
-        if (y > 4.0 * n && x > 0)
+        if (accYmax[(size_t) k] > 4.0 * n && x > 0)
         {
             H[(size_t) k] = (float) (10.0 * std::log10 (y / x));
             valid[(size_t) k] = 1;
@@ -340,7 +374,6 @@ void Engine::finishNoiseAnalysis()
     std::sort (cands.begin(), cands.end(), [] (const Cand& a, const Cand& b) { return a.h > b.h; });
 
     const int allowed = std::max (1, cal.notchLimit / 2);
-    candidates = 0;
     for (auto& c : cands)
     {
         if (candidates >= allowed || countFixed() >= cal.notchLimit) break;
@@ -688,7 +721,9 @@ EngineStatus Engine::getStatus() const
     s.mode = mode; s.phase = phase;
     const double el = now() - phaseStart;
     s.phaseProgress = phase == AutoPhase::Silence ? (float) (el / 1.5)
+                    : phase == AutoPhase::Sweep   ? (float) (el / (sweepSec + sweepTail))
                     : phase == AutoPhase::Noise   ? (float) (el / 8.0) : 0.0f;
+    s.testSignal = cal.testSignal;
     s.fixedCount = countFixed(); s.dynamicCount = countDynamic();
     s.calNotchLimit = cal.notchLimit;
     s.warnLimit = warnLimit; s.warnClip = now() < clipUntil;

@@ -41,10 +41,11 @@ struct CalParams
     float ceilingDb    = -6.0f;
     float testLevelDb  = -30.0f;
     float maxRampDb    = 12.0f;
+    int   testSignal   = 0;   // 0 = sweep, 1 = rumore rosa, 2 = entrambi
 };
 
 enum class EngineMode { Live, CalManual, CalAuto };
-enum class AutoPhase  { Idle, Silence, Noise, Ramp, Done };
+enum class AutoPhase  { Idle, Silence, Sweep, Noise, Ramp, Done };
 
 struct EngineStatus
 {
@@ -63,6 +64,7 @@ struct EngineStatus
     int   candidates = 0;       // candidati trovati dalla misura con rumore rosa
     int   learnedRecurrent = 0;
     bool  autoFinished = false;
+    int   testSignal = 0;
 };
 
 class Engine
@@ -179,7 +181,11 @@ private:
     // rumore rosa
     juce::Random rng;
     float pk0 = 0, pk1 = 0, pk2 = 0, pinkNorm = 1.0f;
-    std::vector<double> accX, accY, accN;
+    std::vector<double> accX, accY, accN, accYmax;
+    double sweepPhase = 0.0;
+    static constexpr double sweepSec = 10.0, sweepTail = 0.6;
+    void startMeasure (AutoPhase p, double t);
+    void endMeasure (double t);
     int accFramesXY = 0, accFramesN = 0;
 
     std::vector<LearnedFreq> learned;
