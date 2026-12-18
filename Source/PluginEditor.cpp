@@ -232,8 +232,8 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
 
     // ---- CALIBRAZIONE
     auto& cp = pages[1];
-    manTitle.setText ("CALIBRAZIONE MANUALE - alza tu il gain piano piano", dontSendNotification);
-    autoTitle.setText ("CALIBRAZIONE COMPLETA - rumore rosa + aumento automatico del gain", dontSendNotification);
+    manTitle.setText ("2. CALIBRAZIONE MANUALE - alza tu il gain piano piano (da sola o dopo la completa)", dontSendNotification);
+    autoTitle.setText ("1. CALIBRAZIONE COMPLETA - rumore rosa + aumento automatico del gain", dontSendNotification);
     commonTitle.setText ("SICUREZZA (vale per entrambe)", dontSendNotification);
     for (auto* l : { &manTitle, &autoTitle, &commonTitle })
     { l->setFont (FontOptions (16.0f, Font::bold)); l->setColour (Label::textColourId, col::accent); cp.addAndMakeVisible (*l); }
@@ -603,18 +603,18 @@ void PafEditor::resized()
     {
         auto b = pages[1].getLocalBounds();
         const int rh = 38;
-        manTitle.setBounds (b.removeFromTop (26));
-        auto m1 = b.removeFromTop (rh + 6);
-        manBtn.setBounds (m1.removeFromRight (220).reduced (2));
-        knobRow (kLimit, m1.reduced (4, 3));
-        manStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 4)));
-
         autoTitle.setBounds (b.removeFromTop (26));
         auto a1 = b.removeFromTop (rh + 6);
         autoBtn.setBounds (a1.removeFromRight (220).reduced (2));
         knobRow (kTest, a1.reduced (4, 3));
         knobRow (kRamp, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
-        autoStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 2)));
+        autoStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 4)));
+
+        manTitle.setBounds (b.removeFromTop (26));
+        auto m1 = b.removeFromTop (rh + 6);
+        manBtn.setBounds (m1.removeFromRight (220).reduced (2));
+        knobRow (kLimit, m1.reduced (4, 3));
+        manStatus.setBounds (b.removeFromTop (jmax (70, b.getHeight() / 2)));
 
         commonTitle.setBounds (b.removeFromTop (26));
         knobRow (kCeiling, b.removeFromTop (rh).reduced (4, 3).withTrimmedRight (220));
