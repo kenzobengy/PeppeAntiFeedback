@@ -3,6 +3,9 @@ name: Build
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'PeppeDaw/**'
+      - '.github/workflows/daw.yml'
   workflow_dispatch:
 
 permissions:
