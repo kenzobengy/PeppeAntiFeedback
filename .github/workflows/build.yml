@@ -30,13 +30,18 @@ jobs:
         shell: bash
         run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
 
-      - name: Scarica ASIO SDK (solo Windows, facoltativo)
+      - name: ASIO SDK (solo Windows)
         if: runner.os == 'Windows'
         shell: bash
         continue-on-error: true
         run: |
-          curl -L -f -o asio.zip https://www.steinberg.net/asiosdk && unzip -q asio.zip -d asio_tmp && \
-          echo "ASIO_DIR=$(cd asio_tmp/* && pwd -W)" >> $GITHUB_ENV || echo "ASIO non scaricato, uso WASAPI"
+          /c/msys64/usr/bin/bash -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-asiosdk"
+          if [ -f /c/msys64/ucrt64/include/asiosdk/common/iasiodrv.h ]; then
+            echo "ASIO_DIR=C:/msys64/ucrt64/include/asiosdk" >> $GITHUB_ENV
+            echo "ASIO SDK trovato"
+          else
+            echo "ASIO SDK NON trovato"
+          fi
 
       - name: Configura
         shell: bash
