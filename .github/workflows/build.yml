@@ -19,8 +19,20 @@ jobs:
         include:
           - os: macos-latest
             name: Mac
+            arch: ''
+            archname: ''
           - os: windows-latest
             name: Windows
+            arch: x64
+            archname: x64
+          - os: windows-latest
+            name: Windows
+            arch: Win32
+            archname: x86
+          - os: windows-latest
+            name: Windows
+            arch: ARM64
+            archname: ARM64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +62,7 @@ jobs:
         shell: bash
         run: |
           if [ -n "$ASIO_DIR" ]; then EXTRA="-DASIO_SDK_DIR=$ASIO_DIR"; fi
+          if [ -n "${{ matrix.arch }}" ]; then EXTRA="$EXTRA -A ${{ matrix.arch }}"; fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release $EXTRA
 
       - name: Compila
@@ -86,14 +99,14 @@ jobs:
             mkdir -p pkg
             cp -R "$OUT/VST3/PeppeAntiFeedback.vst3" pkg/
             cp "$OUT/Standalone/PeppeAntiFeedback.exe" pkg/
-            (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows_file_separati.zip . > /dev/null)
+            (cd pkg && 7z a -tzip ../PeppeAntiFeedback_V${VER}_Windows_${{ matrix.archname }}_file_separati.zip . > /dev/null)
             choco install innosetup -y --no-progress > /dev/null || true
-            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" installer.iss
+            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" "//DArch=${{ matrix.archname }}" installer.iss
           fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
+          name: ${{ matrix.name }}${{ matrix.archname }}
           path: PeppeAntiFeedback_V*_${{ matrix.name }}*
 
   release:

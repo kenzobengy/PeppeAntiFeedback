@@ -36,6 +36,7 @@ juce_add_plugin(PeppeAntiFeedback
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "PeppeAntiFeedback usa l'ingresso audio per eliminare il Larsen."
     VST3_CATEGORIES Fx EQ
+    VST3_AUTO_MANIFEST FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
     FORMATS ${PAF_FORMATS})
 

@@ -38,9 +38,9 @@ public:
     {
         if (view == nullptr) return;
         engine.stop();
-        project->save();
-        engine.setProject (nullptr);
         view.reset();
+        engine.saveProject();
+        engine.setProject (nullptr);
         project.reset();
         start.setVisible (true);
         start.setRecent (recent.getAllFilenames());
@@ -95,10 +95,19 @@ class PeppeDawApp : public JUCEApplication
 public:
     const String getApplicationName() override { return "Peppe Daw"; }
     const String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override { return false; }
+    bool moreThanOneInstanceAllowed() override { return true; }
 
-    void initialise (const String&) override
+    void initialise (const String& cmd) override
     {
+        // processo figlio per la ricerca protetta dei plugin
+        if (cmd.contains ("--peppedaw-scan"))
+        {
+            auto args = getCommandLineParameterArray();
+            args.insert (0, "exe");
+            setApplicationReturnValue (PluginHost::runChildScan (args));
+            quit();
+            return;
+        }
         LookAndFeel::setDefaultLookAndFeel (&lnf);
         window = std::make_unique<MainWindow>();
     }

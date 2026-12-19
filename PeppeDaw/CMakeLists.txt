@@ -26,15 +26,30 @@ juce_add_gui_app(PeppeDaw
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Peppe Daw usa la scheda audio per registrare.")
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" PAF_VERSION_NUM)
+string(STRIP "${PAF_VERSION_NUM}" PAF_VERSION_NUM)
+
+file(GLOB SHINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/shine/*.c")
+
 target_sources(PeppeDaw PRIVATE
-    Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp
-    Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp)
+    Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
+    Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp
+    Source/Exporter.cpp Source/AlsWriter.cpp
+    ../Source/Engine.cpp ../Source/Profile.cpp ../Source/PluginProcessor.cpp ../Source/PluginEditor.cpp
+    ${SHINE_SOURCES})
+
+if(MSVC)
+    set_source_files_properties(${SHINE_SOURCES} PROPERTIES COMPILE_DEFINITIONS "__attribute__(x)=")
+endif()
+set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 target_compile_definitions(PeppeDaw PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_APPLICATION_NAME_STRING="Peppe Daw"
     JUCE_APPLICATION_VERSION_STRING="${DAW_VERSION_NUM}"
-    DAW_VERSION_TEXT="V${DAW_VERSION_NUM}")
+    DAW_VERSION_TEXT="V${DAW_VERSION_NUM}"
+    PAF_VERSION_TEXT="V${PAF_VERSION_NUM}"
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LV2=0 JUCE_PLUGINHOST_LADSPA=0)
 
 if(WIN32 AND DEFINED ASIO_SDK_DIR AND EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h")
     message(STATUS "ASIO abilitato: ${ASIO_SDK_DIR}")
