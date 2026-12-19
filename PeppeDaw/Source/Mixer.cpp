@@ -1140,7 +1140,12 @@ void MixerPanel::buildPageTabs()
         b->setClickingTogglesState (true);
         b->setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
         b->setToggleState (p == project.currentPage, dontSendNotification);
-        b->onClick = [this, p] { project.currentPage = p; host.markDirty(); MessageManager::callAsync ([sp = Component::SafePointer<MixerPanel> (this)] { if (sp) sp->refresh(); }); };
+        Component::SafePointer<MixerPanel> safe (this);
+        b->onClick = [this, p, safe] {
+            project.currentPage = p;
+            host.markDirty();
+            MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refresh(); });
+        };
         addAndMakeVisible (b);
     }
 }
