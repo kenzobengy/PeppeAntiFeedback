@@ -38,9 +38,6 @@ target_sources(PeppeDaw PRIVATE
     ../Source/Engine.cpp ../Source/Profile.cpp ../Source/PluginProcessor.cpp ../Source/PluginEditor.cpp
     ${SHINE_SOURCES})
 
-if(MSVC)
-    set_source_files_properties(${SHINE_SOURCES} PROPERTIES COMPILE_DEFINITIONS "__attribute__(x)=")
-endif()
 set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 target_compile_definitions(PeppeDaw PRIVATE
