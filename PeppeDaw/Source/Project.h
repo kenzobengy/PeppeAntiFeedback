@@ -3,33 +3,105 @@
 #include <vector>
 #include <array>
 
-// Una registrazione su una traccia
+// Modalita del progetto, scelta alla creazione
+enum class Mode { Bridge = 0, Rehearsal = 1, Studio = 2 };
+
+// Una registrazione su una traccia (audio o MIDI)
 struct Clip
 {
-    juce::String file;           // percorso relativo alla cartella del progetto
-    juce::int64 start = 0;       // posizione in campioni
+    juce::String file;           // percorso relativo alla cartella del progetto (.wav o .mid)
+    juce::String fxFile;         // Bridge: versione registrata con i plugin (facoltativa)
+    juce::int64 start = 0;       // posizione sulla timeline in campioni
     juce::int64 length = 0;      // durata in campioni
+    juce::int64 offset = 0;      // punto di partenza dentro il file (dopo un taglio)
+    juce::int64 fadeIn = 0, fadeOut = 0;
+    bool midi = false;
+    juce::int64 end() const { return start + length; }
+};
+
+// Variante di un plugin per l'altro sistema (es. VST3 su Windows al posto di un AU del Mac)
+struct PluginVariant
+{
+    juce::String platform;       // "win" o "mac"
+    juce::String id, name, state;
 };
 
 // Uno slot della catena plugin
 struct PluginSlot
 {
-    juce::String id;             // "" = vuoto, "builtin:PeppeAntiFeedback" oppure XML della PluginDescription
+    juce::String id;             // "" = vuoto, altrimenti XML della PluginDescription
     juce::String name;
     juce::String state;          // stato del plugin (base64)
+    juce::String params;         // fotografia dei parametri per nome (JSON), per il passaggio Mac <-> Windows
+    PluginVariant alt;           // variante per l'altro sistema
     bool bypass = false;
+    bool disabled = false;       // slot grigio: plugin non disponibile qui, l'audio passa senza effetto
+
+    static juce::String thisPlatform()
+    {
+       #if JUCE_MAC
+        return "mac";
+       #else
+        return "win";
+       #endif
+    }
+    bool usesAlt() const          { return alt.id.isNotEmpty() && alt.platform == thisPlatform(); }
+    juce::String activeId() const    { return usesAlt() ? alt.id : id; }
+    juce::String activeName() const  { return usesAlt() ? alt.name : name; }
+    juce::String activeState() const { return usesAlt() ? alt.state : state; }
+    void setActiveState (const juce::String& s) { if (usesAlt()) alt.state = s; else state = s; }
+};
+
+// EQ interno della traccia (leggerissimo)
+struct EqBand
+{
+    bool on = false;
+    int type = 1;                // 0 passa-alto, 1 campana, 2 passa-basso
+    float freq = 1000.0f, gainDb = 0.0f, q = 1.0f;
+    int slope = 12;              // passa-alto/passa-basso: 12, 24, 36, 48 dB/ottava
+};
+
+struct EqSettings
+{
+    bool enabled = false;
+    int style = 0;               // 0 grafico a punti, 1 a manopole
+    int position = 0;            // posto nella catena: 0 = prima del plugin 1 ... 4 = dopo il plugin 4
+    std::array<EqBand, 5> bands;
+    float lowDb = 0.0f, midDb = 0.0f, highDb = 0.0f, midFreq = 1000.0f;
+
+    EqSettings()
+    {
+        bands[0] = { false, 0, 80.0f, 0.0f, 0.707f, 12 };
+        bands[1] = { false, 1, 250.0f, 0.0f, 1.0f, 12 };
+        bands[2] = { false, 1, 1000.0f, 0.0f, 1.0f, 12 };
+        bands[3] = { false, 1, 4000.0f, 0.0f, 1.0f, 12 };
+        bands[4] = { false, 2, 12000.0f, 0.0f, 0.707f, 12 };
+    }
 };
 
 struct Track
 {
     juce::String name;
-    int input = -1;              // ingresso (indice tra gli ingressi attivi), -1 = nessuno
+    bool midi = false;           // traccia MIDI (strumento) invece che audio
+    bool stereo = false;         // traccia audio stereo: ingressi input e input+1
+    int input = -1;              // ingresso audio (indice tra gli ingressi attivi), -1 = nessuno
+    juce::String midiDevice;     // identificatore del dispositivo MIDI, "" = tutti i dispositivi
+    int midiChannel = 0;         // 0 = All, 1..16
+    juce::String midiOutDevice;  // uscita MIDI esterna, "" = nessuna
     int output = -1;             // -1 = master, altrimenti uscita diretta (indice tra le uscite attive)
+    bool toMaster = false;       // Studio: con uscita diretta manda anche al master
     bool arm = false, mute = false, solo = false, monitor = false;
     float volumeDb = 0.0f;
     float pan = 0.0f;            // -1 sinistra ... +1 destra
+    float returnDb = 0.0f;       // Bridge: livello del ritorno al mixer (-12..+12)
+    bool returnLock = false;
     std::array<PluginSlot, 4> plugins;
+    EqSettings eq;
+    std::vector<float> matrix;   // Rehearsal: livello verso ogni canale d'uscita (dB, -100 = spento)
+    int page = 0;                // Rehearsal: pagina del mixer
     std::vector<Clip> clips;
+
+    float sendDb (int ch) const { return ch >= 0 && ch < (int) matrix.size() ? matrix[(size_t) ch] : -100.0f; }
 };
 
 struct Marker
@@ -38,11 +110,13 @@ struct Marker
     juce::int64 pos = 0;
 };
 
-// Progetto: frequenza e bit sono scelti alla creazione e restano fissi
+// Progetto: frequenza, bit e modalita sono scelti alla creazione
 struct Project
 {
     juce::String name;
     juce::File folder;
+    Mode mode = Mode::Studio;
+    Mode homeMode = Mode::Studio;    // modalita di partenza (Sala prove puo passare a Studio e tornare)
     double sampleRate = 48000.0;
     int bits = 24;               // 16, 24 o 32 (float)
     std::vector<Track> tracks;
@@ -52,16 +126,37 @@ struct Project
     float masterDb = 0.0f;
     int masterOut = 0;           // prima uscita della coppia (indice tra le uscite attive)
     int monitorOut = -1;         // coppia d'ascolto aggiuntiva (cuffie/aux), -1 = nessuna
+    int masterMode = 1;          // Studio: 0 solo in riproduzione, 1 sempre, 2 spento
+    bool silenceLiveOnPlay = false;
 
-    // tempo, metronomo, conteggio
+    // Bridge Mixer
+    int recMode = 0;             // 0 pulita (senza plugin), 1 con plugin, 2 entrambe
+    int listenOut = 0;           // coppia d'ascolto del riascolto
+    float listenDb = 0.0f;
+    bool listenOnOtherDevice = false;
+    juce::String listenDeviceType, listenDeviceName;
+    int soundcheckOthers = 0;    // soundcheck: tracce non in Solo 0 = zitte, 1 = restano dal vivo
+
+    // Rehearsal Room
+    std::vector<bool> pairUnlinked;   // coppie d'uscita sbloccate (canali separati)
+    juce::StringArray pages;
+    int tracksPerPage = 5;
+    int currentPage = 0;
+    int rehearsalView = 0;       // 0 tracce, 1 per uscita, 2 matrice
+    int viewOutPair = 0;
+    int studioListenOut = 0;     // coppia d'ascolto quando la Sala prove passa in Studio
+
+    // tempo, metronomo, conteggio, loop
     double bpm = 120.0;
     int sigNum = 4, sigDen = 4;
-    bool metroPlay = false;      // metronomo in riproduzione
-    bool metroRec = true;        // metronomo durante la registrazione
+    bool metroPlay = false;
+    bool metroRec = true;
     float metroDb = -6.0f;
     int metroOut = -1;           // -1 = sul master, altrimenti coppia d'uscita
     int countIn = 0;             // 0 nessuno, 2/4/6/8 battiti, 101/102 = 1/2 battute
-    bool showBars = true;        // righello in battute
+    bool showBars = true;
+    bool loopOn = false;
+    juce::int64 loopStart = 0, loopEnd = 0;
     std::vector<Marker> markers;
 
     // vista
@@ -70,9 +165,12 @@ struct Project
 
     juce::File projectFile() const { return folder.getChildFile (name + ".pdaw"); }
     juce::File audioFolder() const { return folder.getChildFile ("Audio"); }
+    juce::File midiFolder() const  { return folder.getChildFile ("MIDI"); }
     juce::File clipFile (const Clip& c) const { return folder.getChildFile (c.file); }
 
-    double beatsPerBar() const   { return (double) sigNum; }
+    bool isLinked (int pair) const { return pair < 0 || pair >= (int) pairUnlinked.size() || ! pairUnlinked[(size_t) pair]; }
+    juce::String pageName (int p) const { return p >= 0 && p < pages.size() ? pages[p] : "Pagina " + juce::String (p + 1); }
+
     double samplesPerBeat() const
     {
         // nei tempi in ottavi il battito e l'ottavo
@@ -87,15 +185,32 @@ struct Project
     juce::int64 endSample() const
     {
         juce::int64 e = 0;
-        for (auto& t : tracks) for (auto& c : t.clips) e = juce::jmax (e, c.start + c.length);
+        for (auto& t : tracks) for (auto& c : t.clips) e = juce::jmax (e, c.end());
         return e;
     }
 
     bool save() const;
     static bool load (const juce::File& f, Project& out);
+    static juce::String modeName (Mode m)
+    {
+        return m == Mode::Bridge ? "Bridge Mixer" : m == Mode::Rehearsal ? "Rehearsal Room" : "Studio";
+    }
     static juce::String bitsText (int b) { return b == 32 ? "32 bit float" : juce::String (b) + " bit"; }
     juce::String formatText() const
     {
         return juce::String (sampleRate / 1000.0, sampleRate == 44100.0 || sampleRate == 88200.0 ? 1 : 0) + " kHz / " + bitsText (bits);
     }
+
+    // impostazioni iniziali di una traccia secondo la modalita
+    void setupTrackForMode (Track& t, int index) const;
+
+    // JSON delle impostazioni di una traccia (anche per i modelli)
+    static juce::var trackSettingsToVar (const Track& t);
+    static void trackSettingsFromVar (const juce::var& v, Track& t, bool volumes, bool plugins, bool routing);
 };
+
+// Cartella dei documenti della Daw
+inline juce::File dawDocumentsFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("PalcoDawLite");
+}

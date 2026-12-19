@@ -8,10 +8,55 @@ struct MixerHost
 {
     virtual ~MixerHost() = default;
     virtual void modelChanged() = 0;                       // M/S/R/IN, volumi... cambiati
+    virtual void structureChanged() = 0;                   // tracce, pagine, tipi cambiati: ricostruire
     virtual void markDirty() = 0;                          // salvataggio automatico a breve
     virtual void openPluginEditor (int track, int slot) = 0;
     virtual void closePluginEditors (int track) = 0;
+    virtual void openEqEditor (int track) = 0;
     virtual void scanPlugins() = 0;
+    virtual void fixPlugins() = 0;                         // plugin mancanti o dell'altro sistema
+    virtual void soloClick (int track, bool exclusive) = 0;
+    virtual void trackMenu (int track, juce::Component* target) = 0;
+};
+
+// Manopola con regolazione fine (Shift o due dita), doppio clic per tornare al valore di partenza
+class FineSlider : public juce::Slider
+{
+public:
+    FineSlider() : Slider (RotaryHorizontalVerticalDrag, TextBoxBelow) {}
+    void mouseDown (const juce::MouseEvent& e) override { setFine (e); Slider::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { setFine (e); Slider::mouseDrag (e); }
+private:
+    void setFine (const juce::MouseEvent& e)
+    {
+        const bool fine = e.mods.isShiftDown() || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1;
+        setMouseDragSensitivity (fine ? 2400 : 250);
+    }
+};
+
+// Pulsante Solo: clic = si somma agli altri, Ctrl/Cmd-clic o pressione lunga = solo esclusivo
+class SoloButton : public juce::TextButton, private juce::Timer
+{
+public:
+    SoloButton() : TextButton ("S") {}
+    std::function<void (bool exclusive)> onSolo;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        longDone = false;
+        if (e.mods.isCommandDown() || e.mods.isCtrlDown()) { longDone = true; if (onSolo) onSolo (true); return; }
+        startTimer (650);
+        TextButton::mouseDown (e);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        if (longDone) { setState (buttonNormal); return; }
+        TextButton::mouseUp (e);
+    }
+    void clicked() override { if (! longDone && onSolo) onSolo (false); }
+private:
+    void timerCallback() override { stopTimer(); longDone = true; if (onSolo) onSolo (true); }
+    bool longDone = false;
 };
 
 class MixerPanel : public juce::Component, private juce::Timer
@@ -25,17 +70,32 @@ public:
     void resized() override;
 
     static juce::StringArray pairNames (const juce::StringArray& outs);
-
-private:
-    class Strip;
-    class MasterStrip;
-    void timerCallback() override;
+    int numOutputs() const;
+    void ensureMatrix (Track& t) const;
+    void setSend (int track, int pair, int side, float db);   // side: -1 coppia unita, 0 sinistro, 1 destro
+    void toggleLink (int pair);
 
     AudioEngine& engine;
     Project& project;
     MixerHost& host;
+
+private:
+    class Strip;
+    class ChainView;
+    class MasterStrip;
+    class OutputView;
+    class MatrixView;
+    void timerCallback() override;
+    void buildPageTabs();
+    std::vector<int> visibleTracks() const;
+
     juce::Viewport viewport;
     juce::Component holder;
     std::vector<std::unique_ptr<Strip>> strips;
     std::unique_ptr<MasterStrip> master;
+    std::unique_ptr<OutputView> outputView;
+    std::unique_ptr<MatrixView> matrixView;
+    // Rehearsal Room: pagine e viste
+    juce::OwnedArray<juce::TextButton> pageTabs;
+    juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" };
 };

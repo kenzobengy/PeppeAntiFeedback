@@ -1,5 +1,4 @@
 #include "PluginHost.h"
-#include "../../Source/PluginProcessor.h"
 
 using namespace juce;
 
@@ -9,14 +8,21 @@ PluginHost::PluginHost()
     loadList();
 }
 
-File PluginHost::dataFolder() const
+File PluginHost::dataFolder()
 {
-    auto f = File::getSpecialLocation (File::userApplicationDataDirectory)
+    auto base = File::getSpecialLocation (File::userApplicationDataDirectory)
                #if JUCE_MAC
                  .getChildFile ("Application Support")
                #endif
-                 .getChildFile ("PeppeDaw");
-    f.createDirectory();
+                 ;
+    auto f = base.getChildFile ("PalcoDawLite");
+    if (! f.isDirectory())
+    {
+        f.createDirectory();
+        // la prima volta riprende l'elenco dei plugin di Peppe Daw
+        auto old = base.getChildFile ("PeppeDaw").getChildFile ("plugins.xml");
+        if (old.existsAsFile()) old.copyFileTo (f.getChildFile ("plugins.xml"));
+    }
     return f;
 }
 
@@ -36,6 +42,56 @@ String PluginHost::idFor (const PluginDescription& d)
 {
     if (auto xml = d.createXml()) return xml->toString (XmlElement::TextFormat().singleLine().withoutHeader());
     return {};
+}
+
+bool PluginHost::describe (const String& id, PluginDescription& d)
+{
+    if (id.isEmpty() || id == oldBuiltinId) return false;
+    auto xml = parseXML (id);
+    return xml != nullptr && d.loadFromXml (*xml);
+}
+
+String PluginHost::formatOf (const String& id)
+{
+    PluginDescription d;
+    return describe (id, d) ? d.pluginFormatName : String();
+}
+
+bool PluginHost::isAvailable (const String& id) const
+{
+    PluginDescription d;
+    if (! describe (id, d)) return false;
+    for (auto& t : known.getTypes())
+        if (t.pluginFormatName == d.pluginFormatName && (t.fileOrIdentifier == d.fileOrIdentifier || t.createIdentifierString() == d.createIdentifierString()))
+            return true;
+    // non ancora nell'elenco: controlla che il formato esista su questo computer
+    for (int i = 0; i < formats.getNumFormats(); ++i)
+        if (formats.getFormat (i)->getName() == d.pluginFormatName)
+            return formats.getFormat (i)->doesPluginStillExist (d);
+    return false;
+}
+
+static String normalised (const String& s)
+{
+    return s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789");
+}
+
+bool PluginHost::findOtherFormat (const String& id, PluginDescription& out) const
+{
+    PluginDescription d;
+    if (! describe (id, d)) return false;
+    for (auto& t : known.getTypes())
+        if (t.pluginFormatName != d.pluginFormatName && normalised (t.name) == normalised (d.name)
+            && (d.manufacturerName.isEmpty() || normalised (t.manufacturerName) == normalised (d.manufacturerName)))
+        { out = t; return true; }
+    return false;
+}
+
+bool PluginHost::findByName (const String& name, PluginDescription& out) const
+{
+    for (auto& t : known.getTypes())
+        if (normalised (t.name) == normalised (name)) { out = t; return true; }
+    return false;
 }
 
 int PluginHost::scan (std::function<void (double, String)> progress, std::function<bool()> shouldStop)
@@ -104,35 +160,62 @@ int PluginHost::runChildScan (const StringArray& args)
     return root.writeTo (File (args[i + 3].unquoted())) ? 0 : 1;
 }
 
-std::unique_ptr<AudioProcessor> PluginHost::create (const PluginSlot& slot, double sr, int block, String& error)
+std::unique_ptr<AudioProcessor> PluginHost::create (const String& id, const String& state, double sr, int block, String& error)
 {
-    std::unique_ptr<AudioProcessor> p;
-    if (slot.id == builtinId)
+    PluginDescription d;
+    if (! describe (id, d))
     {
-        p = std::make_unique<PafProcessor>();
+        error = "Descrizione del plugin non valida";
+        return {};
     }
-    else
-    {
-        PluginDescription d;
-        if (auto xml = parseXML (slot.id); xml == nullptr || ! d.loadFromXml (*xml))
-        {
-            error = "Descrizione del plugin non valida";
-            return {};
-        }
-        p = formats.createPluginInstance (d, sr, block, error);
-        if (p == nullptr) return {};
-    }
-    // catena mono: prova mono/mono, altrimenti stereo/stereo
-    AudioProcessor::BusesLayout mono, stereo;
-    mono.inputBuses.add (AudioChannelSet::mono());   mono.outputBuses.add (AudioChannelSet::mono());
+    auto p = formats.createPluginInstance (d, sr, block, error);
+    if (p == nullptr) return {};
+
+    // effetti: stereo/stereo o mono/mono; strumenti: nessun ingresso e uscita stereo
+    AudioProcessor::BusesLayout mono, stereo, instr;
+    mono.inputBuses.add (AudioChannelSet::mono());     mono.outputBuses.add (AudioChannelSet::mono());
     stereo.inputBuses.add (AudioChannelSet::stereo()); stereo.outputBuses.add (AudioChannelSet::stereo());
-    if (! p->setBusesLayout (stereo)) p->setBusesLayout (mono);
+    instr.outputBuses.add (AudioChannelSet::stereo());
+    if (d.isInstrument)
+    {
+        if (! p->setBusesLayout (instr)) p->setBusesLayout (stereo);
+    }
+    else if (! p->setBusesLayout (stereo)) p->setBusesLayout (mono);
     p->setRateAndBufferSizeDetails (sr, block);
     p->prepareToPlay (sr, block);
-    if (slot.state.isNotEmpty())
+    if (state.isNotEmpty())
     {
         MemoryBlock mb;
-        if (mb.fromBase64Encoding (slot.state)) p->setStateInformation (mb.getData(), (int) mb.getSize());
+        if (mb.fromBase64Encoding (state)) p->setStateInformation (mb.getData(), (int) mb.getSize());
     }
     return p;
+}
+
+String PluginHost::snapshotParams (AudioProcessor& p)
+{
+    auto* o = new DynamicObject();
+    for (auto* prm : p.getParameters())
+    {
+        auto n = prm->getName (64).trim();
+        if (n.isNotEmpty()) o->setProperty (n, prm->getValue());
+    }
+    return JSON::toString (var (o), true);
+}
+
+int PluginHost::applyParams (AudioProcessor& p, const String& snapshot)
+{
+    auto v = JSON::parse (snapshot);
+    auto* o = v.getDynamicObject();
+    if (o == nullptr) return 0;
+    int done = 0;
+    for (auto* prm : p.getParameters())
+    {
+        auto n = prm->getName (64).trim();
+        if (o->hasProperty (n))
+        {
+            prm->setValueNotifyingHost (jlimit (0.0f, 1.0f, (float) o->getProperty (n)));
+            ++done;
+        }
+    }
+    return done;
 }

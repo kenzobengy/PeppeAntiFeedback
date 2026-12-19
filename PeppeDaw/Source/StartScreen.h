@@ -16,6 +16,7 @@ public:
     std::function<void (Project)> onCreate;
     std::function<void (juce::File)> onOpen;
     std::function<void()> onAudioSettings;
+    void showNewPanelForShots() { showNewPanel (true); }
 
 private:
     int getNumRows() override { return recent.size(); }
@@ -25,18 +26,19 @@ private:
     void create();
 
     juce::StringArray recent;
-    juce::Label title, subtitle, recentTitle;
+    juce::Label title, subtitle, credit, recentTitle;
     juce::TextButton bNew { "Nuovo progetto" }, bOpen { "Apri progetto..." }, bOpenRecent { "Apri selezionato" },
-                     bAudio { "Impostazioni audio" };
+                     bAudio { "Impostazioni audio" }, bInfo { "Informazioni" };
     juce::ListBox recentList { "recenti", this };
 
     // pannello nuovo progetto
     juce::Component newPanel;
-    juce::Label nTitle, lName, lFolder, lRate, lBits, lTracks, resInfo, folderPath;
+    juce::Label nTitle, lName, lFolder, lMode, modeInfo, lRate, lBits, lTracks, resInfo, folderPath;
     juce::TextEditor nameEd;
     juce::TextButton bFolder { "Scegli cartella..." }, bCreate { "Crea progetto" }, bCancel { "Annulla" },
                      bUseSuggested { "Usa consigliato" };
-    juce::ComboBox rateBox, bitsBox;
+    juce::ComboBox modeBox, rateBox, bitsBox;
+    void updateModeInfo();
     juce::Slider tracksSl { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::File parentFolder;
     ResourceSuggestion suggestion;

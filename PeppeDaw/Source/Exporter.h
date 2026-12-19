@@ -13,6 +13,8 @@ struct ExportOptions
     int mp3Kbps = 320;
     double rate = 0.0;          // 0 = come il progetto
     int bits = 24;
+    bool zip = false;           // crea anche un file ZIP della cartella
+    bool useFx = false;         // Bridge: tracce registrate con i plugin, se ci sono
 };
 
 // Esegue l'esportazione (tracce separate, progetto Ableton, mix in un file) senza interfaccia
@@ -29,6 +31,7 @@ private:
     bool exportStems (double outRate);
     bool exportMix (double outRate);
     bool writeAls (double outRate);
+    bool exportMidi();
     void setProgress (double p) { if (progressFn) progressFn (p, {}); }
     void setStatusMessage (const juce::String& s) { if (progressFn) progressFn (-1.0, s); }
     bool threadShouldExit() { return stopFn && stopFn(); }
@@ -38,6 +41,8 @@ private:
     std::function<bool()> stopFn;
     juce::StringArray stemFiles;
     std::vector<juce::int64> stemTracks;
+    std::vector<int> midiTracks;
+    juce::StringArray midiFiles;
 };
 
 // Esportazione con finestra di avanzamento
@@ -70,10 +75,12 @@ private:
     AudioEngine& engine;
     Project& project;
     juce::int64 selS, selE;
-    juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, note;
-    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox;
+    juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
+    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox;
     juce::ToggleButton tStems { "Tracce separate (WAV allineati)" }, tAls { "Progetto Ableton (.als, da Live 10)" },
-                       tMix { "Mix completo in un file" };
+                       tMix { "Mix completo in un file" }, tZip { "Crea anche un file ZIP della cartella" };
+    void updateFolderText();
+    bool hasFx = false;
     juce::TextButton bFolder { "Scegli cartella..." }, bExport { "Esporta" }, bClose { "Chiudi" };
     juce::File folder;
     std::unique_ptr<juce::FileChooser> chooser;

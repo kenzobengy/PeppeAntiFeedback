@@ -24,7 +24,7 @@ if(APPLE)
 endif()
 
 juce_add_plugin(PeppeAntiFeedback
-    COMPANY_NAME "Peppe"
+    COMPANY_NAME "Giuseppe Madonia"
     BUNDLE_ID "com.peppe.antifeedback"
     PLUGIN_MANUFACTURER_CODE Pepp
     PLUGIN_CODE Paf1

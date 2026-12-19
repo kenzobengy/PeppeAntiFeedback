@@ -4,17 +4,48 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Project.h"
 #include "PluginHost.h"
+#include "Eq.h"
 
-// Catena di 4 plugin di una traccia (sopravvive alle ricostruzioni delle tracce)
+static constexpr int maxOutChannels = 64;
+
+// Catena di una traccia: EQ interno + 4 plugin (sopravvive alle ricostruzioni delle tracce)
 struct Chain
 {
     std::array<std::unique_ptr<juce::AudioProcessor>, 4> slot;
     std::array<std::atomic<bool>, 4> bypass {};
+    TrackEq eq;
+    std::atomic<int> eqPos { 0 };
+    std::atomic<bool> allNotesOff { false };
     juce::SpinLock lock;
 };
 
-// Motore audio: riproduzione, registrazione, mixer, plugin, metronomo
-class AudioEngine : public juce::AudioIODeviceCallback
+// Seconda scheda per il riascolto silenzioso (es. la scheda interna del computer)
+class SecondOutput : public juce::AudioIODeviceCallback
+{
+public:
+    SecondOutput();
+    ~SecondOutput() override;
+    bool open (const juce::String& type, const juce::String& name, double rate, juce::String& error);
+    void close();
+    bool isOpen() const { return opened.load(); }
+    void push (const float* l, const float* r, int n);
+    juce::AudioDeviceManager manager;
+
+    void audioDeviceIOCallbackWithContext (const float* const*, int, float* const* out, int numOut, int n,
+                                           const juce::AudioIODeviceCallbackContext&) override;
+    void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
+    void audioDeviceStopped() override {}
+
+private:
+    static constexpr int fifoSize = 1 << 17;
+    juce::AbstractFifo fifo { fifoSize };
+    juce::AudioBuffer<float> data { 2, fifoSize };
+    std::atomic<bool> opened { false };
+    double rate = 48000.0;
+};
+
+// Motore audio: riproduzione, registrazione, mixer, plugin, MIDI, metronomo
+class AudioEngine : public juce::AudioIODeviceCallback, private juce::MidiInputCallback
 {
 public:
     AudioEngine();
@@ -23,21 +54,27 @@ public:
     juce::AudioDeviceManager deviceManager;
     juce::AudioFormatManager formats;
     PluginHost plugins;
+    SecondOutput second;
 
     void setProject (Project* p);       // nullptr = nessun progetto
+    Project* getProject() const { return project; }
     void rebuild();                     // dopo modifiche a tracce o registrazioni
-    void updateTrackFlags();            // arm/mute/solo/ingressi/uscite/volumi cambiati
+    void updateTrackFlags();            // arm/mute/solo/ingressi/uscite/volumi/EQ/matrice cambiati
     void saveProject();                 // salva anche lo stato dei plugin
+    void capturePluginStates();         // copia nel progetto lo stato dei plugin
 
     // catena plugin
     void syncChains();
     bool setPlugin (int track, int slot, const PluginSlot& s, juce::String& error);
+    bool loadSlot (int track, int slot, juce::String& error);   // carica il plugin dello slot gia nel progetto
+    void unloadSlot (int track, int slot);                      // toglie l'istanza ma lascia lo slot nel progetto
     void removePlugin (int track, int slot);
     void movePlugin (int track, int from, int to);
     void setBypass (int track, int slot, bool b);
     juce::AudioProcessor* getPlugin (int track, int slot);
     void addTrackChain();
     void removeTrackChain (int index);
+    void moveTrackChain (int from, int to);
 
     bool play();
     void stop();
@@ -48,19 +85,40 @@ public:
     int countBeatsLeft() const;
     juce::int64 getPosition() const { return position.load(); }
     juce::int64 getRecordStart() const { return recordStart; }
-    void setPosition (juce::int64 p)  { if (! playing.load() && ! isCounting()) position.store (juce::jmax ((juce::int64) 0, p)); }
+    void setPosition (juce::int64 p);
     juce::PropertiesFile& settings() { return *props; }
+
+    // Bridge Mixer: soundcheck virtuale
+    void setSoundcheck (bool on) { soundcheck = on; }
+    bool isSoundcheck() const    { return soundcheck.load(); }
+
+    // dissolvenza generale (cambio di modello con plugin diversi)
+    void fadeOutputs (bool down);
+    bool isFadedOut() const { return fadeTarget.load() < 0.5f && fadeGain < 0.001f; }
 
     juce::StringArray getInputNames() const;
     juce::StringArray getOutputNames() const;
     float getInputLevel (int track) const;
     float getOutputLevel (int track) const;
+    float getChannelLevel (int ch) const { return ch >= 0 && ch < maxOutChannels ? chanLevel[(size_t) ch].load() : 0.0f; }
     float getMasterLevel (int ch) const { return masterLevel[ch & 1].load(); }
+    float getListenLevel (int ch) const { return listenLevel[ch & 1].load(); }
+    int getMidiActivity (int track) const;
     double deviceRate() const;
+    int deviceBlock() const;
     bool rateMatches() const;
     void applyProjectRate();
     juce::String deviceDescription() const;
     void saveDeviceState();
+
+    // MIDI
+    void refreshMidiDevices();
+    juce::Array<juce::MidiDeviceInfo> getMidiInputs() const   { return midiInInfo; }
+    juce::Array<juce::MidiDeviceInfo> getMidiOutputs() const  { return juce::MidiOutput::getAvailableDevices(); }
+
+    // riascolto su un'altra scheda (Bridge)
+    bool openSecondOutput (juce::String& error);
+    void closeSecondOutput() { second.close(); }
 
     // esportazione: il callback audio si ferma e il mix viene calcolato a parte
     void beginExport();
@@ -73,44 +131,88 @@ public:
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override {}
 
+    // tempi di un clip MIDI letto da file (campioni dall'inizio del file)
+    static bool loadMidiFile (const juce::File& f, double sampleRate, juce::MidiMessageSequence& out);
+    static bool saveMidiFile (const juce::File& f, const std::vector<std::pair<juce::int64, juce::MidiMessage>>& ev,
+                              double sampleRate, double bpm, int sigNum, int sigDen);
+
 private:
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+
     struct ClipRt
     {
-        juce::int64 start = 0, length = 0;
+        juce::int64 start = 0, length = 0, offset = 0, fadeIn = 0, fadeOut = 0;
+        int channels = 1;
         std::unique_ptr<juce::BufferingAudioReader> reader;
+    };
+    struct MidiClipRt
+    {
+        juce::int64 start = 0, length = 0, offset = 0;
+        juce::MidiMessageSequence seq;   // tempi in campioni dall'inizio del file
     };
     struct TrackRt
     {
         std::vector<std::unique_ptr<ClipRt>> clips;
+        std::vector<std::unique_ptr<MidiClipRt>> midiClips;
         std::shared_ptr<Chain> chain;
-        std::atomic<bool> mute { false }, arm { false }, solo { false }, monitor { false };
-        std::atomic<int> input { -1 }, output { -1 };
-        std::atomic<float> gain { 1.0f }, pan { 0.0f };
+        std::atomic<bool> midi { false }, stereo { false }, mute { false }, arm { false }, solo { false }, monitor { false }, toMaster { false };
+        std::atomic<int> input { -1 }, output { -1 }, midiDev { -1 }, midiCh { 0 }, midiOut { -1 };
+        std::atomic<float> gain { 1.0f }, pan { 0.0f }, ret { 1.0f };
+        std::array<std::atomic<float>, maxOutChannels> send {};
         std::atomic<float> level { 0.0f }, outLevel { 0.0f };
-        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+        std::atomic<int> midiActivity { 0 };
+        float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
+        std::array<float, maxOutChannels> lastSend {};
+        bool firstBlock = true;
+        // registrazione
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer, writerFx;
         juce::int64 recorded = 0;
-        juce::String recFile;
+        juce::String recFile, recFxFile;
+        std::vector<std::pair<juce::int64, juce::MidiMessage>> midiRec;
+        bool recordingMidi = false;
+    };
+    struct MidiIn
+    {
+        juce::MidiDeviceInfo info;
+        std::unique_ptr<juce::MidiInput> device;
+        juce::MidiMessageCollector collector;
+        juce::MidiBuffer block;
     };
 
-    void renderTracks (const float* const* in, int numIn, float* const* out, int numOut, int n,
-                       juce::int64 pos, bool play, bool rec, bool offline, juce::AudioBuffer<float>& master);
-    void addClicks (float* dst, int n, juce::int64 startSample, bool fromZero);
+    void renderTracks (const float* const* in, int numIn, float* const* out, int numOut, int n, int midiOffset,
+                       juce::int64 pos, bool play, bool rec, bool offline, juce::AudioBuffer<float>& master,
+                       juce::AudioBuffer<float>& listen);
+    void renderClip (ClipRt& c, juce::int64 pos, int n, float* l, float* r);
+    void runChain (TrackRt& tr, int n, juce::MidiBuffer& midi);
+    void addClicks (float* dst, int n, juce::int64 startSample);
     void startRecordingNow();
+    juce::MidiOutput* midiOutput (int index);
 
     Project* project = nullptr;
     std::vector<std::unique_ptr<TrackRt>> rt;
     std::vector<std::shared_ptr<Chain>> chains;
     juce::CriticalSection lock;
-    juce::TimeSliceThread readThread { "Peppe Daw lettura" }, writeThread { "Peppe Daw scrittura" };
-    std::atomic<bool> playing { false }, recording { false }, exporting { false }, inCallback { false };
+    juce::TimeSliceThread readThread { "PalcoDaw lettura" }, writeThread { "PalcoDaw scrittura" };
+    std::atomic<bool> playing { false }, recording { false }, exporting { false }, inCallback { false }, soundcheck { false };
     std::atomic<juce::int64> position { 0 }, countRemaining { 0 };
+    std::atomic<float> fadeTarget { 1.0f };
+    float fadeGain = 1.0f;
     juce::int64 countTotal = 0;
     juce::int64 recordStart = 0;
-    juce::AudioBuffer<float> trackBuf { 2, 4096 }, masterBuf { 2, 4096 }, clickBuf { 1, 4096 };
-    juce::MidiBuffer midi;
-    std::atomic<float> masterLevel[2] {};
+    juce::AudioBuffer<float> trackBuf { 2, 4096 }, masterBuf { 2, 4096 }, listenBuf { 2, 4096 }, clickBuf { 1, 4096 },
+                             clipBuf { 2, 4096 }, tmpBuf { 2, 4096 }, pluginBuf { 32, 4096 };
+    bool midiValid = false;
+    juce::MidiBuffer trackMidi;
+    std::atomic<float> masterLevel[2] {}, listenLevel[2] {};
+    std::array<std::atomic<float>, maxOutChannels> chanLevel {};
     double curRate = 48000.0;
     int curBlock = 512;
     float clickPhase = 0.0f, clickEnv = 0.0f, clickFreq = 1200.0f;
     std::unique_ptr<juce::PropertiesFile> props;
+
+    std::vector<std::unique_ptr<MidiIn>> midiIns;
+    juce::Array<juce::MidiDeviceInfo> midiInInfo;
+    juce::CriticalSection midiLock;
+    std::map<juce::String, std::unique_ptr<juce::MidiOutput>> midiOuts;
+    juce::Array<juce::MidiDeviceInfo> midiOutInfo;
 };

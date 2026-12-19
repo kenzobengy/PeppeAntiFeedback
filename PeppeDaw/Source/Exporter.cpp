@@ -127,6 +127,7 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
     opt.folder.createDirectory();
     double outRate = opt.rate > 0 ? opt.rate : project.sampleRate;
     if (opt.stems && ! exportStems (outRate)) ok = false;
+    if (opt.stems && ok && ! exportMidi()) ok = false;
     if (threadShouldExit()) { result = "Esportazione annullata."; return; }
     if (opt.als && opt.stems && ok)
         if (! writeAls (outRate)) ok = false;
@@ -137,8 +138,19 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
             mixRate = std::fmod (project.sampleRate, 44100.0) == 0.0 ? 44100.0 : 48000.0;
         if (! exportMix (mixRate)) ok = false;
     }
+    if (ok && opt.zip && ! threadShouldExit())
+    {
+        setStatusMessage ("File ZIP...");
+        ZipFile::Builder b;
+        for (auto& f : opt.folder.findChildFiles (File::findFiles, true))
+            b.addFile (f, 6, opt.folder.getFileName() + "/" + f.getRelativePathFrom (opt.folder).replaceCharacter ('\\', '/'));
+        auto z = opt.folder.getSiblingFile (opt.folder.getFileName() + ".zip");
+        z.deleteFile();
+        FileOutputStream os (z);
+        if (! os.openedOk() || ! b.writeToStream (os, nullptr)) { ok = false; result = "Impossibile creare il file ZIP."; }
+    }
     if (threadShouldExit()) result = "Esportazione annullata.";
-    else if (ok) result = "Esportazione completata in:\n" + opt.folder.getFullPathName();
+    else if (ok) result = "Esportazione completata in:\n" + opt.folder.getFullPathName() + (opt.zip ? "\n(e file ZIP accanto)" : "");
     else if (result.isEmpty()) result = "Errore durante l'esportazione.";
 }
 
@@ -149,20 +161,26 @@ bool ExportWorker::exportStems (double outRate)
     for (size_t ti = 0; ti < project.tracks.size(); ++ti)
     {
         auto& t = project.tracks[ti];
+        if (t.midi) continue;
         bool has = false;
-        for (auto& c : t.clips) if (c.start < opt.end && c.start + c.length > opt.start) has = true;
+        for (auto& c : t.clips) if (c.start < opt.end && c.end() > opt.start) has = true;
         if (! has) continue;
         setStatusMessage ("Traccia: " + t.name);
+        const int chans = t.stereo ? 2 : 1;
         auto name = String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".wav";
         auto file = opt.folder.getChildFile (name);
-        auto writer = makeWav (file, outRate, 1, opt.bits);
+        auto writer = makeWav (file, outRate, chans, opt.bits);
         if (writer == nullptr) { result = "Impossibile scrivere " + name; return false; }
 
         std::vector<std::unique_ptr<AudioFormatReader>> readers;
-        for (auto& c : t.clips) readers.emplace_back (engine.formats.createReaderFor (project.clipFile (c)));
+        for (auto& c : t.clips)
+        {
+            auto f = opt.useFx && c.fxFile.isNotEmpty() ? c.fxFile : c.file;
+            readers.emplace_back (engine.formats.createReaderFor (project.folder.getChildFile (f)));
+        }
 
-        StreamResampler rs (project.sampleRate, outRate, 1);
-        AudioBuffer<float> buf (1, 4096), rsOut;
+        StreamResampler rs (project.sampleRate, outRate, chans);
+        AudioBuffer<float> buf (chans, 4096), tmp (2, 4096), rsOut;
         const int64 target = (int64) std::llround ((double) (opt.end - opt.start) * outRate / project.sampleRate);
         int64 written = 0;
         for (int64 pos = opt.start; pos < opt.end; pos += 4096)
@@ -174,17 +192,28 @@ bool ExportWorker::exportStems (double outRate)
             {
                 auto& c = t.clips[ci];
                 if (readers[ci] == nullptr) continue;
-                const int64 s = jmax (pos, c.start), e = jmin (pos + n, c.start + c.length);
+                const int64 s = jmax (pos, c.start), e = jmin (pos + n, c.end());
                 if (e <= s) continue;
-                AudioBuffer<float> tmp (1, (int) (e - s));
-                readers[ci]->read (&tmp, 0, (int) (e - s), s - c.start, true, false);
-                buf.addFrom (0, (int) (s - pos), tmp, 0, 0, (int) (e - s));
+                const int len = (int) (e - s);
+                tmp.clear();
+                readers[ci]->read (&tmp, 0, len, s - c.start + c.offset, true, readers[ci]->numChannels > 1);
+                if (readers[ci]->numChannels == 1) tmp.copyFrom (1, 0, tmp, 0, 0, len);
+                // dissolvenze della registrazione
+                for (int i = 0; i < len; ++i)
+                {
+                    const int64 tt = s - c.start + i;
+                    float g = 1.0f;
+                    if (c.fadeIn > 0 && tt < c.fadeIn) g = (float) tt / (float) c.fadeIn;
+                    if (c.fadeOut > 0 && c.length - tt < c.fadeOut) g = jmin (g, (float) (c.length - tt) / (float) c.fadeOut);
+                    if (g < 1.0f) { tmp.setSample (0, i, tmp.getSample (0, i) * g); tmp.setSample (1, i, tmp.getSample (1, i) * g); }
+                }
+                for (int ch = 0; ch < chans; ++ch) buf.addFrom (ch, (int) (s - pos), tmp, ch, 0, len);
             }
             const bool last = pos + n >= opt.end;
             if (rs.isBypass()) writer->writeFromAudioSampleBuffer (buf, 0, n);
             else
             {
-                const float* d[1] = { buf.getReadPointer (0) };
+                const float* d[2] = { buf.getReadPointer (0), buf.getReadPointer (chans - 1) };
                 int outN = 0;
                 rs.push (d, n, rsOut, outN, last);
                 outN = (int) jmin ((int64) outN, target - written);
@@ -194,6 +223,41 @@ bool ExportWorker::exportStems (double outRate)
         }
         stemFiles.add (name);
         stemTracks.push_back ((int64) ti);
+    }
+    return true;
+}
+
+// tracce MIDI: un file .mid per traccia, allineato all'inizio dell'intervallo
+bool ExportWorker::exportMidi()
+{
+    int num = stemFiles.size() + 1;
+    for (size_t ti = 0; ti < project.tracks.size(); ++ti)
+    {
+        auto& t = project.tracks[ti];
+        if (! t.midi) continue;
+        std::vector<std::pair<int64, MidiMessage>> ev;
+        for (auto& c : t.clips)
+        {
+            if (! c.midi || c.end() <= opt.start || c.start >= opt.end) continue;
+            MidiMessageSequence seq;
+            if (! AudioEngine::loadMidiFile (project.clipFile (c), project.sampleRate, seq)) continue;
+            for (auto* e : seq)
+            {
+                const int64 at = c.start - c.offset + (int64) e->message.getTimeStamp();
+                if (at < jmax (opt.start, c.start) || at >= jmin (opt.end, c.end())) continue;
+                ev.push_back ({ at - opt.start, e->message });
+            }
+        }
+        if (ev.empty()) continue;
+        std::stable_sort (ev.begin(), ev.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+        auto name = String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".mid";
+        if (! AudioEngine::saveMidiFile (opt.folder.getChildFile (name), ev, project.sampleRate, project.bpm, project.sigNum, project.sigDen))
+        {
+            result = "Impossibile scrivere " + name;
+            return false;
+        }
+        midiTracks.push_back ((int) ti);
+        midiFiles.add (name);
     }
     return true;
 }
@@ -268,10 +332,35 @@ bool ExportWorker::writeAls (double outRate)
     std::vector<AlsWriter::TrackInfo> tracks;
     const int64 len = opt.end - opt.start;
     for (int i = 0; i < stemFiles.size(); ++i)
-        tracks.push_back ({ project.tracks[(size_t) stemTracks[(size_t) i]].name, stemFiles[i],
-                            (int64) std::llround ((double) len * outRate / project.sampleRate),
-                            project.tracks[(size_t) stemTracks[(size_t) i]].volumeDb,
-                            project.tracks[(size_t) stemTracks[(size_t) i]].pan });
+        {
+        AlsWriter::TrackInfo ti;
+        ti.name = project.tracks[(size_t) stemTracks[(size_t) i]].name;
+        ti.file = stemFiles[i];
+        ti.lengthSamples = (int64) std::llround ((double) len * outRate / project.sampleRate);
+        ti.volumeDb = project.tracks[(size_t) stemTracks[(size_t) i]].volumeDb;
+        ti.pan = project.tracks[(size_t) stemTracks[(size_t) i]].pan;
+        tracks.push_back (ti);
+    }
+    for (int i = 0; i < midiFiles.size(); ++i)
+    {
+        AlsWriter::TrackInfo ti;
+        auto& t = project.tracks[(size_t) midiTracks[(size_t) i]];
+        ti.name = t.name; ti.midi = true; ti.lengthSamples = (int64) std::llround ((double) len * outRate / project.sampleRate);
+        ti.volumeDb = t.volumeDb; ti.pan = t.pan;
+        MidiMessageSequence seq;
+        if (AudioEngine::loadMidiFile (opt.folder.getChildFile (midiFiles[i]), project.sampleRate, seq))
+        {
+            const double beatsPerSample = project.bpm / 60.0 / project.sampleRate;
+            for (auto* e : seq)
+                if (e->message.isNoteOn())
+                {
+                    const double st = e->message.getTimeStamp();
+                    const double en = e->noteOffObject != nullptr ? e->noteOffObject->message.getTimeStamp() : st + project.sampleRate * 0.1;
+                    ti.notes.push_back ({ st * beatsPerSample, (en - st) * beatsPerSample, e->message.getNoteNumber(), (int) e->message.getVelocity() });
+                }
+        }
+        tracks.push_back (ti);
+    }
     auto f = opt.folder.getChildFile (File::createLegalFileName (project.name) + ".als");
     if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen))
     {
@@ -294,12 +383,21 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     label (lMix, "Mix");
     label (lFormat, "Formato mix");
     label (lKbps, String::fromUTF8 ("Qualit\xc3\xa0 MP3"));
+    label (lVersion, "Versione tracce");
+    for (auto& t : project.tracks) for (auto& c : t.clips) if (c.fxFile.isNotEmpty()) hasFx = true;
+    versionBox.addItem ("Pulite (senza plugin)", 1);
+    versionBox.addItem ("Con i plugin", 2);
+    versionBox.setSelectedId (1, dontSendNotification);
+    versionBox.setEnabled (hasFx);
+    if (! hasFx) versionBox.setTooltip ("Ci sono solo le registrazioni pulite");
     addAndMakeVisible (folderPath);
     folderPath.setColour (Label::textColourId, col::dim);
     note.setColour (Label::textColourId, col::dim);
     note.setFont (FontOptions (13.0f));
-    note.setText (String::fromUTF8 ("Le tracce separate sono le registrazioni originali (senza plugin), allineate dall'inizio dell'intervallo. "
-                                    "Il mix passa da plugin, volumi e pan, senza metronomo."), dontSendNotification);
+    note.setText (String::fromUTF8 ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
+                                    "le tracce MIDI escono come file .mid e dentro il progetto Ableton. "
+                                    "Il mix passa da plugin, EQ, volumi e pan, senza metronomo. "
+                                    "Tutto va in una cartella dedicata, con lo ZIP se vuoi."), dontSendNotification);
     note.setJustificationType (Justification::topLeft);
     addAndMakeVisible (note);
 
@@ -333,25 +431,31 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     tMix.setToggleState (true, dontSendNotification);
     for (auto* c : { (Component*) &rangeBox, (Component*) &fromBox, (Component*) &toBox, (Component*) &rateBox, (Component*) &bitsBox,
                      (Component*) &mixBox, (Component*) &formatBox, (Component*) &kbpsBox, (Component*) &tStems, (Component*) &tAls,
-                     (Component*) &tMix, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
+                     (Component*) &tMix, (Component*) &tZip, (Component*) &versionBox, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
         addAndMakeVisible (c);
 
-    folder = project.folder.getChildFile ("Export").getChildFile (Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"));
-    folderPath.setText (folder.getFullPathName(), dontSendNotification);
+    folder = project.folder.getChildFile ("Export");
+    updateFolderText();
 
     for (auto* cb : { &rangeBox, &formatBox }) cb->onChange = [this] { updateEnabled(); };
-    for (auto* tb : { &tStems, &tMix }) tb->onClick = [this] { updateEnabled(); };
+    for (auto* tb : { &tStems, &tMix, &tAls }) tb->onClick = [this] { updateEnabled(); };
     bFolder.onClick = [this] {
-        chooser = std::make_unique<FileChooser> ("Cartella di esportazione", folder.getParentDirectory());
+        chooser = std::make_unique<FileChooser> ("Dove creare la cartella di esportazione", folder);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
-            if (f.isDirectory()) { folder = f; folderPath.setText (f.getFullPathName(), dontSendNotification); }
+            if (f.isDirectory()) { folder = f; updateFolderText(); }
         });
     };
     bExport.onClick = [this] { doExport(); };
     bClose.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
     updateEnabled();
-    setSize (720, 600);
+    setSize (720, 680);
+}
+
+void ExportPanel::updateFolderText()
+{
+    const String kind = tStems.getToggleState() && tAls.getToggleState() ? " - Ableton" : tStems.getToggleState() ? " - Tracce" : " - Mix";
+    folderPath.setText (folder.getChildFile (File::createLegalFileName (project.name) + kind).getFullPathName(), dontSendNotification);
 }
 
 void ExportPanel::updateEnabled()
@@ -362,6 +466,8 @@ void ExportPanel::updateEnabled()
     const bool mix = tMix.getToggleState();
     mixBox.setEnabled (mix); formatBox.setEnabled (mix);
     kbpsBox.setEnabled (mix && formatBox.getSelectedItemIndex() == 1);
+    versionBox.setEnabled (hasFx && tStems.getToggleState());
+    updateFolderText();
 }
 
 void ExportPanel::doExport()
@@ -381,8 +487,16 @@ void ExportPanel::doExport()
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Esporta", String::fromUTF8 ("L'intervallo scelto \xc3\xa8 vuoto: non c'\xc3\xa8 niente da esportare."));
         return;
     }
-    o.folder = folder;
     o.stems = tStems.getToggleState();
+    {
+        const String kind = o.stems && tAls.getToggleState() ? " - Ableton" : o.stems ? " - Tracce" : " - Mix";
+        folder.createDirectory();
+        auto base = File::createLegalFileName (project.name) + kind;
+        o.folder = folder.getChildFile (base);
+        for (int k = 2; o.folder.exists(); ++k) o.folder = folder.getChildFile (base + " (" + String (k) + ")");
+    }
+    o.zip = tZip.getToggleState();
+    o.useFx = hasFx && versionBox.getSelectedId() == 2;
     o.als = o.stems && tAls.getToggleState();
     o.mix = tMix.getToggleState();
     o.mixMono = mixBox.getSelectedItemIndex() == 1;
@@ -400,8 +514,6 @@ void ExportPanel::doExport()
         if (ok) f.revealToUser();
     };
     job->launchThread();
-    folder = project.folder.getChildFile ("Export").getChildFile (Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
-    folderPath.setText (folder.getFullPathName(), dontSendNotification);
 }
 
 void ExportPanel::resized()
@@ -432,6 +544,11 @@ void ExportPanel::resized()
     }
     tStems.setBounds (r.removeFromTop (30));
     tAls.setBounds (r.removeFromTop (30).withTrimmedLeft (24));
+    {
+        auto rr = r.removeFromTop (34).withTrimmedLeft (24);
+        lVersion.setBounds (rr.removeFromLeft (126));
+        versionBox.setBounds (rr.reduced (0, 3));
+    }
     tMix.setBounds (r.removeFromTop (30));
     r.removeFromTop (6);
     row (lMix, mixBox);
@@ -439,6 +556,7 @@ void ExportPanel::resized()
     row (lKbps, kbpsBox);
     row (lRate, rateBox);
     row (lBits, bitsBox);
+    tZip.setBounds (r.removeFromTop (30));
     auto b = r.removeFromBottom (50);
     bExport.setBounds (b.removeFromRight (180).reduced (4));
     bClose.setBounds (b.removeFromRight (140).reduced (4));

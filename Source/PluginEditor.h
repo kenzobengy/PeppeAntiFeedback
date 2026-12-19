@@ -85,7 +85,7 @@ private:
     PafLookAndFeel lnf;
 
     // barra superiore
-    juce::Label title;
+    juce::Label title, credit;
     juce::TextButton onBtn { "ON" };
     juce::TextButton micBtn { "MIC" };
     std::unique_ptr<BA> micAtt;

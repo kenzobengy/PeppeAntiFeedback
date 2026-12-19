@@ -177,6 +177,10 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     title.setText (String ("Peppe AntiFeedback ") + PAF_VERSION_TEXT, dontSendNotification);
     title.setFont (FontOptions (20.0f, Font::bold));
     addAndMakeVisible (title);
+    credit.setText (String::fromUTF8 ("Un'idea di Giuseppe Madonia"), dontSendNotification);
+    credit.setFont (FontOptions (12.0f, Font::italic));
+    credit.setColour (Label::textColourId, Colour (0xffff9f1c));
+    addAndMakeVisible (credit);
 
     onBtn.setClickingTogglesState (true);
     onBtn.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
@@ -661,7 +665,11 @@ void PafEditor::resized()
     row1.removeFromLeft (8);
     micBtn.setBounds (row1.removeFromLeft (130));
     row1.removeFromLeft (12);
-    title.setBounds (row1.removeFromLeft (290));
+    {
+        auto t = row1.removeFromLeft (290);
+        title.setBounds (t.removeFromTop (28));
+        credit.setBounds (t);
+    }
     specToggle.setBounds (row1.removeFromRight (120));
     meter.setBounds (row1.removeFromRight (140).reduced (0, 14));
     row1.removeFromRight (10);

@@ -7,23 +7,27 @@ static const int bitsList[] = { 16, 24, 32 };
 
 StartScreen::StartScreen()
 {
-    title.setText (String ("Peppe Daw ") + DAW_VERSION_TEXT, dontSendNotification);
+    title.setText (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dontSendNotification);
     title.setFont (FontOptions (34.0f, Font::bold));
-    subtitle.setText ("Registrazione multitraccia leggera", dontSendNotification);
+    subtitle.setText ("Daw leggera per il palco, la sala prove e lo studio", dontSendNotification);
+    credit.setText (String::fromUTF8 ("Un'idea di Giuseppe Madonia"), dontSendNotification);
+    credit.setFont (FontOptions (15.0f, Font::italic));
+    credit.setColour (Label::textColourId, col::orange);
+    credit.setJustificationType (Justification::centredRight);
     subtitle.setFont (FontOptions (17.0f));
     subtitle.setColour (Label::textColourId, col::dim);
     recentTitle.setText ("Progetti recenti", dontSendNotification);
     recentTitle.setFont (FontOptions (17.0f, Font::bold));
     recentTitle.setColour (Label::textColourId, col::accent);
-    for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &recentTitle, (Component*) &bNew,
-                     (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &bAudio, (Component*) &recentList })
+    for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &credit, (Component*) &recentTitle, (Component*) &bNew,
+                     (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &bAudio, (Component*) &bInfo, (Component*) &recentList })
         addAndMakeVisible (c);
     recentList.setRowHeight (40);
 
     bNew.onClick = [this] { showNewPanel (true); };
     bOpen.onClick = [this] {
         chooser = std::make_unique<FileChooser> ("Apri progetto",
-                    File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("PeppeDaw"), "*.pdaw");
+                    parentFolder, "*.pdaw");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
             if (f.existsAsFile() && onOpen) onOpen (f);
@@ -34,6 +38,15 @@ StartScreen::StartScreen()
         if (r >= 0 && r < recent.size() && onOpen) onOpen (File (recent[r]));
     };
     bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
+    bInfo.onClick = [] {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Informazioni",
+            String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + String::fromUTF8 ("\nUn'idea di Giuseppe Madonia\n\n"
+            "Tre modalit\xc3\xa0:\n"
+            "Bridge Mixer: ponte tra mixer digitale e computer (In N -> plugin -> Out N)\n"
+            "Rehearsal Room: sala prove, ogni ingresso va alle uscite con le sue manopole\n"
+            "Studio: registrazione e modifica delle tracce\n\n"
+            "I progetti stanno in Documenti/PalcoDawLite."));
+    };
 
     // ---- pannello nuovo progetto
     addChildComponent (newPanel);
@@ -42,10 +55,18 @@ StartScreen::StartScreen()
     nTitle.setColour (Label::textColourId, col::accent);
     lName.setText ("Nome", dontSendNotification);
     lFolder.setText ("Cartella", dontSendNotification);
+    lMode.setText (String::fromUTF8 ("Modalit\xc3\xa0"), dontSendNotification);
+    modeBox.addItem ("Bridge Mixer  (ponte con il mixer dal vivo)", 1);
+    modeBox.addItem ("Rehearsal Room  (sala prove)", 2);
+    modeBox.addItem ("Studio  (registrazione e modifica)", 3);
+    modeBox.setSelectedId (3, dontSendNotification);
+    modeBox.onChange = [this] { updateModeInfo(); };
+    modeInfo.setColour (Label::textColourId, col::dim);
+    modeInfo.setJustificationType (Justification::topLeft);
     lRate.setText ("Frequenza", dontSendNotification);
     lBits.setText ("Bit", dontSendNotification);
     lTracks.setText ("Tracce", dontSendNotification);
-    for (auto* l : { &lName, &lFolder, &lRate, &lBits, &lTracks, &resInfo, &folderPath })
+    for (auto* l : { &lName, &lFolder, &lMode, &modeInfo, &lRate, &lBits, &lTracks, &resInfo, &folderPath })
     { l->setFont (FontOptions (16.0f)); newPanel.addAndMakeVisible (*l); }
     resInfo.setJustificationType (Justification::topLeft);
     resInfo.setColour (Label::textColourId, col::orange);
@@ -55,12 +76,14 @@ StartScreen::StartScreen()
     bitsBox.addItemList ({ "16 bit", "24 bit", "32 bit float" }, 1);
     tracksSl.setRange (1, 64, 1);
     tracksSl.setTextBoxStyle (Slider::TextBoxRight, false, 70, 28);
-    for (auto* c : { (Component*) &nTitle, (Component*) &nameEd, (Component*) &bFolder, (Component*) &rateBox,
+    modeInfo.setFont (FontOptions (13.0f));
+    for (auto* c : { (Component*) &nTitle, (Component*) &nameEd, (Component*) &bFolder, (Component*) &modeBox, (Component*) &rateBox,
                      (Component*) &bitsBox, (Component*) &tracksSl, (Component*) &bCreate, (Component*) &bCancel,
                      (Component*) &bUseSuggested })
         newPanel.addAndMakeVisible (c);
 
-    parentFolder = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("PeppeDaw");
+    parentFolder = dawDocumentsFolder();
+    updateModeInfo();
     bFolder.onClick = [this] {
         chooser = std::make_unique<FileChooser> ("Cartella dei progetti", parentFolder);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
@@ -75,6 +98,15 @@ StartScreen::StartScreen()
     };
     bCancel.onClick = [this] { showNewPanel (false); };
     bCreate.onClick = [this] { create(); };
+}
+
+void StartScreen::updateModeInfo()
+{
+    const int m = modeBox.getSelectedId();
+    modeInfo.setText (m == 1 ? String::fromUTF8 ("Ogni ingresso passa dai plugin e torna al mixer sulla sua uscita. Registrazione pulita, riascolto in cuffia, soundcheck virtuale.")
+                      : m == 2 ? String::fromUTF8 ("Ogni traccia (audio o MIDI) va alle uscite con le sue manopole, a coppie. Pagine, modelli, EQ leggero.")
+                               : String::fromUTF8 ("Mixer con master, pan e plugin. Taglia, copia, incolla, dissolvenze, annulla."),
+                      dontSendNotification);
 }
 
 void StartScreen::setRecent (const StringArray& files)
@@ -107,7 +139,7 @@ void StartScreen::showNewPanel (bool show)
 {
     newPanel.setVisible (show);
     for (auto* c : { (Component*) &bNew, (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &recentList,
-                     (Component*) &bAudio, (Component*) &recentTitle })
+                     (Component*) &bAudio, (Component*) &bInfo, (Component*) &recentTitle })
         c->setVisible (! show);
     if (! show) return;
 
@@ -132,7 +164,7 @@ void StartScreen::create()
     auto folder = parentFolder.getChildFile (name);
     if (folder.getChildFile (name + ".pdaw").exists())
     {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Peppe Daw",
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PalcoDaw Lite",
                                           String::fromUTF8 ("Esiste gi\xc3\xa0 un progetto con questo nome in quella cartella."));
         return;
     }
@@ -141,17 +173,20 @@ void StartScreen::create()
     p.folder = folder;
     p.sampleRate = rates[jlimit (0, 3, rateBox.getSelectedItemIndex())];
     p.bits = bitsList[jlimit (0, 2, bitsBox.getSelectedItemIndex())];
+    p.mode = (Mode) jlimit (0, 2, modeBox.getSelectedId() - 1);
+    p.homeMode = p.mode;
+    if (p.mode == Mode::Bridge) p.masterMode = 2;
     const int nt = (int) tracksSl.getValue();
     for (int i = 0; i < nt; ++i)
     {
         Track t;
         t.name = "Traccia " + String (i + 1);
-        t.input = i;   // ingresso corrispondente, se esiste
+        p.setupTrackForMode (t, i);   // ingresso corrispondente, se esiste
         p.tracks.push_back (t);
     }
     if (! p.save())
     {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Peppe Daw", "Impossibile creare il progetto in quella cartella.");
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PalcoDaw Lite", "Impossibile creare il progetto in quella cartella.");
         return;
     }
     showNewPanel (false);
@@ -172,10 +207,12 @@ void StartScreen::resized()
 {
     auto r = getLocalBounds().reduced (30, 20);
     title.setBounds (r.removeFromTop (48));
-    subtitle.setBounds (r.removeFromTop (26));
+    auto sub = r.removeFromTop (26);
+    credit.setBounds (sub.removeFromRight (320));
+    subtitle.setBounds (sub);
     r.removeFromTop (16);
     auto left = r.removeFromLeft (jmin (320, r.getWidth() / 3));
-    for (auto* b : { &bNew, &bOpen, &bAudio })
+    for (auto* b : { &bNew, &bOpen, &bAudio, &bInfo })
     {
         b->setBounds (left.removeFromTop (64).reduced (0, 6));
         left.removeFromTop (6);
@@ -186,7 +223,7 @@ void StartScreen::resized()
     recentList.setBounds (r.withTrimmedBottom (6));
 
     // pannello nuovo progetto, centrato
-    auto p = getLocalBounds().withTrimmedTop (100).withSizeKeepingCentre (jmin (720, getWidth() - 40), jmin (480, getHeight() - 140));
+    auto p = getLocalBounds().withTrimmedTop (100).withSizeKeepingCentre (jmin (720, getWidth() - 40), jmin (560, getHeight() - 120));
     newPanel.setBounds (p);
     auto q = newPanel.getLocalBounds().reduced (20);
     nTitle.setBounds (q.removeFromTop (34));
@@ -203,6 +240,13 @@ void StartScreen::resized()
         lFolder.setBounds (rr.removeFromLeft (120));
         bFolder.setBounds (rr.removeFromRight (200).reduced (0, 4));
         folderPath.setBounds (rr);
+        q.removeFromTop (4);
+    }
+    row (lMode, modeBox);
+    {
+        auto rr = q.removeFromTop (36);
+        rr.removeFromLeft (120);
+        modeInfo.setBounds (rr);
         q.removeFromTop (4);
     }
     row (lRate, rateBox);

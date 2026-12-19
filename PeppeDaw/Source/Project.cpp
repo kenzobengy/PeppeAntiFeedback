@@ -2,18 +2,227 @@
 
 using namespace juce;
 
+//==============================================================================
+static var slotToVar (const PluginSlot& p)
+{
+    auto* po = new DynamicObject();
+    po->setProperty ("id", p.id);
+    po->setProperty ("nome", p.name);
+    po->setProperty ("stato", p.state);
+    po->setProperty ("parametri", p.params);
+    po->setProperty ("bypass", p.bypass);
+    po->setProperty ("disattivato", p.disabled);
+    if (p.alt.id.isNotEmpty())
+    {
+        auto* ao = new DynamicObject();
+        ao->setProperty ("sistema", p.alt.platform);
+        ao->setProperty ("id", p.alt.id);
+        ao->setProperty ("nome", p.alt.name);
+        ao->setProperty ("stato", p.alt.state);
+        po->setProperty ("variante", var (ao));
+    }
+    return var (po);
+}
+
+static PluginSlot slotFromVar (const var& po)
+{
+    PluginSlot s;
+    s.id = po.getProperty ("id", "").toString();
+    s.name = po.getProperty ("nome", "").toString();
+    s.state = po.getProperty ("stato", "").toString();
+    s.params = po.getProperty ("parametri", "").toString();
+    s.bypass = (bool) po.getProperty ("bypass", false);
+    s.disabled = (bool) po.getProperty ("disattivato", false);
+    auto a = po.getProperty ("variante", {});
+    if (a.isObject())
+    {
+        s.alt.platform = a.getProperty ("sistema", "").toString();
+        s.alt.id = a.getProperty ("id", "").toString();
+        s.alt.name = a.getProperty ("nome", "").toString();
+        s.alt.state = a.getProperty ("stato", "").toString();
+    }
+    return s;
+}
+
+static var eqToVar (const EqSettings& e)
+{
+    auto* o = new DynamicObject();
+    o->setProperty ("attivo", e.enabled);
+    o->setProperty ("stile", e.style);
+    o->setProperty ("posizione", e.position);
+    o->setProperty ("bassi", e.lowDb);
+    o->setProperty ("medi", e.midDb);
+    o->setProperty ("alti", e.highDb);
+    o->setProperty ("freq_medi", e.midFreq);
+    Array<var> bands;
+    for (auto& b : e.bands)
+    {
+        auto* bo = new DynamicObject();
+        bo->setProperty ("on", b.on);
+        bo->setProperty ("tipo", b.type);
+        bo->setProperty ("freq", b.freq);
+        bo->setProperty ("db", b.gainDb);
+        bo->setProperty ("q", b.q);
+        bo->setProperty ("pendenza", b.slope);
+        bands.add (var (bo));
+    }
+    o->setProperty ("punti", bands);
+    return var (o);
+}
+
+static void eqFromVar (const var& v, EqSettings& e)
+{
+    if (! v.isObject()) return;
+    e.enabled = (bool) v.getProperty ("attivo", false);
+    e.style = jlimit (0, 1, (int) v.getProperty ("stile", 0));
+    e.position = jlimit (0, 4, (int) v.getProperty ("posizione", 0));
+    e.lowDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("bassi", 0.0));
+    e.midDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("medi", 0.0));
+    e.highDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("alti", 0.0));
+    e.midFreq = jlimit (200.0f, 5000.0f, (float) v.getProperty ("freq_medi", 1000.0));
+    if (auto* bands = v.getProperty ("punti", {}).getArray())
+        for (int i = 0; i < jmin (5, bands->size()); ++i)
+        {
+            auto& bo = bands->getReference (i);
+            auto& b = e.bands[(size_t) i];
+            b.on = (bool) bo.getProperty ("on", false);
+            b.type = jlimit (0, 2, (int) bo.getProperty ("tipo", 1));
+            b.freq = jlimit (20.0f, 20000.0f, (float) bo.getProperty ("freq", 1000.0));
+            b.gainDb = jlimit (-24.0f, 24.0f, (float) bo.getProperty ("db", 0.0));
+            b.q = jlimit (0.1f, 18.0f, (float) bo.getProperty ("q", 1.0));
+            b.slope = jlimit (12, 48, (int) bo.getProperty ("pendenza", 12) / 12 * 12);
+        }
+}
+
+var Project::trackSettingsToVar (const Track& t)
+{
+    auto* to = new DynamicObject();
+    to->setProperty ("nome", t.name);
+    to->setProperty ("midi", t.midi);
+    to->setProperty ("stereo", t.stereo);
+    to->setProperty ("ingresso", t.input);
+    to->setProperty ("midi_dispositivo", t.midiDevice);
+    to->setProperty ("midi_canale", t.midiChannel);
+    to->setProperty ("midi_uscita", t.midiOutDevice);
+    to->setProperty ("uscita", t.output);
+    to->setProperty ("anche_master", t.toMaster);
+    to->setProperty ("rec", t.arm);
+    to->setProperty ("mute", t.mute);
+    to->setProperty ("solo", t.solo);
+    to->setProperty ("ascolto", t.monitor);
+    to->setProperty ("volume_db", t.volumeDb);
+    to->setProperty ("pan", t.pan);
+    to->setProperty ("ritorno_db", t.returnDb);
+    to->setProperty ("ritorno_bloccato", t.returnLock);
+    to->setProperty ("pagina", t.page);
+    Array<var> mx;
+    for (auto m : t.matrix) mx.add (m);
+    to->setProperty ("matrice", mx);
+    Array<var> pl;
+    for (auto& p : t.plugins) pl.add (slotToVar (p));
+    to->setProperty ("plugin", pl);
+    to->setProperty ("eq", eqToVar (t.eq));
+    return var (to);
+}
+
+void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool plugins, bool routing)
+{
+    if (routing)
+    {
+        tk.name = t.getProperty ("nome", tk.name).toString();
+        tk.midi = (bool) t.getProperty ("midi", false);
+        tk.stereo = (bool) t.getProperty ("stereo", false);
+        tk.input = (int) t.getProperty ("ingresso", -1);
+        tk.midiDevice = t.getProperty ("midi_dispositivo", "").toString();
+        tk.midiChannel = jlimit (0, 16, (int) t.getProperty ("midi_canale", 0));
+        tk.midiOutDevice = t.getProperty ("midi_uscita", "").toString();
+        tk.output = (int) t.getProperty ("uscita", -1);
+        tk.toMaster = (bool) t.getProperty ("anche_master", false);
+        tk.arm = (bool) t.getProperty ("rec", false);
+        tk.monitor = (bool) t.getProperty ("ascolto", false);
+        tk.page = jmax (0, (int) t.getProperty ("pagina", 0));
+    }
+    if (volumes)
+    {
+        tk.mute = (bool) t.getProperty ("mute", false);
+        tk.solo = (bool) t.getProperty ("solo", false);
+        tk.volumeDb = jlimit (-60.0f, 12.0f, (float) t.getProperty ("volume_db", 0.0));
+        tk.pan = jlimit (-1.0f, 1.0f, (float) t.getProperty ("pan", 0.0));
+        tk.returnDb = jlimit (-12.0f, 12.0f, (float) t.getProperty ("ritorno_db", 0.0));
+        tk.returnLock = (bool) t.getProperty ("ritorno_bloccato", false);
+        if (auto* mx = t.getProperty ("matrice", {}).getArray())
+        {
+            tk.matrix.clear();
+            for (auto& m : *mx) tk.matrix.push_back (jlimit (-100.0f, 12.0f, (float) m));
+        }
+    }
+    if (plugins)
+    {
+        if (auto* pl = t.getProperty ("plugin", {}).getArray())
+            for (int i = 0; i < 4; ++i)
+                tk.plugins[(size_t) i] = i < pl->size() ? slotFromVar (pl->getReference (i)) : PluginSlot();
+        eqFromVar (t.getProperty ("eq", {}), tk.eq);
+    }
+}
+
+void Project::setupTrackForMode (Track& t, int index) const
+{
+    t.input = index;
+    if (mode == Mode::Bridge)
+    {
+        t.output = index;          // In N -> catena -> Out N
+        t.monitor = true;
+        t.arm = true;
+    }
+    else if (mode == Mode::Rehearsal)
+    {
+        t.output = -1;
+        t.monitor = true;
+        t.matrix.assign (2, 0.0f);  // di partenza tutte alle uscite 1-2
+        t.page = jmax (0, index / jmax (1, tracksPerPage));
+    }
+    else
+    {
+        t.output = -1;
+        t.monitor = false;
+    }
+}
+
+//==============================================================================
 bool Project::save() const
 {
     auto* o = new DynamicObject();
     o->setProperty ("formato", "PeppeDaw");
-    o->setProperty ("versione", 2);
-    o->setProperty ("nome", name);
+    o->setProperty ("programma", "PalcoDaw Lite");
+    o->setProperty ("versione", 3);
+    o->setProperty ("modalita", (int) mode);
+    o->setProperty ("modalita_base", (int) homeMode);
     o->setProperty ("frequenza", sampleRate);
     o->setProperty ("bit", bits);
     o->setProperty ("take", takeCounter);
     o->setProperty ("master_db", masterDb);
     o->setProperty ("master_out", masterOut);
     o->setProperty ("ascolto_out", monitorOut);
+    o->setProperty ("master_modo", masterMode);
+    o->setProperty ("play_silenzia_live", silenceLiveOnPlay);
+    o->setProperty ("rec_modo", recMode);
+    o->setProperty ("riascolto_out", listenOut);
+    o->setProperty ("riascolto_db", listenDb);
+    o->setProperty ("riascolto_altra_scheda", listenOnOtherDevice);
+    o->setProperty ("riascolto_tipo", listenDeviceType);
+    o->setProperty ("riascolto_scheda", listenDeviceName);
+    o->setProperty ("soundcheck_altre", soundcheckOthers);
+    Array<var> unl;
+    for (bool b : pairUnlinked) unl.add (b);
+    o->setProperty ("coppie_sbloccate", unl);
+    Array<var> pg;
+    for (auto& s : pages) pg.add (s);
+    o->setProperty ("pagine", pg);
+    o->setProperty ("tracce_pagina", tracksPerPage);
+    o->setProperty ("pagina_attiva", currentPage);
+    o->setProperty ("vista_sala", rehearsalView);
+    o->setProperty ("vista_uscita", viewOutPair);
+    o->setProperty ("studio_ascolto", studioListenOut);
     o->setProperty ("bpm", bpm);
     o->setProperty ("tempo_num", sigNum);
     o->setProperty ("tempo_den", sigDen);
@@ -23,6 +232,9 @@ bool Project::save() const
     o->setProperty ("metro_out", metroOut);
     o->setProperty ("conteggio", countIn);
     o->setProperty ("battute", showBars);
+    o->setProperty ("loop", loopOn);
+    o->setProperty ("loop_inizio", (int64) loopStart);
+    o->setProperty ("loop_fine", (int64) loopEnd);
     o->setProperty ("vista", viewMode);
     o->setProperty ("divisione", splitRatio);
 
@@ -39,58 +251,68 @@ bool Project::save() const
     Array<var> tr;
     for (auto& t : tracks)
     {
-        auto* to = new DynamicObject();
-        to->setProperty ("nome", t.name);
-        to->setProperty ("ingresso", t.input);
-        to->setProperty ("uscita", t.output);
-        to->setProperty ("rec", t.arm);
-        to->setProperty ("mute", t.mute);
-        to->setProperty ("solo", t.solo);
-        to->setProperty ("ascolto", t.monitor);
-        to->setProperty ("volume_db", t.volumeDb);
-        to->setProperty ("pan", t.pan);
-        Array<var> pl;
-        for (auto& p : t.plugins)
-        {
-            auto* po = new DynamicObject();
-            po->setProperty ("id", p.id);
-            po->setProperty ("nome", p.name);
-            po->setProperty ("stato", p.state);
-            po->setProperty ("bypass", p.bypass);
-            pl.add (var (po));
-        }
-        to->setProperty ("plugin", pl);
+        auto tv = trackSettingsToVar (t);
         Array<var> cl;
         for (auto& c : t.clips)
         {
             auto* co = new DynamicObject();
             co->setProperty ("file", c.file);
+            if (c.fxFile.isNotEmpty()) co->setProperty ("file_fx", c.fxFile);
             co->setProperty ("inizio", (int64) c.start);
             co->setProperty ("durata", (int64) c.length);
+            co->setProperty ("offset", (int64) c.offset);
+            co->setProperty ("fade_in", (int64) c.fadeIn);
+            co->setProperty ("fade_out", (int64) c.fadeOut);
+            co->setProperty ("midi", c.midi);
             cl.add (var (co));
         }
-        to->setProperty ("registrazioni", cl);
-        tr.add (var (to));
+        tv.getDynamicObject()->setProperty ("registrazioni", cl);
+        tr.add (tv);
     }
     o->setProperty ("tracce", tr);
     folder.createDirectory();
     audioFolder().createDirectory();
-    return projectFile().replaceWithText (JSON::toString (var (o)));
+    // salvataggio sicuro: prima un file temporaneo, poi la sostituzione
+    TemporaryFile tmp (projectFile());
+    if (! tmp.getFile().replaceWithText (JSON::toString (var (o)))) return false;
+    return tmp.overwriteTargetFileWithTemporary();
 }
 
 bool Project::load (const File& f, Project& out)
 {
     auto v = JSON::parse (f.loadFileAsString());
     if (! v.isObject() || v.getProperty ("formato", "").toString() != "PeppeDaw") return false;
+    const int ver = (int) v.getProperty ("versione", 1);
     Project p;
     p.folder = f.getParentDirectory();
     p.name = f.getFileNameWithoutExtension();
+    // i progetti di Peppe Daw (versioni 1 e 2) si aprono in Studio
+    p.mode = (Mode) jlimit (0, 2, (int) v.getProperty ("modalita", 2));
+    p.homeMode = (Mode) jlimit (0, 2, (int) v.getProperty ("modalita_base", (int) p.mode));
     p.sampleRate = (double) v.getProperty ("frequenza", 48000.0);
     p.bits = (int) v.getProperty ("bit", 24);
     p.takeCounter = (int) v.getProperty ("take", 0);
     p.masterDb = (float) v.getProperty ("master_db", 0.0);
     p.masterOut = (int) v.getProperty ("master_out", 0);
     p.monitorOut = (int) v.getProperty ("ascolto_out", -1);
+    p.masterMode = jlimit (0, 2, (int) v.getProperty ("master_modo", 1));
+    p.silenceLiveOnPlay = (bool) v.getProperty ("play_silenzia_live", false);
+    p.recMode = jlimit (0, 2, (int) v.getProperty ("rec_modo", 0));
+    p.listenOut = jmax (0, (int) v.getProperty ("riascolto_out", 0));
+    p.listenDb = (float) v.getProperty ("riascolto_db", 0.0);
+    p.listenOnOtherDevice = (bool) v.getProperty ("riascolto_altra_scheda", false);
+    p.listenDeviceType = v.getProperty ("riascolto_tipo", "").toString();
+    p.listenDeviceName = v.getProperty ("riascolto_scheda", "").toString();
+    p.soundcheckOthers = jlimit (0, 1, (int) v.getProperty ("soundcheck_altre", 0));
+    if (auto* unl = v.getProperty ("coppie_sbloccate", {}).getArray())
+        for (auto& b : *unl) p.pairUnlinked.push_back ((bool) b);
+    if (auto* pg = v.getProperty ("pagine", {}).getArray())
+        for (auto& s : *pg) p.pages.add (s.toString());
+    p.tracksPerPage = jlimit (1, 64, (int) v.getProperty ("tracce_pagina", 5));
+    p.currentPage = jmax (0, (int) v.getProperty ("pagina_attiva", 0));
+    p.rehearsalView = jlimit (0, 2, (int) v.getProperty ("vista_sala", 0));
+    p.viewOutPair = jmax (0, (int) v.getProperty ("vista_uscita", 0));
+    p.studioListenOut = jmax (0, (int) v.getProperty ("studio_ascolto", 0));
     p.bpm = jlimit (20.0, 400.0, (double) v.getProperty ("bpm", 120.0));
     p.sigNum = jlimit (1, 32, (int) v.getProperty ("tempo_num", 4));
     p.sigDen = jlimit (1, 32, (int) v.getProperty ("tempo_den", 4));
@@ -100,6 +322,9 @@ bool Project::load (const File& f, Project& out)
     p.metroOut = (int) v.getProperty ("metro_out", -1);
     p.countIn = (int) v.getProperty ("conteggio", 0);
     p.showBars = (bool) v.getProperty ("battute", true);
+    p.loopOn = (bool) v.getProperty ("loop", false);
+    p.loopStart = (int64) v.getProperty ("loop_inizio", 0);
+    p.loopEnd = (int64) v.getProperty ("loop_fine", 0);
     p.viewMode = jlimit (0, 3, (int) v.getProperty ("vista", 0));
     p.splitRatio = jlimit (0.15f, 0.85f, (float) v.getProperty ("divisione", 0.55));
 
@@ -111,32 +336,21 @@ bool Project::load (const File& f, Project& out)
         for (auto& t : *tr)
         {
             Track tk;
-            tk.name = t.getProperty ("nome", "Traccia").toString();
-            tk.input = (int) t.getProperty ("ingresso", -1);
-            tk.output = (int) t.getProperty ("uscita", -1);
-            tk.arm = (bool) t.getProperty ("rec", false);
-            tk.mute = (bool) t.getProperty ("mute", false);
-            tk.solo = (bool) t.getProperty ("solo", false);
-            tk.monitor = (bool) t.getProperty ("ascolto", false);
-            tk.volumeDb = (float) t.getProperty ("volume_db", 0.0);
-            tk.pan = jlimit (-1.0f, 1.0f, (float) t.getProperty ("pan", 0.0));
-            if (auto* pl = t.getProperty ("plugin", {}).getArray())
-                for (int i = 0; i < jmin (4, pl->size()); ++i)
-                {
-                    auto& po = pl->getReference (i);
-                    tk.plugins[(size_t) i].id = po.getProperty ("id", "").toString();
-                    tk.plugins[(size_t) i].name = po.getProperty ("nome", "").toString();
-                    tk.plugins[(size_t) i].state = po.getProperty ("stato", "").toString();
-                    tk.plugins[(size_t) i].bypass = (bool) po.getProperty ("bypass", false);
-                }
+            trackSettingsFromVar (t, tk, true, true, true);
+            if (ver < 3) tk.monitor = (bool) t.getProperty ("ascolto", false);
             if (auto* cl = t.getProperty ("registrazioni", {}).getArray())
                 for (auto& c : *cl)
                 {
                     Clip ck;
                     ck.file = c.getProperty ("file", "").toString();
+                    ck.fxFile = c.getProperty ("file_fx", "").toString();
                     ck.start = (int64) c.getProperty ("inizio", 0);
                     ck.length = (int64) c.getProperty ("durata", 0);
-                    if (p.folder.getChildFile (ck.file).existsAsFile()) tk.clips.push_back (ck);
+                    ck.offset = (int64) c.getProperty ("offset", 0);
+                    ck.fadeIn = (int64) c.getProperty ("fade_in", 0);
+                    ck.fadeOut = (int64) c.getProperty ("fade_out", 0);
+                    ck.midi = (bool) c.getProperty ("midi", false);
+                    if (p.folder.getChildFile (ck.file).existsAsFile() && ck.length > 0) tk.clips.push_back (ck);
                 }
             p.tracks.push_back (tk);
         }

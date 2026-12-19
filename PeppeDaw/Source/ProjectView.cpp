@@ -1,5 +1,9 @@
 #include "ProjectView.h"
 #include "Exporter.h"
+#include "EqEditor.h"
+#include "Templates.h"
+#include "ProjectFiles.h"
+#include "PluginFix.h"
 
 using namespace juce;
 
@@ -10,6 +14,8 @@ static String fmtTime (double secs)
     return String (m).paddedLeft ('0', 2) + ":" + String (s, 3).paddedLeft ('0', 6);
 }
 
+static String yes() { return String::fromUTF8 ("S\xc3\xac"); }
+
 String ProjectView::positionText (int64 sample) const
 {
     if (! project.showBars) return fmtTime (sample / project.sampleRate);
@@ -17,6 +23,28 @@ String ProjectView::positionText (int64 sample) const
     const int bar = (int) std::floor (beats / project.sigNum);
     const int beat = (int) std::floor (beats - bar * project.sigNum);
     return String (bar + 1) + "." + String (beat + 1);
+}
+
+//==============================================================================
+class ProjectView::RubberBand : public Component
+{
+public:
+    RubberBand() { setInterceptsMouseClicks (false, false); }
+    void paint (Graphics& g) override
+    {
+        if (area.isEmpty()) return;
+        g.setColour (col::accent.withAlpha (0.15f));
+        g.fillRect (area);
+        g.setColour (col::accent);
+        g.drawRect (area, 1);
+    }
+    Rectangle<int> area;
+};
+
+void ProjectView::setRubberBand (Rectangle<int> r)
+{
+    rubber->area = r;
+    rubber->repaint();
 }
 
 //==============================================================================
@@ -34,9 +62,16 @@ public:
         g.drawText (view.project.showBars ? "Battute" : "Tempo", 8, 0, headerW - 16, getHeight(), Justification::centredLeft);
 
         g.reduceClipRegion (headerW, 0, getWidth() - headerW, getHeight());
-        if (view.project.showBars)
+        auto& p = view.project;
+        if (p.loopEnd > p.loopStart)
         {
-            const double barSec = view.project.samplesPerBeat() * view.project.sigNum / view.project.sampleRate;
+            const float a = laneX + view.xFor (p.loopStart), b = laneX + view.xFor (p.loopEnd);
+            g.setColour (col::green.withAlpha (p.loopOn ? 0.45f : 0.15f));
+            g.fillRect (a, 0.0f, b - a, 9.0f);
+        }
+        if (p.showBars)
+        {
+            const double barSec = p.samplesPerBeat() * p.sigNum / p.sampleRate;
             int every = 1;
             while (barSec * every * view.pxPerSec < 60.0) every *= 2;
             const int firstBar = (int) std::floor (view.scrollSec / barSec);
@@ -71,7 +106,7 @@ public:
             g.fillRect (a, 0.0f, b - a, (float) getHeight());
         }
         g.setFont (FontOptions (12.0f, Font::bold));
-        for (auto& m : view.project.markers)
+        for (auto& m : p.markers)
         {
             const float x = laneX + view.xFor (m.pos);
             g.setColour (col::orange);
@@ -157,6 +192,7 @@ public:
         name.onReturnKey = name.onFocusLost = [this] {
             auto t = name.getText().trim();
             if (t.isNotEmpty() && t != track().name) { track().name = t; view.markDirty(); view.modelChanged(); }
+            if (name.hasKeyboardFocus (false)) view.grabKeyboardFocus();
         };
         addAndMakeVisible (name);
 
@@ -168,18 +204,36 @@ public:
         };
         setupBtn (arm, col::red, [this] (bool b) { track().arm = b; });
         setupBtn (mute, col::orange.darker (0.2f), [this] (bool b) { track().mute = b; });
-        setupBtn (solo, Colour (0xffe8d44d).darker (0.2f), [this] (bool b) { track().solo = b; });
         setupBtn (mon, col::green.darker (0.2f), [this] (bool b) { track().monitor = b; });
+        solo.setColour (TextButton::buttonOnColourId, Colour (0xffe8d44d).darker (0.2f));
+        solo.setTooltip ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo.");
+        solo.onSolo = [this] (bool ex) { view.soloClick (index, ex); };
+        addAndMakeVisible (solo);
+        mon.setVisible (view.project.mode != Mode::Bridge);
         arm.setTooltip ("Arma la traccia per la registrazione");
-        mon.setTooltip ("Ascolto dell'ingresso attraverso la Daw (passa dai plugin)");
+        mon.setTooltip ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)");
 
         input.onChange = [this] {
-            track().input = input.getSelectedId() - 2;
+            if (track().midi)
+            {
+                const int id = input.getSelectedId();
+                auto devs = view.engine.getMidiInputs();
+                track().midiDevice = id >= 2 && id - 2 < devs.size() ? devs[id - 2].identifier : String();
+            }
+            else track().input = input.getSelectedId() - 2;
             view.engine.updateTrackFlags();
             view.markDirty();
             view.modelChanged();
         };
         addAndMakeVisible (input);
+        midiCh.addItem ("All", 1);
+        for (int c = 1; c <= 16; ++c) midiCh.addItem ("Ch " + String (c), c + 1);
+        midiCh.setTooltip ("Canale MIDI: All legge tutto, oppure solo un canale (es. 10 per la batteria)");
+        midiCh.onChange = [this] { track().midiChannel = midiCh.getSelectedId() - 1; view.engine.updateTrackFlags(); view.markDirty(); view.modelChanged(); };
+        addChildComponent (midiCh);
+        menuBtn.setTooltip ("Menu della traccia");
+        menuBtn.onClick = [this] { view.trackMenu (index, &menuBtn); };
+        addAndMakeVisible (menuBtn);
         refreshInputs();
         sync();
     }
@@ -189,11 +243,21 @@ public:
     void refreshInputs()
     {
         input.clear (dontSendNotification);
-        input.addItem ("Ingresso: nessuno", 1);
-        auto names = view.engine.getInputNames();
-        for (int i = 0; i < names.size(); ++i) input.addItem ("In " + String (i + 1) + ": " + names[i], i + 2);
-        const int sel = track().input;
-        input.setSelectedId (sel >= 0 && sel < names.size() ? sel + 2 : 1, dontSendNotification);
+        if (track().midi)
+        {
+            input.addItem ("MIDI: tutti", 1);
+            auto devs = view.engine.getMidiInputs();
+            for (int i = 0; i < devs.size(); ++i) input.addItem ("MIDI: " + devs[i].name, i + 2);
+        }
+        else
+        {
+            input.addItem ("Ingresso: nessuno", 1);
+            auto names = view.engine.getInputNames();
+            for (int i = 0; i < names.size(); ++i)
+                input.addItem (track().stereo && i + 1 < names.size() ? "In " + String (i + 1) + "-" + String (i + 2) + " stereo"
+                                                                       : "In " + String (i + 1) + ": " + names[i], i + 2);
+        }
+        sync();
     }
 
     void sync()
@@ -204,8 +268,21 @@ public:
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
         mon.setToggleState (t.monitor, dontSendNotification);
-        const int n = view.engine.getInputNames().size();
-        input.setSelectedId (t.input >= 0 && t.input < n ? t.input + 2 : 1, dontSendNotification);
+        midiCh.setVisible (t.midi);
+        if (t.midi)
+        {
+            int md = 1;
+            auto devs = view.engine.getMidiInputs();
+            for (int i = 0; i < devs.size(); ++i) if (devs[i].identifier == t.midiDevice) md = i + 2;
+            input.setSelectedId (md, dontSendNotification);
+            midiCh.setSelectedId (t.midiChannel + 1, dontSendNotification);
+        }
+        else
+        {
+            const int n = view.engine.getInputNames().size();
+            input.setSelectedId (t.input >= 0 && t.input < n ? t.input + 2 : 1, dontSendNotification);
+        }
+        resized();
     }
 
     void setLevel (float l) { if (std::abs (l - level) > 0.01f) { level = l; repaint (0, 0, headerW, getHeight()); } }
@@ -214,6 +291,8 @@ public:
     {
         auto h = getLocalBounds().removeFromLeft (headerW).reduced (8, 6);
         auto top = h.removeFromTop (34);
+        menuBtn.setBounds (top.removeFromLeft (24).reduced (0, 4));
+        top.removeFromLeft (4);
         solo.setBounds (top.removeFromRight (34));
         top.removeFromRight (3);
         mute.setBounds (top.removeFromRight (34));
@@ -223,10 +302,10 @@ public:
         name.setBounds (top);
         h.removeFromTop (6);
         auto bottom = h.removeFromTop (30);
-        meterArea = bottom.removeFromRight (60).reduced (0, 8);
+        meterArea = bottom.removeFromRight (50).reduced (0, 8);
         bottom.removeFromRight (4);
-        mon.setBounds (bottom.removeFromRight (40));
-        bottom.removeFromRight (4);
+        if (mon.isVisible()) { mon.setBounds (bottom.removeFromRight (40)); bottom.removeFromRight (4); }
+        if (track().midi) { midiCh.setBounds (bottom.removeFromRight (64)); bottom.removeFromRight (4); }
         input.setBounds (bottom);
     }
 
@@ -235,6 +314,8 @@ public:
         const bool selected = view.selTrack == index;
         g.setColour (selected ? col::panel.brighter (0.12f) : col::panel);
         g.fillRect (0, 0, headerW, getHeight());
+        g.setColour (track().midi ? col::green.withAlpha (0.6f) : col::accent.withAlpha (0.6f));
+        g.fillRect (0, 0, 4, getHeight());
         g.setColour (Colours::black.withAlpha (0.4f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
@@ -250,10 +331,11 @@ public:
         g.fillRect (lane);
         g.reduceClipRegion (lane);
         const float lx = (float) headerW;
+        auto& p = view.project;
 
-        if (view.project.showBars)
+        if (p.showBars)
         {
-            const double barSec = view.project.samplesPerBeat() * view.project.sigNum / view.project.sampleRate;
+            const double barSec = p.samplesPerBeat() * p.sigNum / p.sampleRate;
             if (barSec * view.pxPerSec > 12.0)
             {
                 const int firstBar = (int) std::floor (view.scrollSec / barSec);
@@ -266,27 +348,65 @@ public:
                 }
             }
         }
+        if (p.loopOn && p.loopEnd > p.loopStart)
+        {
+            g.setColour (col::green.withAlpha (0.05f));
+            g.fillRect (lx + view.xFor (p.loopStart), 0.0f, view.xFor (p.loopEnd) - view.xFor (p.loopStart), (float) getHeight());
+        }
 
         auto& clips = track().clips;
         for (int i = 0; i < (int) clips.size(); ++i)
         {
             auto& c = clips[(size_t) i];
-            const float x1 = lx + view.xFor (c.start), x2 = lx + view.xFor (c.start + c.length);
+            const float x1 = lx + view.xFor (c.start), x2 = lx + view.xFor (c.end());
             if (x2 < lx || x1 > (float) getWidth()) continue;
             Rectangle<float> r (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f);
-            g.setColour (col::accent.withAlpha (0.25f));
+            const Colour cc = c.midi ? col::green : col::accent;
+            g.setColour (cc.withAlpha (0.25f));
             g.fillRoundedRectangle (r, 4.0f);
-            if (auto* th = view.thumbFor (c))
+            if (c.midi)
             {
-                g.setColour (col::accent);
-                th->drawChannel (g, r.toNearestInt().reduced (2, 6), 0.0, c.length / view.project.sampleRate, 0, 1.0f);
+                auto& notes = view.notesFor (c.file);
+                g.setColour (cc);
+                for (auto& n : notes)
+                {
+                    if (n[0] + n[1] < c.offset || n[0] > c.offset + c.length) continue;
+                    const float nx = lx + view.xFor (c.start - c.offset + n[0]);
+                    const float nw = jmax (2.0f, (float) (n[1] / p.sampleRate * view.pxPerSec));
+                    const float ny = r.getBottom() - 4.0f - (float) (n[2] - 24) / 84.0f * (r.getHeight() - 8.0f);
+                    g.fillRect (nx, jlimit (r.getY(), r.getBottom() - 2.0f, ny), nw, 2.0f);
+                }
             }
-            const bool sel = view.selClipTrack == index && view.selClip == i;
-            g.setColour (sel ? col::orange : col::accent.withAlpha (0.7f));
+            else if (auto* th = view.thumbFor (c.file))
+            {
+                g.setColour (cc);
+                const double s0 = c.offset / p.sampleRate, s1 = (c.offset + c.length) / p.sampleRate;
+                th->drawChannel (g, r.toNearestInt().reduced (2, 6), s0, s1, 0, 1.0f);
+            }
+            // dissolvenze
+            if (c.fadeIn > 0 || c.fadeOut > 0)
+            {
+                g.setColour (Colours::black.withAlpha (0.35f));
+                Path fp;
+                const float fi = (float) (c.fadeIn / p.sampleRate * view.pxPerSec), fo = (float) (c.fadeOut / p.sampleRate * view.pxPerSec);
+                if (fi > 1) { fp.addTriangle (r.getX(), r.getY(), r.getX() + fi, r.getY(), r.getX(), r.getBottom()); }
+                if (fo > 1) { fp.addTriangle (r.getRight(), r.getY(), r.getRight() - fo, r.getY(), r.getRight(), r.getBottom()); }
+                g.fillPath (fp);
+            }
+            const bool sel = view.selClips.count ({ index, i }) > 0;
+            g.setColour (sel ? col::orange : cc.withAlpha (0.7f));
             g.drawRoundedRectangle (r, 4.0f, sel ? 2.5f : 1.0f);
+            if (view.isStudio() && sel)
+            {
+                // maniglie delle dissolvenze
+                g.setColour (col::orange);
+                const float fi = (float) (c.fadeIn / p.sampleRate * view.pxPerSec), fo = (float) (c.fadeOut / p.sampleRate * view.pxPerSec);
+                g.fillRect (r.getX() + fi - 4.0f, r.getY(), 8.0f, 8.0f);
+                g.fillRect (r.getRight() - fo - 4.0f, r.getY(), 8.0f, 8.0f);
+            }
         }
 
-        if (view.engine.isRecording() && track().arm && track().input >= 0)
+        if (view.engine.isRecording() && track().arm && (track().input >= 0 || track().midi))
         {
             const float x1 = lx + view.xFor (view.engine.getRecordStart()), x2 = lx + view.xFor (view.engine.getPosition());
             g.setColour (col::red.withAlpha (0.35f));
@@ -299,36 +419,144 @@ public:
             g.fillRect (a, 0.0f, b - a, (float) getHeight());
         }
         g.setColour (col::orange.withAlpha (0.5f));
-        for (auto& m : view.project.markers) g.fillRect (lx + view.xFor (m.pos), 0.0f, 1.0f, (float) getHeight());
+        for (auto& m : p.markers) g.fillRect (lx + view.xFor (m.pos), 0.0f, 1.0f, (float) getHeight());
         const float px = lx + view.xFor (view.engine.getPosition());
         g.setColour (Colours::white.withAlpha (0.85f));
         g.fillRect (px - 1.0f, 0.0f, 2.0f, (float) getHeight());
     }
 
+    int clipAt (int x) const
+    {
+        const auto s = view.sampleFor ((float) (x - headerW));
+        auto& clips = view.project.tracks[(size_t) index].clips;
+        for (int i = (int) clips.size() - 1; i >= 0; --i)
+            if (s >= clips[(size_t) i].start && s < clips[(size_t) i].end()) return i;
+        return -1;
+    }
+
     void mouseDown (const MouseEvent& e) override
     {
         view.selTrack = index;
-        view.selClipTrack = view.selClip = -1;
-        if (e.x >= headerW)
+        drag = DragNone;
+        if (e.x < headerW) { view.repaint(); return; }
+        const int ci = clipAt (e.x);
+        auto& p = view.project;
+
+        // maniglie delle dissolvenze (Studio, registrazione selezionata)
+        if (view.isStudio() && ci >= 0 && view.selClips.count ({ index, ci }) > 0 && e.y < 14)
         {
-            const auto s = view.sampleFor ((float) (e.x - headerW));
-            auto& clips = track().clips;
-            for (int i = (int) clips.size() - 1; i >= 0; --i)
-                if (s >= clips[(size_t) i].start && s < clips[(size_t) i].start + clips[(size_t) i].length)
-                { view.selClipTrack = index; view.selClip = i; break; }
+            auto& c = track().clips[(size_t) ci];
+            const float x1 = (float) headerW + view.xFor (c.start), x2 = (float) headerW + view.xFor (c.end());
+            const float fi = (float) (c.fadeIn / p.sampleRate * view.pxPerSec), fo = (float) (c.fadeOut / p.sampleRate * view.pxPerSec);
+            if (std::abs ((float) e.x - (x1 + fi)) < 8.0f) { drag = DragFadeIn; dragClip = ci; view.pushUndo(); return; }
+            if (std::abs ((float) e.x - (x2 - fo)) < 8.0f) { drag = DragFadeOut; dragClip = ci; view.pushUndo(); return; }
+        }
+
+        if (ci >= 0)
+        {
+            const std::pair<int, int> key { index, ci };
+            if (e.mods.isShiftDown() || e.mods.isCommandDown())
+            {
+                if (view.selClips.count (key) > 0) view.selClips.erase (key); else view.selClips.insert (key);
+            }
+            else if (view.selClips.count (key) == 0)
+            {
+                view.selClips.clear();
+                view.selClips.insert (key);
+            }
+            if (view.isStudio()) { drag = DragMove; moved = false; downSample = view.sampleFor ((float) (e.x - headerW)); }
+        }
+        else
+        {
+            if (! e.mods.isShiftDown()) view.selClips.clear();
+            if (view.isStudio()) drag = DragRubber;
+            else view.engine.setPosition (view.sampleFor ((float) (e.x - headerW)));
         }
         view.repaint();
     }
 
-    ComboBox input;
-    TextButton arm { "R" }, mute { "M" }, solo { "S" }, mon { "IN" };
+    void mouseDrag (const MouseEvent& e) override
+    {
+        auto& p = view.project;
+        if (drag == DragRubber)
+        {
+            auto ev = e.getEventRelativeTo (&view.rowsComponent());
+            auto r = Rectangle<int> (ev.getMouseDownPosition(), ev.getPosition());
+            view.setRubberBand (r);
+            // seleziona le registrazioni toccate dal rettangolo
+            view.selClips.clear();
+            const int t0 = jmax (0, r.getY() / rowH), t1 = jmin ((int) p.tracks.size() - 1, r.getBottom() / rowH);
+            const auto s0 = view.sampleFor ((float) (r.getX() - headerW)), s1 = view.sampleFor ((float) (r.getRight() - headerW));
+            for (int t = t0; t <= t1; ++t)
+                for (int i = 0; i < (int) p.tracks[(size_t) t].clips.size(); ++i)
+                {
+                    auto& c = p.tracks[(size_t) t].clips[(size_t) i];
+                    if (c.end() > s0 && c.start < s1) view.selClips.insert ({ t, i });
+                }
+            view.repaint();
+            return;
+        }
+        if (drag == DragFadeIn || drag == DragFadeOut)
+        {
+            auto& c = track().clips[(size_t) dragClip];
+            const auto s = view.sampleFor ((float) (e.x - headerW));
+            if (drag == DragFadeIn) c.fadeIn = jlimit ((int64) 0, c.length - c.fadeOut, s - c.start);
+            else c.fadeOut = jlimit ((int64) 0, c.length - c.fadeIn, c.end() - s);
+            view.clipsEdited();
+            return;
+        }
+        if (drag == DragMove && e.getDistanceFromDragStart() > 3)
+        {
+            if (! moved) { view.pushUndo(); moved = true; origin.clear(); for (auto& k : view.selClips) origin.push_back ({ k, p.tracks[(size_t) k.first].clips[(size_t) k.second].start }); }
+            const auto delta = view.sampleFor ((float) (e.x - headerW)) - downSample;
+            int64 minStart = 0;
+            for (auto& o : origin) minStart = jmin (minStart, o.second + delta);
+            for (auto& o : origin)
+                p.tracks[(size_t) o.first.first].clips[(size_t) o.first.second].start = o.second + delta - minStart;
+            view.clipsEdited();
+        }
+    }
+
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (drag == DragRubber) view.setRubberBand ({});
+        // spostamento su un'altra traccia (una sola registrazione, stesso tipo di traccia)
+        if (drag == DragMove && moved && view.selClips.size() == 1)
+        {
+            auto ev = e.getEventRelativeTo (&view.rowsComponent());
+            const int target = ev.y / rowH;
+            auto& p = view.project;
+            const auto key = *view.selClips.begin();
+            if (target != key.first && target >= 0 && target < (int) p.tracks.size()
+                && p.tracks[(size_t) target].midi == p.tracks[(size_t) key.first].clips[(size_t) key.second].midi)
+            {
+                auto c = p.tracks[(size_t) key.first].clips[(size_t) key.second];
+                p.tracks[(size_t) key.first].clips.erase (p.tracks[(size_t) key.first].clips.begin() + key.second);
+                p.tracks[(size_t) target].clips.push_back (c);
+                view.selClips.clear();
+                view.selClips.insert ({ target, (int) p.tracks[(size_t) target].clips.size() - 1 });
+                view.clipsEdited();
+            }
+        }
+        drag = DragNone;
+    }
+
+    ComboBox input, midiCh;
+    TextButton arm { "R" }, mute { "M" }, mon { "IN" }, menuBtn { "..." };
+    SoloButton solo;
 
 private:
+    enum Drag { DragNone, DragMove, DragRubber, DragFadeIn, DragFadeOut };
     ProjectView& view;
     int index;
     TextEditor name;
     Rectangle<int> meterArea;
     float level = 0.0f;
+    Drag drag = DragNone;
+    int dragClip = -1;
+    bool moved = false;
+    int64 downSample = 0;
+    std::vector<std::pair<std::pair<int, int>, int64>> origin;
 };
 
 //==============================================================================
@@ -357,11 +585,12 @@ public:
 class ProjectView::MixerWindow : public DocumentWindow
 {
 public:
-    MixerWindow (ProjectView& o, Component& content) : DocumentWindow ("Peppe Daw - Mixer", col::bg, DocumentWindow::allButtons), owner (o)
+    MixerWindow (ProjectView& o, Component& content) : DocumentWindow ("PalcoDaw Lite - Mixer", col::bg, DocumentWindow::allButtons), owner (o)
     {
         setUsingNativeTitleBar (true);
         setContentNonOwned (&content, false);
         setResizable (true, false);
+        addKeyListener (&owner);
         auto saved = owner.engine.settings().getValue ("finestraMixer");
         if (saved.isEmpty() || ! restoreWindowStateFromString (saved))
             centreWithSize (1100, 700);
@@ -369,6 +598,7 @@ public:
     }
     ~MixerWindow() override
     {
+        removeKeyListener (&owner);
         owner.engine.settings().setValue ("finestraMixer", getWindowStateAsString());
         clearContentComponent();
     }
@@ -378,6 +608,33 @@ public:
         MessageManager::callAsync ([sp] { if (sp != nullptr) sp->setViewMode (0); });
     }
     ProjectView& owner;
+};
+
+class ProjectView::EqWindow : public DocumentWindow
+{
+public:
+    EqWindow (ProjectView& o, int t) : DocumentWindow ("EQ - " + o.project.tracks[(size_t) t].name, col::panel, DocumentWindow::closeButton),
+                                       owner (o), track (t)
+    {
+        setUsingNativeTitleBar (true);
+        auto* ed = new EqEditor (o.project.tracks[(size_t) t].eq, o.project.sampleRate, [this] {
+            owner.engine.updateTrackFlags();
+            owner.markDirty();
+            owner.modelChanged();
+        });
+        setContentOwned (ed, true);
+        addKeyListener (&owner);
+        centreAroundComponent (&o, getWidth(), getHeight());
+        setVisible (true);
+    }
+    ~EqWindow() override { removeKeyListener (&owner); }
+    void closeButtonPressed() override
+    {
+        auto sp = Component::SafePointer<ProjectView> (&owner);
+        MessageManager::callAsync ([sp] { if (sp != nullptr) sp->eqWindow.reset(); });
+    }
+    ProjectView& owner;
+    int track;
 };
 
 class ProjectView::ScanJob : public ThreadWithProgressWindow
@@ -397,7 +654,11 @@ public:
         msg << "Plugin disponibili: " << total << "   (nuovi: " << found << ")";
         if (bad > 0) msg << String::fromUTF8 ("\nPlugin esclusi perch\xc3\xa9 si bloccavano: ") << bad;
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plugin", msg);
-        MessageManager::callAsync ([this] { delete this; });
+        auto sp = Component::SafePointer<ProjectView> (&view);
+        MessageManager::callAsync ([this, sp] {
+            if (sp != nullptr) { sp->engine.syncChains(); sp->modelChanged(); }
+            delete this;
+        });
     }
     ProjectView& view;
     int found = 0;
@@ -407,7 +668,7 @@ public:
 ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
 {
     setWantsKeyboardFocus (true);
-    nameLabel.setFont (FontOptions (20.0f, Font::bold));
+    nameLabel.setFont (FontOptions (16.0f, Font::bold));
     status.setFont (FontOptions (14.0f));
     status.setJustificationType (Justification::centredRight);
     timeLabel.setFont (FontOptions (Font::getDefaultMonospacedFontName(), 22.0f, Font::bold));
@@ -423,7 +684,8 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     {
         ed->setFont (FontOptions (18.0f, Font::bold));
         ed->setJustification (Justification::centred);
-        ed->onReturnKey = ed->onFocusLost = [this] { applyTempoFields(); };
+        ed->onReturnKey = [this] { applyTempoFields(); grabKeyboardFocus(); };
+        ed->onFocusLost = [this] { applyTempoFields(); };
     }
 
     countBox.addItem ("Conteggio: nessuno", 1);
@@ -436,19 +698,26 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     countBox.setSelectedId (project.countIn == 0 ? 1 : project.countIn, dontSendNotification);
     countBox.onChange = [this] { project.countIn = countBox.getSelectedId() == 1 ? 0 : countBox.getSelectedId(); markDirty(); };
 
-    for (auto* b : { &bClick, &bClickRec, &bBars })
+    for (auto* b : { &bClick, &bClickRec, &bBars, &bLoop, &bSoundcheck })
     {
         b->setClickingTogglesState (true);
         b->setColour (TextButton::buttonOnColourId, col::accent);
     }
+    bLoop.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
+    bSoundcheck.setColour (TextButton::buttonOnColourId, col::red);
     bClick.setToggleState (project.metroPlay, dontSendNotification);
     bClickRec.setToggleState (project.metroRec, dontSendNotification);
     bBars.setToggleState (project.showBars, dontSendNotification);
+    bLoop.setToggleState (project.loopOn, dontSendNotification);
     bClick.setTooltip ("Metronomo durante la riproduzione");
     bClickRec.setTooltip ("Metronomo durante la registrazione (spegnilo se registri senza click)");
+    bLoop.setTooltip ("Ripete il tratto selezionato sul righello o tra due marker (tasto L)");
     bClick.onClick = [this] { project.metroPlay = bClick.getToggleState(); markDirty(); };
     bClickRec.onClick = [this] { project.metroRec = bClickRec.getToggleState(); markDirty(); };
     bBars.onClick = [this] { project.showBars = bBars.getToggleState(); markDirty(); repaint(); };
+    bLoop.onClick = [this] { toggleLoop(); };
+    bLoopMenu.setTooltip ("Scegli il tratto del loop: selezione o tra due marker");
+    bLoopMenu.onClick = [this] { loopMenu(); };
 
     const char* viewNames[4] = { "TIMELINE", "MIXER", "AFFIANCATE", "MIXER SEPARATO" };
     for (int i = 0; i < 4; ++i)
@@ -459,23 +728,81 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         bViews[i].onClick = [this, i] { if (bViews[i].getToggleState()) setViewMode (i); };
     }
 
-    for (auto* c : { (Component*) &bHome, (Component*) &bSave, (Component*) &bAudio, (Component*) &bPlugins, (Component*) &bExport,
+    // riga 4: strumenti della modalita
+    recModeBox.addItem ("Registra: pulito (senza plugin)", 1);
+    recModeBox.addItem ("Registra: con i plugin", 2);
+    recModeBox.addItem ("Registra: entrambe le versioni", 3);
+    recModeBox.setSelectedId (project.recMode + 1, dontSendNotification);
+    recModeBox.onChange = [this] { project.recMode = recModeBox.getSelectedId() - 1; markDirty(); };
+    soundcheckBox.addItem ("Soundcheck: tracce non in Solo zitte", 1);
+    soundcheckBox.addItem ("Soundcheck: tracce non in Solo dal vivo", 2);
+    soundcheckBox.setSelectedId (project.soundcheckOthers + 1, dontSendNotification);
+    soundcheckBox.onChange = [this] { project.soundcheckOthers = soundcheckBox.getSelectedId() - 1; markDirty(); };
+    bSoundcheck.setTooltip ("Soundcheck virtuale: al mixer arrivano le registrazioni, non i microfoni");
+    bSoundcheck.onClick = [this] { setSoundcheck (bSoundcheck.getToggleState()); };
+    bNoSolo.onClick = [this] { clearSolos(); };
+    bStudio.setButtonText (project.mode == Mode::Studio ? "Torna in Rehearsal Room" : "Passa a Studio");
+    bStudio.setTooltip ("Passa alla modalita Studio per sistemare le registrazioni, e torna quando vuoi: le impostazioni della sala restano");
+    bStudio.onClick = [this] { switchStudio(); };
+    bCut.onClick = [this] { copySelection (true); };
+    bCopy.onClick = [this] { copySelection (false); };
+    bPaste.onClick = [this] { paste(); };
+    bSplit.onClick = [this] { splitAtPlayhead(); };
+    bDelClip.onClick = [this] { deleteSelectedClips(); };
+    bUndo.onClick = [this] { undo(); };
+    bRedo.onClick = [this] { redo(); };
+    bCut.setTooltip ("Taglia le registrazioni selezionate (Ctrl/Cmd+X)");
+    bCopy.setTooltip ("Copia (Ctrl/Cmd+C)");
+    bPaste.setTooltip ("Incolla al cursore sulla traccia selezionata (Ctrl/Cmd+V)");
+    bSplit.setTooltip ("Divide al cursore le registrazioni selezionate (Ctrl/Cmd+E)");
+    bUndo.setTooltip ("Annulla (Ctrl/Cmd+Z)");
+    bRedo.setTooltip ("Ripeti (Ctrl+Y o Cmd+Shift+Z)");
+    modeHint.setFont (FontOptions (13.0f));
+    modeHint.setColour (Label::textColourId, col::dim);
+    banner.setText (String::fromUTF8 ("SOUNDCHECK VIRTUALE ATTIVO: al mixer arrivano le registrazioni, non i microfoni"), dontSendNotification);
+    banner.setColour (Label::backgroundColourId, col::red);
+    banner.setColour (Label::textColourId, Colours::white);
+    banner.setFont (FontOptions (17.0f, Font::bold));
+    banner.setJustificationType (Justification::centred);
+    banner.setInterceptsMouseClicks (false, false);
+
+    for (auto* c : { (Component*) &bHome, (Component*) &bSave, (Component*) &bSaveAs, (Component*) &bCollect, (Component*) &bFolder,
+                     (Component*) &bAudio, (Component*) &bPlugins, (Component*) &bExport, (Component*) &bInfo,
                      (Component*) &nameLabel, (Component*) &status, (Component*) &bStart, (Component*) &bPlay, (Component*) &bStop,
-                     (Component*) &bRec, (Component*) &timeLabel, (Component*) &lBpm, (Component*) &bpmEd, (Component*) &lSig,
+                     (Component*) &bRec, (Component*) &bLoop, (Component*) &bLoopMenu, (Component*) &timeLabel, (Component*) &lBpm, (Component*) &bpmEd, (Component*) &lSig,
                      (Component*) &sigEd, (Component*) &bClick, (Component*) &bClickRec, (Component*) &countBox, (Component*) &bBars,
                      (Component*) &bViews[0], (Component*) &bViews[1], (Component*) &bViews[2], (Component*) &bViews[3],
                      (Component*) &bZoomOut, (Component*) &bZoomIn, (Component*) &bAddTrack, (Component*) &bDelTrack,
-                     (Component*) &bDelClip, (Component*) &bAddMarker })
+                     (Component*) &bAddMarker, (Component*) &bNoSolo, (Component*) &modeHint })
         addAndMakeVisible (c);
+    if (project.mode != Mode::Studio) addAndMakeVisible (bTemplates);
+    if (project.mode == Mode::Studio)
+        for (auto* c : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo }) addAndMakeVisible (*c);
+    else addAndMakeVisible (bDelClip);
+    if (project.mode == Mode::Bridge) { addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
+    if (project.homeMode == Mode::Rehearsal) addAndMakeVisible (bStudio);
+    addChildComponent (banner);
+    modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: In N -> plugin -> Out N verso il mixer. M e S valgono per riascolto e soundcheck."
+                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: ogni traccia va alle uscite con le sue manopole."
+                      : "Studio: trascina le registrazioni, tira le maniglie arancioni per le dissolvenze, trascina nel vuoto per selezionare.",
+                      dontSendNotification);
 
     bPlay.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
     bRec.setColour (TextButton::buttonOnColourId, col::red);
 
     bHome.onClick = [this] { engine.stop(); engine.saveProject(); if (onHome) onHome(); };
     bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
-    bSave.onClick = [this] { engine.saveProject(); dirty = false; status.setText ("Progetto salvato.", dontSendNotification); };
+    bSave.onClick = [this] { engine.saveProject(); dirty = false; status.setText ("Progetto salvato in " + project.folder.getFullPathName(), dontSendNotification); };
+    bSaveAs.onClick = [this] { saveAs(); };
+    bCollect.onClick = [this] { collectAll(); };
+    bCollect.setTooltip ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche chiavetta USB), per aprirlo su un altro computer");
+    bFolder.onClick = [this] { engine.saveProject(); project.projectFile().revealToUser(); };
+    bFolder.setTooltip ("Apri la cartella del progetto: " + project.folder.getFullPathName());
     bPlugins.onClick = [this] { scanPlugins(); };
     bExport.onClick = [this] { showExport(); };
+    bTemplates.onClick = [this] { templatesMenu(); };
+    bTemplates.setTooltip ("Modelli: salva e richiama al volo plugin, EQ e volumi");
+    bInfo.onClick = [this] { showInfo(); };
     bStart.onClick = [this] { if (! engine.isPlaying()) { engine.setPosition (0); scrollSec = 0; updateScrollBar(); repaint(); } };
     bPlay.onClick = [this] { if (! engine.play()) deviceChanged(); updateTransportButtons(); };
     bStop.onClick = [this] {
@@ -484,19 +811,11 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         if (wasRec) refreshTracks();
         updateTransportButtons();
     };
-    bRec.onClick = [this] {
-        if (engine.isRecording() || engine.isCounting()) return;
-        if (! engine.record())
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Peppe Daw",
-                String::fromUTF8 ("Nessuna traccia pronta: arma almeno una traccia (R rossa) con un ingresso scelto, "
-                                  "e controlla che la frequenza della scheda sia uguale a quella del progetto."));
-        updateTransportButtons();
-    };
+    bRec.onClick = [this] { toggleRecord(); };
     bZoomIn.onClick = [this] { zoom (1.5); };
     bZoomOut.onClick = [this] { zoom (1.0 / 1.5); };
-    bAddTrack.onClick = [this] { addTrack(); };
+    bAddTrack.onClick = [this] { addTrackMenu(); };
     bDelTrack.onClick = [this] { deleteSelectedTrack(); };
-    bDelClip.onClick = [this] { deleteSelectedClip(); };
     bAddMarker.onClick = [this] { addMarker(); };
 
     addAndMakeVisible (timelineArea);
@@ -505,6 +824,8 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     viewport.setViewedComponent (&rowsHolder, false);
     viewport.setScrollBarsShown (true, false);
     timelineArea.addAndMakeVisible (viewport);
+    rubber = std::make_unique<RubberBand>();
+    rowsHolder.addAndMakeVisible (*rubber);
     hScroll.addListener (this);
     hScroll.setAutoHide (false);
     timelineArea.addAndMakeVisible (hScroll);
@@ -526,13 +847,17 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     refreshTracks();
     deviceChanged();
     setViewMode (project.viewMode);
+    noFocusOnButtons (*this);
     startTimerHz (30);
 }
 
 ProjectView::~ProjectView()
 {
     stopTimer();
+    if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
+    engine.setSoundcheck (false);
     if (dirty) engine.saveProject();
+    eqWindow.reset();
     pluginWindows.clear();
     mixerWindow.reset();
     for (auto& t : thumbs) t.second->removeChangeListener (this);
@@ -540,16 +865,53 @@ ProjectView::~ProjectView()
     rows.clear();
 }
 
-AudioThumbnail* ProjectView::thumbFor (const Clip& c)
+// i pulsanti non rubano la tastiera: Spazio, R e Canc funzionano sempre
+void ProjectView::noFocusOnButtons (Component& c)
 {
-    auto it = thumbs.find (c.file);
+    for (auto* ch : c.getChildren())
+    {
+        if (dynamic_cast<Button*> (ch) != nullptr || dynamic_cast<ComboBox*> (ch) != nullptr || dynamic_cast<Slider*> (ch) != nullptr)
+            ch->setWantsKeyboardFocus (false);
+        noFocusOnButtons (*ch);
+    }
+}
+
+void ProjectView::parentHierarchyChanged()
+{
+    auto* top = getTopLevelComponent();
+    if (top == keyTarget || top == this) return;
+    if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
+    keyTarget = top;
+    if (keyTarget != nullptr) keyTarget->addKeyListener (this);
+}
+
+AudioThumbnail* ProjectView::thumbFor (const String& file)
+{
+    auto it = thumbs.find (file);
     if (it != thumbs.end()) return it->second.get();
     auto th = std::make_unique<AudioThumbnail> (256, engine.formats, thumbCache);
-    th->setSource (new FileInputSource (project.clipFile (c)));
+    th->setSource (new FileInputSource (project.folder.getChildFile (file)));
     th->addChangeListener (this);
     auto* raw = th.get();
-    thumbs[c.file] = std::move (th);
+    thumbs[file] = std::move (th);
     return raw;
+}
+
+const std::vector<std::array<int64, 3>>& ProjectView::notesFor (const String& file)
+{
+    auto it = midiNotes.find (file);
+    if (it != midiNotes.end()) return it->second;
+    std::vector<std::array<int64, 3>> notes;
+    MidiMessageSequence seq;
+    if (AudioEngine::loadMidiFile (project.folder.getChildFile (file), project.sampleRate, seq))
+        for (auto* e : seq)
+            if (e->message.isNoteOn())
+            {
+                const auto st = (int64) e->message.getTimeStamp();
+                const auto en = e->noteOffObject != nullptr ? (int64) e->noteOffObject->message.getTimeStamp() : st + (int64) project.sampleRate / 8;
+                notes.push_back ({ st, jmax ((int64) 1, en - st), (int64) e->message.getNoteNumber() });
+            }
+    return midiNotes[file] = notes;
 }
 
 void ProjectView::applyTempoFields()
@@ -582,10 +944,15 @@ void ProjectView::refreshTracks()
     {
         rows.push_back (std::make_unique<TrackRow> (*this, i));
         rowsHolder.addAndMakeVisible (*rows.back());
+        noFocusOnButtons (*rows.back());
     }
+    rubber->toFront (false);
     selTrack = jlimit (0, jmax (0, (int) project.tracks.size() - 1), selTrack);
-    nameLabel.setText (project.name + "   (" + project.formatText() + ")", dontSendNotification);
+    selClips.clear();
+    nameLabel.setText (project.name + "   " + Project::modeName (project.mode) + "   (" + project.formatText() + ")", dontSendNotification);
+    nameLabel.setTooltip (project.folder.getFullPathName());
     mixer->refresh();
+    noFocusOnButtons (*mixer);
     resized();
     updateScrollBar();
     repaint();
@@ -593,8 +960,10 @@ void ProjectView::refreshTracks()
 
 void ProjectView::deviceChanged()
 {
+    engine.refreshMidiDevices();
     for (auto& r : rows) r->refreshInputs();
     mixer->refresh();
+    noFocusOnButtons (*mixer);
     if (engine.deviceRate() <= 0.0)
     {
         status.setColour (Label::textColourId, col::red);
@@ -606,6 +975,14 @@ void ProjectView::deviceChanged()
         status.setText ("La scheda lavora a " + String (engine.deviceRate() / 1000.0, 1) + " kHz, il progetto a "
                         + String (project.sampleRate / 1000.0, 1) + " kHz: cambiala in Audio. Play e Rec bloccati.",
                         dontSendNotification);
+    }
+    else if (project.mode != Mode::Studio && engine.deviceBlock() > 256)
+    {
+        // dal vivo serve poco ritardo
+        const double ms = engine.deviceBlock() / engine.deviceRate() * 1000.0;
+        status.setColour (Label::textColourId, col::orange);
+        status.setText ("Attenzione: buffer " + String (engine.deviceBlock()) + " campioni (" + String (ms, 1)
+                        + " ms). Dal vivo meglio 128 o 256: cambialo in Audio.", dontSendNotification);
     }
     else
     {
@@ -621,8 +998,9 @@ void ProjectView::updateTransportButtons()
     bPlay.setToggleState (play && ! rec, dontSendNotification);
     bRec.setToggleState (rec, dontSendNotification);
     bPlay.setEnabled (ok && ! rec);
-    bRec.setEnabled (ok && ! rec);
-    for (auto* b : { &bHome, &bAudio, &bAddTrack, &bDelTrack, &bDelClip, &bExport, &bPlugins }) b->setEnabled (! rec);
+    bRec.setEnabled (ok);
+    for (auto* b : { &bHome, &bAudio, &bAddTrack, &bDelTrack, &bDelClip, &bExport, &bPlugins, &bSaveAs, &bCollect, &bTemplates, &bStudio })
+        b->setEnabled (! rec);
     for (auto& r : rows) { r->input.setEnabled (! rec); r->arm.setEnabled (! rec); }
 }
 
@@ -656,11 +1034,217 @@ void ProjectView::zoom (double f)
     repaint();
 }
 
-void ProjectView::addTrack()
+//==============================================================================
+void ProjectView::toggleRecord()
+{
+    if (engine.isRecording() || engine.isCounting()) { bStop.onClick(); return; }
+    if (! engine.record())
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "PalcoDaw Lite",
+            String::fromUTF8 ("Nessuna traccia pronta: arma almeno una traccia (R rossa) con un ingresso scelto, "
+                              "e controlla che la frequenza della scheda sia uguale a quella del progetto."));
+    updateTransportButtons();
+}
+
+void ProjectView::togglePlay()
+{
+    if (engine.isPlaying() || engine.isCounting()) bStop.onClick(); else bPlay.onClick();
+}
+
+void ProjectView::toggleLoop()
+{
+    if (! bLoop.getToggleState()) { project.loopOn = false; markDirty(); repaint(); return; }
+    if (selEnd > selStart && selStart >= 0) { project.loopStart = selStart; project.loopEnd = selEnd; }
+    else if (project.loopEnd <= project.loopStart)
+    {
+        // tra il marker prima e quello dopo il cursore
+        const auto pos = engine.getPosition();
+        int64 a = -1, b = -1;
+        for (auto& m : project.markers) { if (m.pos <= pos) a = m.pos; else if (b < 0) b = m.pos; }
+        if (a < 0 && project.markers.size() >= 2) { a = project.markers[0].pos; b = project.markers[1].pos; }
+        if (a < 0 || b <= a)
+        {
+            bLoop.setToggleState (false, dontSendNotification);
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Loop",
+                String::fromUTF8 ("Seleziona un tratto trascinando sul righello, oppure metti due marker: il loop ripete quel tratto."));
+            return;
+        }
+        project.loopStart = a; project.loopEnd = b;
+    }
+    project.loopOn = true;
+    markDirty();
+    repaint();
+}
+
+void ProjectView::loopMenu()
+{
+    PopupMenu m;
+    m.addItem (1, "Loop sulla selezione del righello", selEnd > selStart && selStart >= 0);
+    PopupMenu mk;
+    for (int i = 0; i + 1 < (int) project.markers.size(); ++i)
+        mk.addItem (100 + i, project.markers[(size_t) i].name + "  ->  " + project.markers[(size_t) i + 1].name);
+    m.addSubMenu ("Loop tra due marker", mk, project.markers.size() >= 2);
+    m.addItem (2, "Togli il loop", project.loopOn);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bLoop), [this] (int r) {
+        if (r == 1) { project.loopStart = selStart; project.loopEnd = selEnd; project.loopOn = true; }
+        else if (r >= 100) { project.loopStart = project.markers[(size_t) r - 100].pos; project.loopEnd = project.markers[(size_t) r - 99].pos; project.loopOn = true; }
+        else if (r == 2) project.loopOn = false;
+        else return;
+        bLoop.setToggleState (project.loopOn, dontSendNotification);
+        markDirty();
+        repaint();
+    });
+}
+
+void ProjectView::setSoundcheck (bool on)
+{
+    if (! on)
+    {
+        engine.setSoundcheck (false);
+        banner.setVisible (false);
+        return;
+    }
+    bSoundcheck.setToggleState (false, dontSendNotification);
+    auto* aw = new AlertWindow ("Soundcheck virtuale",
+                                String::fromUTF8 ("Con il soundcheck attivo, in riproduzione al mixer arrivano le registrazioni al posto dei microfoni "
+                                                  "(passando dai plugin).\nAttivarlo?"),
+                                MessageBoxIconType::WarningIcon, this);
+    aw->addButton (yes() + ", attiva", 1);
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
+        if (r != 1) return;
+        engine.setSoundcheck (true);
+        bSoundcheck.setToggleState (true, dontSendNotification);
+        banner.setVisible (true);
+        banner.toFront (false);
+        resized();
+    }), true);
+}
+
+void ProjectView::soloClick (int track, bool exclusive)
+{
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    auto& t = project.tracks[(size_t) track];
+    if (exclusive)
+    {
+        const bool onlyThis = t.solo && std::count_if (project.tracks.begin(), project.tracks.end(), [] (auto& x) { return x.solo; }) == 1;
+        for (auto& x : project.tracks) x.solo = false;
+        t.solo = ! onlyThis;
+    }
+    else t.solo = ! t.solo;
+    engine.updateTrackFlags();
+    markDirty();
+    modelChanged();
+}
+
+void ProjectView::clearSolos()
+{
+    for (auto& t : project.tracks) t.solo = false;
+    engine.updateTrackFlags();
+    markDirty();
+    modelChanged();
+}
+
+void ProjectView::switchStudio()
+{
+    // Rehearsal Room <-> Studio, reversibile: le impostazioni della sala restano nel progetto
+    engine.stop();
+    engine.setSoundcheck (false);
+    project.mode = project.mode == Mode::Studio ? Mode::Rehearsal : Mode::Studio;
+    engine.saveProject();
+    if (onRebuild) onRebuild();
+}
+
+//==============================================================================
+void ProjectView::trackMenu (int track, Component* target)
+{
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    auto& t = project.tracks[(size_t) track];
+    PopupMenu m;
+    m.addSectionHeader (t.name);
+    m.addItem (1, "Rinomina...");
+    if (! t.midi) m.addItem (2, t.stereo ? "Rendi mono" : "Rendi stereo (due ingressi)", ! engine.isRecording());
+    m.addItem (3, "Sposta a sinistra / in alto", track > 0);
+    m.addItem (4, "Sposta a destra / in basso", track + 1 < (int) project.tracks.size());
+    m.addItem (5, "Apri EQ...");
+    if (project.mode == Mode::Rehearsal)
+    {
+        PopupMenu pg;
+        int maxPage = jmax (0, project.pages.size() - 1);
+        for (auto& x : project.tracks) maxPage = jmax (maxPage, x.page);
+        for (int p = 0; p <= maxPage + 1; ++p)
+        {
+            int count = 0;
+            for (auto& x : project.tracks) if (x.page == p) ++count;
+            const bool full = count >= project.tracksPerPage && t.page != p;
+            pg.addItem (100 + p, (p > maxPage ? "Nuova: " : "") + project.pageName (p) + " (" + String (count) + "/" + String (project.tracksPerPage) + ")"
+                        + (full ? " piena" : ""), ! full, t.page == p);
+        }
+        m.addSubMenu ("Sposta in pagina", pg);
+    }
+    m.addSeparator();
+    m.addItem (9, "Elimina traccia...", ! engine.isRecording());
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this, track] (int r) {
+        if (track >= (int) project.tracks.size()) return;
+        auto& tk = project.tracks[(size_t) track];
+        if (r == 1)
+        {
+            auto* aw = new AlertWindow ("Traccia", "Nome della traccia:", MessageBoxIconType::NoIcon, this);
+            aw->addTextEditor ("n", tk.name);
+            aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+            aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+            aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, track] (int res) {
+                auto n = aw->getTextEditorContents ("n").trim();
+                if (res == 1 && n.isNotEmpty() && track < (int) project.tracks.size()) { project.tracks[(size_t) track].name = n; markDirty(); modelChanged(); }
+            }), true);
+        }
+        else if (r == 2) { tk.stereo = ! tk.stereo; engine.updateTrackFlags(); markDirty(); refreshTracks(); }
+        else if (r == 3 || r == 4)
+        {
+            const int to = r == 3 ? track - 1 : track + 1;
+            engine.stop();
+            closePluginEditors (track);
+            closePluginEditors (to);
+            eqWindow.reset();
+            std::swap (project.tracks[(size_t) track], project.tracks[(size_t) to]);
+            engine.moveTrackChain (track, to);
+            engine.rebuild();
+            selTrack = to;
+            markDirty();
+            refreshTracks();
+        }
+        else if (r == 5) openEqEditor (track);
+        else if (r >= 100) { tk.page = r - 100; markDirty(); refreshTracks(); }
+        else if (r == 9) { selTrack = track; deleteSelectedTrack(); }
+    });
+}
+
+void ProjectView::addTrackMenu()
+{
+    PopupMenu m;
+    m.addItem (1, "Traccia audio mono");
+    m.addItem (2, "Traccia audio stereo");
+    m.addItem (3, "Traccia MIDI (strumento)");
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bAddTrack), [this] (int r) {
+        if (r > 0) addTrack (r == 3, r == 2);
+    });
+}
+
+void ProjectView::addTrack (bool midi, bool stereo)
 {
     Track t;
-    t.name = "Traccia " + String ((int) project.tracks.size() + 1);
-    t.input = (int) project.tracks.size();
+    const int n = (int) project.tracks.size();
+    t.name = (midi ? "MIDI " : "Traccia ") + String (n + 1);
+    project.setupTrackForMode (t, n);
+    t.midi = midi;
+    t.stereo = stereo && ! midi;
+    if (midi) { t.input = -1; t.arm = false; t.monitor = project.mode != Mode::Studio; }
+    if (project.mode == Mode::Rehearsal)
+    {
+        // va nella pagina attiva, se c'e posto, altrimenti nella prima libera
+        t.page = project.currentPage;
+        auto countIn = [this] (int p) { int c = 0; for (auto& x : project.tracks) if (x.page == p) ++c; return c; };
+        while (countIn (t.page) >= project.tracksPerPage) ++t.page;
+    }
     project.tracks.push_back (t);
     engine.addTrackChain();
     engine.rebuild();
@@ -686,48 +1270,161 @@ void ProjectView::deleteSelectedTrack()
     String msg = "Eliminare la traccia \"" + t.name + "\"?";
     if (! t.clips.empty()) msg << "\nVerranno eliminate anche le sue " << (int) t.clips.size() << " registrazioni.";
     auto* aw = new AlertWindow ("Elimina traccia", msg, MessageBoxIconType::QuestionIcon, this);
-    aw->addButton (String::fromUTF8 ("S\xc3\xac, elimina"), 1);
+    aw->addButton (yes() + ", elimina", 1);
     aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
     const int idx = selTrack;
     aw->enterModalState (true, ModalCallbackFunction::create ([this, idx] (int r) {
         if (r != 1 || idx >= (int) project.tracks.size()) return;
         engine.stop();
         pluginWindows.clear();
-        for (auto& c : project.tracks[(size_t) idx].clips) { thumbs.erase (c.file); project.clipFile (c).deleteFile(); }
+        eqWindow.reset();
         project.tracks.erase (project.tracks.begin() + idx);
         engine.removeTrackChain (idx);
         engine.rebuild();
         engine.saveProject();
-        selClipTrack = selClip = -1;
+        undoStack.clear(); redoStack.clear();
         refreshTracks();
     }), true);
 }
 
-void ProjectView::deleteSelectedClip()
+//==============================================================================
+// Modifiche delle registrazioni (con annulla e ripeti)
+void ProjectView::pushUndo()
 {
-    if (selClipTrack < 0 || selClipTrack >= (int) project.tracks.size()) return;
-    auto& clips = project.tracks[(size_t) selClipTrack].clips;
-    if (selClip < 0 || selClip >= (int) clips.size()) return;
-    auto* aw = new AlertWindow ("Elimina registrazione",
-                                "Eliminare la registrazione selezionata (" + fmtTime (clips[(size_t) selClip].length / project.sampleRate)
-                                + ") dalla traccia \"" + project.tracks[(size_t) selClipTrack].name + "\"?",
-                                MessageBoxIconType::QuestionIcon, this);
-    aw->addButton (String::fromUTF8 ("S\xc3\xac, elimina"), 1);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
-    const int ti = selClipTrack, ci = selClip;
-    aw->enterModalState (true, ModalCallbackFunction::create ([this, ti, ci] (int r) {
-        if (r != 1 || ti >= (int) project.tracks.size()) return;
-        auto& cl = project.tracks[(size_t) ti].clips;
-        if (ci >= (int) cl.size()) return;
-        engine.stop();
-        thumbs.erase (cl[(size_t) ci].file);
-        project.clipFile (cl[(size_t) ci]).deleteFile();
-        cl.erase (cl.begin() + ci);
-        engine.rebuild();
+    Snapshot s;
+    for (auto& t : project.tracks) s.push_back (t.clips);
+    undoStack.push_back (std::move (s));
+    if (undoStack.size() > 60) undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+void ProjectView::undo()
+{
+    if (undoStack.empty() || engine.isRecording()) return;
+    Snapshot cur;
+    for (auto& t : project.tracks) cur.push_back (t.clips);
+    redoStack.push_back (std::move (cur));
+    auto s = undoStack.back();
+    undoStack.pop_back();
+    for (size_t i = 0; i < project.tracks.size() && i < s.size(); ++i) project.tracks[i].clips = s[i];
+    selClips.clear();
+    clipsEdited();
+}
+
+void ProjectView::redo()
+{
+    if (redoStack.empty() || engine.isRecording()) return;
+    Snapshot cur;
+    for (auto& t : project.tracks) cur.push_back (t.clips);
+    undoStack.push_back (std::move (cur));
+    auto s = redoStack.back();
+    redoStack.pop_back();
+    for (size_t i = 0; i < project.tracks.size() && i < s.size(); ++i) project.tracks[i].clips = s[i];
+    selClips.clear();
+    clipsEdited();
+}
+
+void ProjectView::clipsEdited()
+{
+    engine.rebuild();
+    markDirty();
+    updateScrollBar();
+    repaint();
+}
+
+void ProjectView::copySelection (bool cut)
+{
+    if (selClips.empty()) return;
+    clipboard.clear();
+    int firstTrack = 1 << 30;
+    int64 firstStart = std::numeric_limits<int64>::max();
+    for (auto& k : selClips) { firstTrack = jmin (firstTrack, k.first); firstStart = jmin (firstStart, project.tracks[(size_t) k.first].clips[(size_t) k.second].start); }
+    for (auto& k : selClips)
+    {
+        auto c = project.tracks[(size_t) k.first].clips[(size_t) k.second];
+        c.start -= firstStart;
+        clipboard.push_back ({ k.first - firstTrack, c });
+    }
+    if (cut) deleteSelectedClips();
+}
+
+void ProjectView::paste()
+{
+    if (clipboard.empty() || engine.isRecording()) return;
+    pushUndo();
+    const auto at = engine.getPosition();
+    selClips.clear();
+    for (auto& cc : clipboard)
+    {
+        const int t = selTrack + cc.trackDelta;
+        if (t < 0 || t >= (int) project.tracks.size() || project.tracks[(size_t) t].midi != cc.clip.midi) continue;
+        auto c = cc.clip;
+        c.start += at;
+        project.tracks[(size_t) t].clips.push_back (c);
+        selClips.insert ({ t, (int) project.tracks[(size_t) t].clips.size() - 1 });
+    }
+    clipsEdited();
+}
+
+void ProjectView::splitAtPlayhead()
+{
+    if (engine.isRecording()) return;
+    const auto at = engine.getPosition();
+    std::vector<std::pair<int, int>> targets (selClips.begin(), selClips.end());
+    if (targets.empty() && selTrack >= 0 && selTrack < (int) project.tracks.size())
+        for (int i = 0; i < (int) project.tracks[(size_t) selTrack].clips.size(); ++i) targets.push_back ({ selTrack, i });
+    bool any = false;
+    for (auto& k : targets)
+    {
+        auto& c = project.tracks[(size_t) k.first].clips[(size_t) k.second];
+        if (at > c.start + 32 && at < c.end() - 32) any = true;
+    }
+    if (! any) return;
+    pushUndo();
+    // dal fondo per non spostare gli indici
+    std::sort (targets.begin(), targets.end(), [] (auto& a, auto& b) { return a > b; });
+    for (auto& k : targets)
+    {
+        auto& clips = project.tracks[(size_t) k.first].clips;
+        auto c = clips[(size_t) k.second];
+        if (! (at > c.start + 32 && at < c.end() - 32)) continue;
+        Clip left = c, right = c;
+        left.length = at - c.start;
+        left.fadeOut = 0;
+        left.fadeIn = jmin (left.fadeIn, left.length);
+        right.start = at;
+        right.offset = c.offset + (at - c.start);
+        right.length = c.end() - at;
+        right.fadeIn = 0;
+        right.fadeOut = jmin (right.fadeOut, right.length);
+        clips[(size_t) k.second] = left;
+        clips.push_back (right);
+    }
+    selClips.clear();
+    clipsEdited();
+}
+
+void ProjectView::deleteSelectedClips()
+{
+    if (selClips.empty() || engine.isRecording()) return;
+    auto doDelete = [this] {
+        pushUndo();
+        std::vector<std::pair<int, int>> v (selClips.begin(), selClips.end());
+        std::sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a > b; });
+        for (auto& k : v)
+            if (k.first < (int) project.tracks.size() && k.second < (int) project.tracks[(size_t) k.first].clips.size())
+                project.tracks[(size_t) k.first].clips.erase (project.tracks[(size_t) k.first].clips.begin() + k.second);
+        selClips.clear();
+        clipsEdited();
         engine.saveProject();
-        selClipTrack = selClip = -1;
-        refreshTracks();
-    }), true);
+    };
+    if (isStudio()) { doDelete(); return; }
+    auto* aw = new AlertWindow ("Elimina registrazione",
+                                "Eliminare " + String ((int) selClips.size()) + (selClips.size() == 1 ? " registrazione?" : " registrazioni?"),
+                                MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (yes() + ", elimina", 1);
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([doDelete] (int r) { if (r == 1) doDelete(); }), true);
 }
 
 //==============================================================================
@@ -737,7 +1434,7 @@ void ProjectView::openPluginEditor (int track, int slot)
     if (p == nullptr) return;
     for (auto* w : pluginWindows)
         if (w->proc == p) { w->toFront (true); return; }
-    auto title = project.tracks[(size_t) track].name + " - " + String (slot + 1) + ": " + project.tracks[(size_t) track].plugins[(size_t) slot].name;
+    auto title = project.tracks[(size_t) track].name + " - " + String (slot + 1) + ": " + project.tracks[(size_t) track].plugins[(size_t) slot].activeName();
     pluginWindows.add (new PluginWindow (*this, *p, track, slot, title));
 }
 
@@ -753,10 +1450,43 @@ void ProjectView::closePluginWindow (PluginWindow* w)
     MessageManager::callAsync ([sp, w] { if (sp != nullptr) sp->pluginWindows.removeObject (w); });
 }
 
+void ProjectView::openEqEditor (int track)
+{
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    eqWindow.reset();
+    eqWindow = std::make_unique<EqWindow> (*this, track);
+}
+
 void ProjectView::scanPlugins()
 {
     engine.stop();
     (new ScanJob (*this))->launchThread();
+}
+
+void ProjectView::fixPlugins()
+{
+    engine.stop();
+    auto* panel = new PluginFixPanel (engine, project, [this] { markDirty(); modelChanged(); });
+    if (panel->isEmpty())
+    {
+        delete panel;
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plugin", "Tutti i plugin del progetto sono caricati.");
+        return;
+    }
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Plugin";
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.componentToCentreAround = this;
+    o.launchAsync();
+}
+
+void ProjectView::checkPluginsAfterOpen()
+{
+    if (PluginFixPanel::anyProblem (engine, project, false)) fixPlugins();
 }
 
 void ProjectView::showExport()
@@ -772,6 +1502,140 @@ void ProjectView::showExport()
     o.resizable = false;
     o.componentToCentreAround = this;
     o.launchAsync();
+}
+
+void ProjectView::templatesMenu()
+{
+    PopupMenu m;
+    m.addSectionHeader ("Modelli " + Project::modeName (project.mode));
+    m.addItem (1, "Salva le impostazioni attuali come modello...");
+    auto files = Templates::list (project.mode);
+    m.addSeparator();
+    for (int i = 0; i < files.size(); ++i)
+    {
+        PopupMenu sub;
+        sub.addItem (1000 + i * 10 + 1, "Richiama tutto");
+        sub.addItem (1000 + i * 10 + 2, "Richiama solo i volumi");
+        sub.addItem (1000 + i * 10 + 3, "Richiama solo plugin ed EQ");
+        sub.addSeparator();
+        sub.addItem (1000 + i * 10 + 9, "Elimina il modello");
+        m.addSubMenu (files[i].getFileNameWithoutExtension(), sub);
+    }
+    if (files.isEmpty()) m.addItem (-1, "Nessun modello salvato", false);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bTemplates), [this, files] (int r) {
+        if (r == 1)
+        {
+            auto* aw = new AlertWindow ("Nuovo modello", "Nome del modello (es. Serata piano bar):", MessageBoxIconType::NoIcon, this);
+            aw->addTextEditor ("n", "");
+            aw->addButton ("Salva", 1, KeyPress (KeyPress::returnKey));
+            aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+            aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int res) {
+                auto n = aw->getTextEditorContents ("n").trim();
+                if (res != 1 || n.isEmpty()) return;
+                String err;
+                if (Templates::save (engine, project, n, err)) status.setText ("Modello \"" + n + "\" salvato.", dontSendNotification);
+                else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Modelli", err);
+            }), true);
+            return;
+        }
+        if (r < 1000) return;
+        const int i = (r - 1000) / 10, what = (r - 1000) % 10;
+        if (i >= files.size()) return;
+        if (what == 9)
+        {
+            files[i].deleteFile();
+            status.setText ("Modello eliminato.", dontSendNotification);
+            return;
+        }
+        closePluginEditors (-1);
+        pluginWindows.clear();
+        eqWindow.reset();
+        String rep;
+        const auto w = what == 1 ? Templates::What::All : what == 2 ? Templates::What::Volumes : Templates::What::PluginsEq;
+        const int before = (int) project.tracks.size();
+        Templates::apply (engine, project, files[i], w, rep);
+        markDirty();
+        if ((int) project.tracks.size() != before || w == Templates::What::All) refreshTracks(); else modelChanged();
+        status.setText (rep, dontSendNotification);
+    });
+}
+
+void ProjectView::saveAs()
+{
+    engine.stop();
+    auto* aw = new AlertWindow ("Salva con nome", "Nuovo nome del progetto (dopo scegli la cartella):", MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", project.name + " copia");
+    aw->addButton ("Avanti", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
+        auto n = aw->getTextEditorContents ("n").trim();
+        if (r != 1 || n.isEmpty()) return;
+        chooser = std::make_unique<FileChooser> ("Cartella dove salvare", project.folder.getParentDirectory());
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, n] (const FileChooser& fc) {
+            auto dir = fc.getResult();
+            if (! dir.isDirectory()) return;
+            File pdaw;
+            String err;
+            if (! ProjectFiles::copyTo (engine, project, dir, n, pdaw, err))
+            {
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Salva con nome", err);
+                return;
+            }
+            if (onOpenFile) onOpenFile (pdaw);
+        });
+    }), true);
+}
+
+void ProjectView::collectAll()
+{
+    engine.stop();
+    auto* aw = new AlertWindow ("Raccogli tutto e salva",
+                                String::fromUTF8 ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche una chiavetta USB), "
+                                                  "con l'elenco dei plugin usati, per aprirlo su un altro computer Windows o Mac."),
+                                MessageBoxIconType::InfoIcon, this);
+    aw->addComboBox ("zip", { "Solo la cartella", "Cartella e anche un file ZIP" }, "ZIP");
+    aw->addButton ("Scegli la cartella...", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
+        if (r != 1) return;
+        const bool zip = aw->getComboBoxComponent ("zip") != nullptr && aw->getComboBoxComponent ("zip")->getSelectedItemIndex() == 1;
+        chooser = std::make_unique<FileChooser> ("Dove copiare il progetto", File::getSpecialLocation (File::userDesktopDirectory));
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, zip] (const FileChooser& fc) {
+            auto dir = fc.getResult();
+            if (! dir.isDirectory()) return;
+            auto folder = ProjectFiles::uniqueFolder (dir, project.name);
+            File pdaw;
+            String err;
+            if (! ProjectFiles::copyTo (engine, project, dir, folder.getFileName(), pdaw, err))
+            {
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Raccogli tutto", err);
+                return;
+            }
+            String msg = "Progetto copiato in:\n" + pdaw.getParentDirectory().getFullPathName();
+            if (zip)
+            {
+                auto z = pdaw.getParentDirectory().getSiblingFile (pdaw.getParentDirectory().getFileName() + ".zip");
+                if (ProjectFiles::zipFolder (pdaw.getParentDirectory(), z, err)) msg << "\n\nFile ZIP:\n" << z.getFullPathName();
+                else msg << "\n\nZIP non creato: " << err;
+            }
+            msg << "\n\nIl progetto aperto resta questo.";
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Raccogli tutto", msg);
+            pdaw.getParentDirectory().revealToUser();
+        });
+    }), true);
+}
+
+void ProjectView::showInfo()
+{
+    String s;
+    s << "PalcoDaw Lite " << DAW_VERSION_TEXT << "\n"
+      << String::fromUTF8 ("Un'idea di Giuseppe Madonia\n\n")
+      << "Progetto: " << project.name << "\n"
+      << "Cartella: " << project.folder.getFullPathName() << "\n"
+      << String::fromUTF8 ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
+      << "Formato: " << project.formatText() << "\n\n"
+      << "Tasti: Spazio play/stop, R registra/ferma, Canc elimina, Tab timeline/mixer, L loop";
+    AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Informazioni", s);
 }
 
 //==============================================================================
@@ -798,18 +1662,31 @@ void ProjectView::setViewMode (int m)
 
 bool ProjectView::keyPressed (const KeyPress& k)
 {
-    if (k == KeyPress::tabKey)
+    // mentre si scrive in un campo di testo i tasti restano al campo
+    if (auto* f = Component::getCurrentlyFocusedComponent())
+        if (dynamic_cast<TextEditor*> (f) != nullptr) return false;
+
+    const auto mods = k.getModifiers();
+    const bool cmd = mods.isCommandDown();
+    const auto ch = CharacterFunctions::toLowerCase (k.getTextCharacter());
+    const int code = k.getKeyCode();
+    if (code == KeyPress::tabKey && ! cmd) { setViewMode (project.viewMode == 0 ? 1 : 0); return true; }
+    if (code == KeyPress::spaceKey) { togglePlay(); return true; }
+    if (! cmd && (ch == 'r' || code == 'R')) { toggleRecord(); return true; }
+    if (! cmd && (ch == 'l' || code == 'L')) { bLoop.setToggleState (! bLoop.getToggleState(), dontSendNotification); toggleLoop(); return true; }
+    if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey) { deleteSelectedClips(); return true; }
+    if (code == KeyPress::homeKey) { bStart.onClick(); return true; }
+    if (cmd && (code == 'S' || ch == 's')) { bSave.onClick(); return true; }
+    if (isStudio() && cmd)
     {
-        setViewMode (project.viewMode == 0 ? 1 : 0);
-        return true;
+        if ((code == 'Z' || ch == 'z') && mods.isShiftDown()) { redo(); return true; }
+        if (code == 'Z' || ch == 'z') { undo(); return true; }
+        if (code == 'Y' || ch == 'y') { redo(); return true; }
+        if (code == 'X' || ch == 'x') { copySelection (true); return true; }
+        if (code == 'C' || ch == 'c') { copySelection (false); return true; }
+        if (code == 'V' || ch == 'v') { paste(); return true; }
+        if (code == 'E' || ch == 'e') { splitAtPlayhead(); return true; }
     }
-    if (k == KeyPress::spaceKey)
-    {
-        if (engine.isPlaying() || engine.isCounting()) bStop.onClick(); else bPlay.onClick();
-        return true;
-    }
-    if (k == KeyPress::deleteKey || k == KeyPress::backspaceKey) { deleteSelectedClip(); return true; }
-    if (k == KeyPress::homeKey) { bStart.onClick(); return true; }
     return false;
 }
 
@@ -828,6 +1705,7 @@ void ProjectView::timerCallback()
     }
     if (countOverlay.isVisible() != counting) { countOverlay.setVisible (counting); updateTransportButtons(); }
     if (! counting && bRec.getToggleState() != engine.isRecording()) updateTransportButtons();
+    if (bPlay.getToggleState() != (engine.isPlaying() && ! engine.isRecording())) updateTransportButtons();
 
     for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setLevel (engine.getInputLevel (i));
 
@@ -855,7 +1733,7 @@ void ProjectView::paint (Graphics& g)
 {
     g.fillAll (col::bg);
     g.setColour (col::panel);
-    g.fillRect (getLocalBounds().removeFromTop (162));
+    g.fillRect (getLocalBounds().removeFromTop (206));
 }
 
 void ProjectView::layoutContent (Rectangle<int> area)
@@ -884,18 +1762,22 @@ void ProjectView::layoutContent (Rectangle<int> area)
     const int w = viewport.getMaximumVisibleWidth();
     rowsHolder.setSize (w, jmax (r.getHeight(), (int) rows.size() * rowH));
     for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, i * rowH, w, rowH);
+    rubber->setBounds (rowsHolder.getLocalBounds());
     updateScrollBar();
 }
 
 void ProjectView::resized()
 {
     auto r = getLocalBounds();
-    auto top = r.removeFromTop (162).reduced (10, 6);
+    auto top = r.removeFromTop (206).reduced (10, 6);
 
     auto row1 = top.removeFromTop (44);
-    for (auto* b : { &bHome, &bSave, &bAudio, &bPlugins, &bExport }) b->setBounds (row1.removeFromLeft (96).reduced (2));
-    row1.removeFromLeft (12);
-    nameLabel.setBounds (row1.removeFromLeft (jmin (420, row1.getWidth() / 2)));
+    for (auto* b : { &bHome, &bSave, &bSaveAs, &bCollect, &bFolder, &bAudio, &bPlugins, &bExport })
+        b->setBounds (row1.removeFromLeft (b == &bSaveAs || b == &bCollect ? 124 : 82).reduced (2));
+    if (bTemplates.isVisible()) bTemplates.setBounds (row1.removeFromLeft (86).reduced (2));
+    bInfo.setBounds (row1.removeFromLeft (60).reduced (2));
+    row1.removeFromLeft (10);
+    nameLabel.setBounds (row1.removeFromLeft (jmin (460, row1.getWidth() / 2)));
     status.setBounds (row1);
 
     top.removeFromTop (4);
@@ -904,6 +1786,8 @@ void ProjectView::resized()
     bPlay.setBounds (row2.removeFromLeft (76).reduced (2));
     bStop.setBounds (row2.removeFromLeft (76).reduced (2));
     bRec.setBounds (row2.removeFromLeft (76).reduced (2));
+    bLoop.setBounds (row2.removeFromLeft (66).reduced (2));
+    bLoopMenu.setBounds (row2.removeFromLeft (30).reduced (2));
     row2.removeFromLeft (4);
     timeLabel.setBounds (row2.removeFromLeft (150).reduced (2));
     row2.removeFromLeft (6);
@@ -925,10 +1809,27 @@ void ProjectView::resized()
     bAddMarker.setBounds (row3.removeFromLeft (96).reduced (2));
     bAddTrack.setBounds (row3.removeFromLeft (96).reduced (2));
     bDelTrack.setBounds (row3.removeFromLeft (130).reduced (2));
-    bDelClip.setBounds (row3.removeFromLeft (170).reduced (2));
     bZoomIn.setBounds (row3.removeFromRight (76).reduced (2));
     bZoomOut.setBounds (row3.removeFromRight (76).reduced (2));
 
+    top.removeFromTop (4);
+    auto row4 = top.removeFromTop (40);
+    if (bStudio.isVisible()) { bStudio.setBounds (row4.removeFromLeft (190).reduced (2)); row4.removeFromLeft (8); }
+    if (project.mode == Mode::Studio)
+        for (auto* b : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo }) b->setBounds (row4.removeFromLeft (80).reduced (2));
+    else bDelClip.setBounds (row4.removeFromLeft (90).reduced (2));
+    row4.removeFromLeft (8);
+    if (project.mode == Mode::Bridge)
+    {
+        bSoundcheck.setBounds (row4.removeFromLeft (130).reduced (2));
+        soundcheckBox.setBounds (row4.removeFromLeft (270).reduced (2, 5));
+        recModeBox.setBounds (row4.removeFromLeft (250).reduced (2, 5));
+    }
+    bNoSolo.setBounds (row4.removeFromLeft (150).reduced (2));
+    row4.removeFromLeft (8);
+    modeHint.setBounds (row4);
+
+    if (banner.isVisible()) banner.setBounds (r.removeFromTop (32));
     layoutContent (r);
     countOverlay.setBounds (r);
 }

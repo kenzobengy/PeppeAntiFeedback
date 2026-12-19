@@ -1,0 +1,126 @@
+#include "Templates.h"
+
+using namespace juce;
+
+Array<File> Templates::list (Mode mode)
+{
+    Array<File> out;
+    for (auto& f : folder().findChildFiles (File::findFiles, false, "*.pmod"))
+    {
+        auto v = JSON::parse (f.loadFileAsString());
+        if ((int) v.getProperty ("modalita", -1) == (int) mode) out.add (f);
+    }
+    out.sort();
+    return out;
+}
+
+bool Templates::save (AudioEngine& engine, Project& p, const String& name, String& error)
+{
+    auto n = File::createLegalFileName (name.trim());
+    if (n.isEmpty()) { error = "Nome non valido"; return false; }
+    engine.capturePluginStates();
+    auto* o = new DynamicObject();
+    o->setProperty ("formato", "PalcoDawModello");
+    o->setProperty ("modalita", (int) p.mode);
+    o->setProperty ("nome", name.trim());
+    Array<var> tr;
+    for (auto& t : p.tracks) tr.add (Project::trackSettingsToVar (t));
+    o->setProperty ("tracce", tr);
+    Array<var> unl;
+    for (bool b : p.pairUnlinked) unl.add (b);
+    o->setProperty ("coppie_sbloccate", unl);
+    Array<var> pg;
+    for (auto& s : p.pages) pg.add (s);
+    o->setProperty ("pagine", pg);
+    o->setProperty ("tracce_pagina", p.tracksPerPage);
+    folder().createDirectory();
+    if (! folder().getChildFile (n + ".pmod").replaceWithText (JSON::toString (var (o))))
+    {
+        error = "Impossibile scrivere il modello";
+        return false;
+    }
+    return true;
+}
+
+static bool sameSlot (const PluginSlot& a, const PluginSlot& b)
+{
+    return a.activeId() == b.activeId() && a.disabled == b.disabled;
+}
+
+bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what, String& report)
+{
+    auto v = JSON::parse (f.loadFileAsString());
+    auto* tr = v.getProperty ("tracce", {}).getArray();
+    if (! v.isObject() || tr == nullptr) { report = "Modello non valido"; return false; }
+
+    const bool vols = what != What::PluginsEq;
+    const bool plugs = what != What::Volumes;
+    const bool routing = what == What::All;
+
+    // servono plugin diversi? allora breve dissolvenza per evitare i clic
+    bool pluginChange = false;
+    if (plugs)
+        for (int i = 0; i < tr->size() && i < (int) p.tracks.size(); ++i)
+        {
+            Track tmp;
+            Project::trackSettingsFromVar (tr->getReference (i), tmp, false, true, false);
+            for (int s = 0; s < 4; ++s)
+                if (! sameSlot (tmp.plugins[(size_t) s], p.tracks[(size_t) i].plugins[(size_t) s])) pluginChange = true;
+        }
+    if (routing && tr->size() > (int) p.tracks.size()) pluginChange = true;
+    if (pluginChange) engine.fadeOutputs (true);
+
+    // tracce in piu nel modello: vengono aggiunte
+    if (routing)
+        while ((int) p.tracks.size() < tr->size())
+        {
+            Track t;
+            p.setupTrackForMode (t, (int) p.tracks.size());
+            p.tracks.push_back (t);
+            engine.addTrackChain();
+        }
+
+    int missing = 0;
+    for (int i = 0; i < tr->size() && i < (int) p.tracks.size(); ++i)
+    {
+        auto& t = p.tracks[(size_t) i];
+        const auto before = t.plugins;
+        Project::trackSettingsFromVar (tr->getReference (i), t, vols, plugs, routing);
+        if (! plugs) continue;
+        for (int s = 0; s < 4; ++s)
+        {
+            auto& ps = t.plugins[(size_t) s];
+            const bool same = sameSlot (ps, before[(size_t) s]);
+            if (same && engine.getPlugin (i, s) != nullptr)
+            {
+                // stesso plugin: cambia solo lo stato, senza ricaricarlo
+                if (ps.activeState().isNotEmpty())
+                {
+                    MemoryBlock mb;
+                    if (mb.fromBase64Encoding (ps.activeState()))
+                        engine.getPlugin (i, s)->setStateInformation (mb.getData(), (int) mb.getSize());
+                }
+                continue;
+            }
+            engine.unloadSlot (i, s);
+            if (ps.activeId().isEmpty() || ps.disabled) continue;
+            String err;
+            if (! engine.loadSlot (i, s, err)) ++missing;
+        }
+    }
+    if (routing)
+    {
+        p.pairUnlinked.clear();
+        if (auto* unl = v.getProperty ("coppie_sbloccate", {}).getArray())
+            for (auto& b : *unl) p.pairUnlinked.push_back ((bool) b);
+        p.pages.clear();
+        if (auto* pg = v.getProperty ("pagine", {}).getArray())
+            for (auto& s : *pg) p.pages.add (s.toString());
+        p.tracksPerPage = jlimit (1, 64, (int) v.getProperty ("tracce_pagina", p.tracksPerPage));
+    }
+    engine.rebuild();
+    if (pluginChange) engine.fadeOutputs (false);
+    report = "Modello \"" + f.getFileNameWithoutExtension() + "\" richiamato.";
+    if (missing > 0) report << "  Plugin non trovati su questo computer: " << missing;
+    return true;
+}

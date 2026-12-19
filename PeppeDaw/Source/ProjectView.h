@@ -2,13 +2,14 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <map>
+#include <set>
 #include "Style.h"
 #include "AudioEngine.h"
 #include "Mixer.h"
 
-// Vista del progetto: barre di comando + timeline + mixer (tre modi di vista)
+// Vista del progetto: barre di comando + timeline + mixer (quattro modi di vista)
 class ProjectView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener,
-                    private juce::ChangeListener, public MixerHost
+                    private juce::ChangeListener, public MixerHost, public juce::KeyListener
 {
 public:
     ProjectView (AudioEngine&, Project&);
@@ -19,27 +20,51 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyPressed (const juce::KeyPress& k, juce::Component*) override { return keyPressed (k); }
+    void parentHierarchyChanged() override;
+    void checkPluginsAfterOpen();
 
-    std::function<void()> onHome, onAudioSettings;
+    std::function<void()> onHome, onAudioSettings, onRebuild;
+    std::function<void (juce::File)> onOpenFile;
 
     // MixerHost
     void modelChanged() override;
+    void structureChanged() override { refreshTracks(); }
     void markDirty() override { dirty = true; }
     void openPluginEditor (int track, int slot) override;
     void closePluginEditors (int track) override;
+    void openEqEditor (int track) override;
     void scanPlugins() override;
+    void fixPlugins() override;
+    void soloClick (int track, bool exclusive) override;
+    void trackMenu (int track, juce::Component* target) override;
 
     // geometria della timeline (coordinate della corsia)
     static constexpr int headerW = 300, rowH = 84, rulerH = 34;
     double pxPerSec = 40.0, scrollSec = 0.0;
     juce::int64 selStart = -1, selEnd = -1;
-    int selTrack = 0, selClipTrack = -1, selClip = -1;
+    int selTrack = 0;
+    std::set<std::pair<int, int>> selClips;   // (traccia, registrazione)
 
     float xFor (juce::int64 sample) const { return (float) ((sample / project.sampleRate - scrollSec) * pxPerSec); }
     juce::int64 sampleFor (float x) const { return (juce::int64) ((x / pxPerSec + scrollSec) * project.sampleRate); }
-    juce::AudioThumbnail* thumbFor (const Clip& c);
+    juce::AudioThumbnail* thumbFor (const juce::String& file);
+    const std::vector<std::array<juce::int64, 3>>& notesFor (const juce::String& file);   // inizio, durata, nota
     juce::String positionText (juce::int64 sample) const;
     void setViewMode (int m);
+    bool isStudio() const { return project.mode == Mode::Studio; }
+    juce::Component& rowsComponent() { return rowsHolder; }
+
+    // modifiche (Studio)
+    void pushUndo();
+    void undo();
+    void redo();
+    void copySelection (bool cut);
+    void paste();
+    void splitAtPlayhead();
+    void deleteSelectedClips();
+    void clipsEdited();
+    void setRubberBand (juce::Rectangle<int> r);
 
     AudioEngine& engine;
     Project& project;
@@ -49,16 +74,18 @@ private:
     class Ruler;
     class PluginWindow;
     class MixerWindow;
+    class EqWindow;
     class ScanJob;
+    class RubberBand;
 
     void timerCallback() override;
     void scrollBarMoved (juce::ScrollBar*, double newStart) override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
     void updateScrollBar();
     void updateTransportButtons();
-    void deleteSelectedClip();
     void deleteSelectedTrack();
-    void addTrack();
+    void addTrackMenu();
+    void addTrack (bool midi, bool stereo);
     void addMarker();
     void zoom (double factor);
     double totalSeconds() const;
@@ -66,25 +93,46 @@ private:
     void closePluginWindow (PluginWindow* w);
     void showExport();
     void applyTempoFields();
+    void toggleRecord();
+    void togglePlay();
+    void toggleLoop();
+    void loopMenu();
+    void setSoundcheck (bool on);
+    void templatesMenu();
+    void saveAs();
+    void collectAll();
+    void showInfo();
+    void switchStudio();
+    void clearSolos();
+    void noFocusOnButtons (juce::Component& c);
 
     // riga 1
-    juce::TextButton bHome { "Menu" }, bSave { "Salva" }, bAudio { "Audio" }, bPlugins { "Plugin" }, bExport { "Esporta" };
+    juce::TextButton bHome { "Menu" }, bSave { "Salva" }, bSaveAs { "Salva con nome" }, bCollect { "Raccogli tutto" },
+                     bFolder { "Cartella" }, bAudio { "Audio" }, bPlugins { "Plugin" }, bExport { "Esporta" },
+                     bTemplates { "Modelli" }, bInfo { "Info" };
     juce::Label nameLabel, status;
     // riga 2: trasporto e tempo
-    juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" };
+    juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" }, bLoop { "LOOP" }, bLoopMenu { "..." };
     juce::Label timeLabel, lBpm, lSig;
     juce::TextEditor bpmEd, sigEd;
     juce::TextButton bClick { "Metronomo" }, bClickRec { "Click in REC" }, bBars { "Battute" };
     juce::ComboBox countBox;
-    // riga 3: viste e modifica
+    // riga 3: viste e tracce
     juce::TextButton bViews[4];
     juce::TextButton bZoomOut { "Zoom -" }, bZoomIn { "Zoom +" }, bAddTrack { "+ Traccia" },
-                     bDelTrack { "Elimina traccia" }, bDelClip { "Elimina registrazione" }, bAddMarker { "+ Marker" };
+                     bDelTrack { "Elimina traccia" }, bAddMarker { "+ Marker" };
+    // riga 4: strumenti della modalita
+    juce::TextButton bCut { "Taglia" }, bCopy { "Copia" }, bPaste { "Incolla" }, bSplit { "Dividi" }, bDelClip { "Elimina" },
+                     bUndo { "Annulla" }, bRedo { "Ripeti" }, bSoundcheck { "SOUNDCHECK" }, bNoSolo { "Togli tutti i Solo" },
+                     bStudio { "Passa a Studio" };
+    juce::ComboBox recModeBox, soundcheckBox;
+    juce::Label modeHint, banner;
 
     juce::Component timelineArea;
     std::unique_ptr<Ruler> ruler;
     juce::Viewport viewport;
     juce::Component rowsHolder;
+    std::unique_ptr<RubberBand> rubber;
     std::vector<std::unique_ptr<TrackRow>> rows;
     juce::ScrollBar hScroll { false };
 
@@ -93,11 +141,20 @@ private:
     std::unique_ptr<juce::StretchableLayoutResizerBar> splitBar;
     std::unique_ptr<MixerWindow> mixerWindow;
     juce::OwnedArray<PluginWindow> pluginWindows;
+    std::unique_ptr<EqWindow> eqWindow;
 
     juce::Label countOverlay;
     juce::AudioThumbnailCache thumbCache { 64 };
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs;
+    std::map<juce::String, std::vector<std::array<juce::int64, 3>>> midiNotes;
     juce::int64 lastPos = -1;
     bool dirty = false;
     int autosaveTicks = 0;
+    juce::Component* keyTarget = nullptr;
+
+    using Snapshot = std::vector<std::vector<Clip>>;
+    std::vector<Snapshot> undoStack, redoStack;
+    struct ClipCopy { int trackDelta; Clip clip; };
+    std::vector<ClipCopy> clipboard;
+    std::unique_ptr<juce::FileChooser> chooser;
 };

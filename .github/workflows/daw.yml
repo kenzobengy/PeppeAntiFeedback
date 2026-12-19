@@ -1,4 +1,4 @@
-name: Peppe Daw
+name: PalcoDaw Lite
 
 on:
   push:
@@ -27,22 +27,25 @@ jobs:
       - name: Installer PKG
         run: |
           ROOT=pkgroot
-          mkdir -p "$ROOT/Applications"
-          cp -R build/PeppeDaw_artefacts/Release/PeppeDaw.app "$ROOT/Applications/"
-          codesign --force --deep -s - "$ROOT/Applications/PeppeDaw.app"
+          mkdir -p "$ROOT/Applications" scripts
+          cp -R build/PalcoDawLite_artefacts/Release/PalcoDawLite.app "$ROOT/Applications/"
+          codesign --force --deep -s - "$ROOT/Applications/PalcoDawLite.app"
+          # PalcoDaw Lite sostituisce Peppe Daw (i progetti restano)
+          printf '#!/bin/sh\nrm -rf "/Applications/PeppeDaw.app"\nexit 0\n' > scripts/postinstall
+          chmod +x scripts/postinstall
           pkgbuild --analyze --root "$ROOT" comp.plist
           i=0
           while plutil -extract $i xml1 -o /dev/null comp.plist 2>/dev/null; do
             plutil -replace $i.BundleIsRelocatable -bool NO comp.plist
             i=$((i+1))
           done
-          pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.daw \
-                   --version "$VER" --install-location / component.pkg
-          productbuild --package component.pkg PeppeDaw_V${VER}_Mac.pkg
+          pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.palcodawlite \
+                   --scripts scripts --version "$VER" --install-location / component.pkg
+          productbuild --package component.pkg PalcoDawLite_V${VER}_Mac.pkg
       - uses: actions/upload-artifact@v4
         with:
           name: daw-mac
-          path: PeppeDaw_V*_Mac.pkg
+          path: PalcoDawLite_V*_Mac.pkg
 
   windows:
     strategy:
@@ -78,13 +81,13 @@ jobs:
         shell: bash
         run: |
           mkdir -p PeppeDaw/pkg
-          cp build/PeppeDaw_artefacts/Release/PeppeDaw.exe PeppeDaw/pkg/
+          cp build/PalcoDawLite_artefacts/Release/PalcoDawLite.exe PeppeDaw/pkg/
           choco install innosetup -y --no-progress > /dev/null || true
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" "//DArch=${ARCHNAME}" PeppeDaw/installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: daw-win-${{ matrix.arch }}
-          path: PeppeDaw/PeppeDaw_V*_Setup.exe
+          path: PeppeDaw/PalcoDawLite_V*_Setup.exe
 
   release:
     needs: [ mac, windows ]
@@ -100,8 +103,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: PeppeDaw-V${{ env.VER }}
-          name: Peppe Daw V${{ env.VER }}
+          tag_name: PalcoDawLite-V${{ env.VER }}
+          name: PalcoDaw Lite V${{ env.VER }}
           make_latest: false
           files: |
             dist/*.pkg

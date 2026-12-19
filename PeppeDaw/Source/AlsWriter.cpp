@@ -1,5 +1,6 @@
 #include "AlsWriter.h"
 #include <cmath>
+#include <map>
 
 using namespace juce;
 
@@ -124,7 +125,53 @@ namespace
         return s;
     }
 
-    String sequencer (Ids& ids, const String& tag, const String& clips)
+    String midiClip (const String& name, const std::vector<AlsWriter::Note>& notes, double lenBeats)
+    {
+        const String b = String (lenBeats, 6);
+        std::map<int, std::vector<const AlsWriter::Note*>> byKey;
+        for (auto& n : notes) byKey[n.key].push_back (&n);
+        String s;
+        s << "<MidiClip Id=\"0\" Time=\"0\">\n" << v ("LomId", "0") << v ("LomIdView", "0")
+          << v ("CurrentStart", "0") << v ("CurrentEnd", b)
+          << "<Loop>\n" << v ("LoopStart", "0") << v ("LoopEnd", b) << v ("StartRelative", "0") << vb ("LoopOn", false)
+          << v ("OutMarker", b) << v ("HiddenLoopStart", "0") << v ("HiddenLoopEnd", b) << "</Loop>\n"
+          << v ("Name", name) << v ("Annotation", "") << v ("Color", "20") << v ("LaunchMode", "0") << v ("LaunchQuantisation", "0")
+          << "<TimeSignature>\n<TimeSignatures>\n<RemoteableTimeSignature Id=\"0\">\n" << v ("Numerator", "4") << v ("Denominator", "4")
+          << v ("Time", "0") << "</RemoteableTimeSignature>\n</TimeSignatures>\n</TimeSignature>\n"
+          << "<Envelopes>\n<Envelopes />\n</Envelopes>\n"
+          << "<ScrollerTimePreserver>\n" << v ("LeftTime", "0") << v ("RightTime", b) << "</ScrollerTimePreserver>\n"
+          << "<TimeSelection>\n" << v ("AnchorTime", "0") << v ("OtherTime", "0") << "</TimeSelection>\n"
+          << vb ("Legato", false) << vb ("Ram", false)
+          << "<GrooveSettings>\n" << v ("GrooveId", "-1") << "</GrooveSettings>\n"
+          << vb ("Disabled", false) << v ("VelocityAmount", "0")
+          << "<FollowActionA>\n" << v ("Type", "4") << v ("Probability", "1") << "</FollowActionA>\n"
+          << "<FollowActionB>\n" << v ("Type", "0") << v ("Probability", "0") << "</FollowActionB>\n"
+          << v ("FollowActionTime", "4") << v ("FollowActionLinked", "true")
+          << "<Grid>\n" << v ("FixedNumerator", "1") << v ("FixedDenominator", "16") << v ("GridIntervalPixel", "20")
+          << v ("Ntoles", "2") << vb ("SnapToGrid", true) << vb ("Fixed", false) << "</Grid>\n"
+          << "<FreezeStart Value=\"0\" />\n<FreezeEnd Value=\"0\" />\n" << vb ("IsWarped", true) << v ("TakeId", "1")
+          << "<Notes>\n<KeyTracks>\n";
+        int kt = 0;
+        for (auto& [key, list] : byKey)
+        {
+            s << "<KeyTrack Id=\"" << kt++ << "\">\n<Notes>\n";
+            for (auto* n : list)
+                s << "<MidiNoteEvent Time=\"" << String (n->timeBeats, 6) << "\" Duration=\"" << String (jmax (0.01, n->durBeats), 6)
+                  << "\" Velocity=\"" << n->velocity << "\" OffVelocity=\"64\" IsEnabled=\"true\" />\n";
+            s << "</Notes>\n" << v ("MidiKey", String (key)) << "</KeyTrack>\n";
+        }
+        s << "</KeyTracks>\n<PerNoteEventStore>\n<EventLists />\n</PerNoteEventStore>\n<NoteIdGenerator>\n"
+          << v ("NextId", String ((int) notes.size() + 1)) << "</NoteIdGenerator>\n</Notes>\n"
+          << v ("BankSelectCoarse", "-1") << v ("BankSelectFine", "-1") << v ("ProgramChange", "-1")
+          << v ("NoteEditorFoldInZoom", "-1") << v ("NoteEditorFoldInScroll", "0") << v ("NoteEditorFoldOutZoom", "2620")
+          << v ("NoteEditorFoldOutScroll", "-1167") << v ("NoteEditorFoldScaleZoom", "-1") << v ("NoteEditorFoldScaleScroll", "0")
+          << "<ScaleInformation>\n" << v ("RootNote", "0") << v ("Name", "Major") << "</ScaleInformation>\n"
+          << vb ("IsInKey", false) << vb ("ScaleModeEnabled", false)
+          << "</MidiClip>\n";
+        return s;
+    }
+
+    String sequencer (Ids& ids, const String& tag, const String& clips, bool midiSeq = false)
     {
         String s;
         s << "<" << tag << ">\n" << v ("LomId", "0") << v ("LomIdView", "0") << vb ("IsExpanded", true)
@@ -136,9 +183,9 @@ namespace
           << v ("UserName", "") << v ("Annotation", "") << "<SourceContext>\n<Value />\n</SourceContext>\n"
           << clipSlots (8)
           << v ("MonitoringEnum", "1")
-          << "<Sample>\n<ArrangerAutomation>\n<Events>\n" << clips << "</Events>\n"
+          << "<" << (midiSeq ? "ClipTimeable" : "Sample") << ">\n<ArrangerAutomation>\n<Events>\n" << clips << "</Events>\n"
           << "<AutomationTransformViewState>\n" << vb ("IsTransformPending", false) << "<TimeAndValueTransforms />\n</AutomationTransformViewState>\n"
-          << "</ArrangerAutomation>\n</Sample>\n"
+          << "</ArrangerAutomation>\n</" << (midiSeq ? "ClipTimeable" : "Sample") << ">\n"
           << "<VolumeModulationTarget Id=\"" << ids.get() << "\">\n" << v ("LockEnvelope", "0") << "</VolumeModulationTarget>\n"
           << "<TranspositionModulationTarget Id=\"" << ids.get() << "\">\n" << v ("LockEnvelope", "0") << "</TranspositionModulationTarget>\n"
           << "<GrainSizeModulationTarget Id=\"" << ids.get() << "\">\n" << v ("LockEnvelope", "0") << "</GrainSizeModulationTarget>\n"
@@ -165,8 +212,10 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
     for (auto& tr : tracks)
     {
         const double vol = std::pow (10.0, tr.volumeDb / 20.0);
-        String clip = audioClip (tr.file, tr.name, tr.lengthSamples, rate, bpm);
-        body << "<AudioTrack Id=\"" << trackId++ << "\">\n" << v ("LomId", "0") << v ("LomIdView", "0")
+        const double lenBeats = (double) tr.lengthSamples / rate * bpm / 60.0;
+        String clip = tr.midi ? midiClip (tr.name, tr.notes, lenBeats) : audioClip (tr.file, tr.name, tr.lengthSamples, rate, bpm);
+        const String kind = tr.midi ? "MidiTrack" : "AudioTrack";
+        body << "<" << kind << " Id=\"" << trackId++ << "\">\n" << v ("LomId", "0") << v ("LomIdView", "0")
              << vb ("IsContentSelectedInDocument", false) << v ("PreferredContentViewMode", "0")
              << "<TrackDelay>\n" << v ("Value", "0") << vb ("IsValueSampleBased", false) << "</TrackDelay>\n"
              << "<Name>\n" << v ("EffectiveName", tr.name) << v ("UserName", tr.name) << v ("Annotation", "")
@@ -182,15 +231,15 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
              << vb ("AreAdditionalAutomationLanesFolded", false) << "</AutomationLanes>\n"
              << "<ClipEnvelopeChooserViewState>\n" << v ("SelectedDevice", "0") << v ("SelectedEnvelope", "0")
              << vb ("PreferModulationVisible", false) << "</ClipEnvelopeChooserViewState>\n"
-             << routing ("AudioInputRouting", "AudioIn/External/M0", "Ext. In", "1")
+             << (tr.midi ? routing ("AudioInputRouting", "AudioIn/External/S0", "Ext. In", "1/2") : routing ("AudioInputRouting", "AudioIn/External/M0", "Ext. In", "1"))
              << routing ("MidiInputRouting", "MidiIn/External.All/-1", "Ext: All Ins", "")
              << routing ("AudioOutputRouting", "AudioOut/Master", "Master", "")
              << routing ("MidiOutputRouting", "MidiOut/None", "None", "")
              << mixer (ids, vol, tr.pan, bpm, false, sigNum, sigDen)
-             << sequencer (ids, "MainSequencer", clip)
+             << sequencer (ids, "MainSequencer", clip, tr.midi)
              << sequencer (ids, "FreezeSequencer", "")
              << "<DeviceChain>\n<Devices />\n<SignalModulations />\n</DeviceChain>\n"
-             << "</DeviceChain>\n</AudioTrack>\n";
+             << "</DeviceChain>\n</" << kind << ">\n";
     }
     body << "</Tracks>\n";
 
