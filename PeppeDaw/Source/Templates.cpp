@@ -29,6 +29,17 @@ bool Templates::save (AudioEngine& engine, Project& p, const String& name, Strin
     Array<var> unl;
     for (bool b : p.pairUnlinked) unl.add (b);
     o->setProperty ("coppie_sbloccate", unl);
+    Array<var> outs;
+    for (auto& od : p.outputs)
+    {
+        auto* oo = new DynamicObject();
+        oo->setProperty ("primo", od.first);
+        oo->setProperty ("stereo", od.stereo);
+        oo->setProperty ("volume_db", od.volDb);
+        outs.add (var (oo));
+    }
+    o->setProperty ("uscite", outs);
+    o->setProperty ("master_db", p.masterDb);
     Array<var> pg;
     for (auto& s : p.pages) pg.add (s);
     o->setProperty ("pagine", pg);
@@ -108,6 +119,15 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
             if (! engine.loadSlot (i, s, err)) ++missing;
         }
     }
+    if (vols && ! routing)
+    {
+        // volumi delle uscite e del master
+        if (auto* outs = v.getProperty ("uscite", {}).getArray())
+            for (int i = 0; i < outs->size() && i < (int) p.outputs.size(); ++i)
+                if ((int) outs->getReference (i).getProperty ("primo", -1) == p.outputs[(size_t) i].first)
+                    p.outputs[(size_t) i].volDb = jlimit (-60.0f, 12.0f, (float) outs->getReference (i).getProperty ("volume_db", 0.0));
+    }
+    if (vols) p.masterDb = jlimit (-60.0f, 12.0f, (float) v.getProperty ("master_db", p.masterDb));
     if (routing)
     {
         p.pairUnlinked.clear();
@@ -116,7 +136,15 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
         p.pages.clear();
         if (auto* pg = v.getProperty ("pagine", {}).getArray())
             for (auto& s : *pg) p.pages.add (s.toString());
-        p.tracksPerPage = jlimit (1, 64, (int) v.getProperty ("tracce_pagina", p.tracksPerPage));
+        p.tracksPerPage = jlimit (0, 999, (int) v.getProperty ("tracce_pagina", p.tracksPerPage));
+        if (auto* outs = v.getProperty ("uscite", {}).getArray())
+        {
+            p.outputs.clear();
+            for (auto& od : *outs)
+                p.outputs.push_back ({ jmax (0, (int) od.getProperty ("primo", 0)), (bool) od.getProperty ("stereo", true),
+                                       jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)) });
+        }
+        for (auto& t : p.tracks) if (t.fx) p.nextFxId = jmax (p.nextFxId, t.fxId + 1);
     }
     engine.rebuild();
     if (pluginChange) engine.fadeOutputs (false);

@@ -79,6 +79,22 @@ struct EqSettings
     }
 };
 
+// Rehearsal Room: uscita controllata (singola o coppia stereo) con il suo volume
+struct OutputDef
+{
+    int first = 0;               // primo canale (indice tra le uscite attive)
+    bool stereo = true;          // true = coppia first, first+1
+    float volDb = 0.0f;
+};
+
+// mandata da una traccia a un effetto condiviso
+struct FxSend
+{
+    int fxId = 0;
+    float db = -100.0f;          // -100 = spenta
+    bool pre = true;             // PRE = prima del volume della traccia
+};
+
 struct Track
 {
     juce::String name;
@@ -98,6 +114,10 @@ struct Track
     std::array<PluginSlot, 4> plugins;
     EqSettings eq;
     std::vector<float> matrix;   // Rehearsal: livello verso ogni canale d'uscita (dB, -100 = spento)
+    bool fx = false;             // effetto condiviso (riceve le mandate delle altre tracce)
+    int fxId = 0;
+    std::vector<FxSend> sends;
+    FxSend* findSend (int id) { for (auto& s : sends) if (s.fxId == id) return &s; return nullptr; }
     int page = 0;                // Rehearsal: pagina del mixer
     std::vector<Clip> clips;
 
@@ -138,9 +158,12 @@ struct Project
     int soundcheckOthers = 0;    // soundcheck: tracce non in Solo 0 = zitte, 1 = restano dal vivo
 
     // Rehearsal Room
-    std::vector<bool> pairUnlinked;   // coppie d'uscita sbloccate (canali separati)
+    std::vector<bool> pairUnlinked;   // (V5) coppie d'uscita sbloccate: convertite in "outputs"
+    std::vector<OutputDef> outputs;   // uscite controllate dalla Rehearsal Room
+    int nextFxId = 1;
+    juce::String liveSnapshot;        // Bridge: plugin ed EQ del live, salvati prima del provino in Studio
     juce::StringArray pages;
-    int tracksPerPage = 5;
+    int tracksPerPage = 0;       // 0 = senza limite
     int currentPage = 0;
     int rehearsalView = 0;       // 0 tracce, 1 per uscita, 2 matrice
     int viewOutPair = 0;
@@ -169,6 +192,17 @@ struct Project
     juce::File clipFile (const Clip& c) const { return folder.getChildFile (c.file); }
 
     bool isLinked (int pair) const { return pair < 0 || pair >= (int) pairUnlinked.size() || ! pairUnlinked[(size_t) pair]; }
+    juce::String outputName (const OutputDef& o) const
+    {
+        return o.stereo ? "Out " + juce::String (o.first + 1) + "-" + juce::String (o.first + 2) : "Out " + juce::String (o.first + 1);
+    }
+    bool channelUsed (int ch) const
+    {
+        for (auto& o : outputs) if (ch == o.first || (o.stereo && ch == o.first + 1)) return true;
+        return false;
+    }
+    // coppia d'ascolto quando una modalita dal vivo passa in Studio
+    int studioPair() const { return homeMode == Mode::Bridge ? listenOut : homeMode == Mode::Rehearsal ? studioListenOut : masterOut; }
     juce::String pageName (int p) const { return p >= 0 && p < pages.size() ? pages[p] : "Pagina " + juce::String (p + 1); }
 
     double samplesPerBeat() const

@@ -209,7 +209,9 @@ public:
         solo.setTooltip ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo.");
         solo.onSolo = [this] (bool ex) { view.soloClick (index, ex); };
         addAndMakeVisible (solo);
-        mon.setVisible (view.project.mode != Mode::Bridge);
+        mon.setVisible (view.project.mode != Mode::Bridge && ! track().fx);
+        arm.setVisible (! track().fx);
+        input.setVisible (! track().fx);
         arm.setTooltip ("Arma la traccia per la registrazione");
         mon.setTooltip ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)");
 
@@ -314,8 +316,14 @@ public:
         const bool selected = view.selTrack == index;
         g.setColour (selected ? col::panel.brighter (0.12f) : col::panel);
         g.fillRect (0, 0, headerW, getHeight());
-        g.setColour (track().midi ? col::green.withAlpha (0.6f) : col::accent.withAlpha (0.6f));
+        g.setColour ((track().fx ? col::violet : track().midi ? col::green : col::accent).withAlpha (0.7f));
         g.fillRect (0, 0, 4, getHeight());
+        if (track().fx)
+        {
+            g.setColour (col::violet);
+            g.setFont (FontOptions (12.0f, Font::bold));
+            g.drawText ("Effetto condiviso", 12, getHeight() - 28, headerW - 20, 20, Justification::centredLeft);
+        }
         g.setColour (Colours::black.withAlpha (0.4f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
@@ -741,8 +749,16 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bSoundcheck.setTooltip ("Soundcheck virtuale: al mixer arrivano le registrazioni, non i microfoni");
     bSoundcheck.onClick = [this] { setSoundcheck (bSoundcheck.getToggleState()); };
     bNoSolo.onClick = [this] { clearSolos(); };
-    bStudio.setButtonText (project.mode == Mode::Studio ? "Torna in Rehearsal Room" : "Passa a Studio");
-    bStudio.setTooltip ("Passa alla modalita Studio per sistemare le registrazioni, e torna quando vuoi: le impostazioni della sala restano");
+    if (project.homeMode == Mode::Bridge)
+    {
+        bStudio.setButtonText (project.mode == Mode::Studio ? "Torna al Bridge Mixer" : "Provino in Studio");
+        bStudio.setTooltip ("Provino al volo in Studio, poi torni al live: ritorni, uscite, riascolto e soundcheck restano come li hai lasciati");
+    }
+    else
+    {
+        bStudio.setButtonText (project.mode == Mode::Studio ? "Torna in Rehearsal Room" : "Passa a Studio");
+        bStudio.setTooltip ("Passa alla modalita Studio per sistemare le registrazioni, e torna quando vuoi: le impostazioni della sala restano");
+    }
     bStudio.onClick = [this] { switchStudio(); };
     bCut.onClick = [this] { copySelection (true); };
     bCopy.onClick = [this] { copySelection (false); };
@@ -780,10 +796,10 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         for (auto* c : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo }) addAndMakeVisible (*c);
     else addAndMakeVisible (bDelClip);
     if (project.mode == Mode::Bridge) { addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
-    if (project.homeMode == Mode::Rehearsal) addAndMakeVisible (bStudio);
+    if (project.homeMode != Mode::Studio) addAndMakeVisible (bStudio);
     addChildComponent (banner);
     modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: In N -> plugin -> Out N verso il mixer. M e S valgono per riascolto e soundcheck."
-                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: ogni traccia va alle uscite con le sue manopole."
+                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce (blu/verdi), effetti condivisi (viola), uscite (arancio) e master (rosso) a destra."
                       : "Studio: trascina le registrazioni, tira le maniglie arancioni per le dissolvenze, trascina nel vuoto per selezionare.",
                       dontSendNotification);
 
@@ -1146,12 +1162,63 @@ void ProjectView::clearSolos()
 
 void ProjectView::switchStudio()
 {
-    // Rehearsal Room <-> Studio, reversibile: le impostazioni della sala restano nel progetto
+    // Bridge o Rehearsal Room <-> Studio, reversibile: le impostazioni del live restano nel progetto
     engine.stop();
     engine.setSoundcheck (false);
-    project.mode = project.mode == Mode::Studio ? Mode::Rehearsal : Mode::Studio;
-    engine.saveProject();
-    if (onRebuild) onRebuild();
+    const bool toStudio = project.mode != Mode::Studio;
+
+    if (project.homeMode == Mode::Bridge && toStudio)
+    {
+        // fotografia di plugin ed EQ del live, per poterli rimettere al ritorno
+        engine.capturePluginStates();
+        Array<var> snap;
+        for (auto& t : project.tracks) snap.add (Project::trackSettingsToVar (t));
+        project.liveSnapshot = JSON::toString (var (snap), true);
+        // nel provino si ascoltano le registrazioni: ingressi dal vivo spenti (IN si riaccende a mano)
+        for (auto& t : project.tracks) t.monitor = false;
+    }
+
+    auto finish = [this, toStudio] {
+        project.mode = toStudio ? Mode::Studio : project.homeMode;
+        engine.saveProject();
+        if (onRebuild) onRebuild();
+    };
+
+    if (project.homeMode == Mode::Bridge && ! toStudio && project.liveSnapshot.isNotEmpty())
+    {
+        auto* aw = new AlertWindow ("Ritorno al Bridge Mixer",
+                                    String::fromUTF8 ("Tenere le modifiche ai plugin e all'EQ fatte in Studio?\n\n"
+                                                      "No = il live torna esattamente com'era prima del provino."),
+                                    MessageBoxIconType::QuestionIcon, this);
+        aw->addButton ("No, torna come prima", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
+        aw->addButton (yes() + ", tieni le modifiche", 1);
+        aw->enterModalState (true, ModalCallbackFunction::create ([this, finish] (int r) {
+            if (r == 0)
+            {
+                pluginWindows.clear();
+                eqWindow.reset();
+                auto snap = JSON::parse (project.liveSnapshot);
+                if (auto* arr = snap.getArray())
+                    for (int i = 0; i < arr->size() && i < (int) project.tracks.size(); ++i)
+                    {
+                        auto& t = project.tracks[(size_t) i];
+                        const auto before = t.plugins;
+                        Project::trackSettingsFromVar (arr->getReference (i), t, false, true, false);
+                        for (int sl = 0; sl < 4; ++sl)
+                        {
+                            engine.unloadSlot (i, sl);
+                            String err;
+                            if (t.plugins[(size_t) sl].activeId().isNotEmpty() && ! t.plugins[(size_t) sl].disabled) engine.loadSlot (i, sl, err);
+                        }
+                    }
+                engine.updateTrackFlags();
+            }
+            project.liveSnapshot = {};
+            finish();
+        }), true);
+        return;
+    }
+    finish();
 }
 
 //==============================================================================
@@ -1175,8 +1242,8 @@ void ProjectView::trackMenu (int track, Component* target)
         {
             int count = 0;
             for (auto& x : project.tracks) if (x.page == p) ++count;
-            const bool full = count >= project.tracksPerPage && t.page != p;
-            pg.addItem (100 + p, (p > maxPage ? "Nuova: " : "") + project.pageName (p) + " (" + String (count) + "/" + String (project.tracksPerPage) + ")"
+            const bool full = project.tracksPerPage > 0 && count >= project.tracksPerPage && t.page != p;
+            pg.addItem (100 + p, (p > maxPage ? "Nuova: " : "") + project.pageName (p) + " (" + String (count) + ")"
                         + (full ? " piena" : ""), ! full, t.page == p);
         }
         m.addSubMenu ("Sposta in pagina", pg);
@@ -1243,7 +1310,7 @@ void ProjectView::addTrack (bool midi, bool stereo)
         // va nella pagina attiva, se c'e posto, altrimenti nella prima libera
         t.page = project.currentPage;
         auto countIn = [this] (int p) { int c = 0; for (auto& x : project.tracks) if (x.page == p) ++c; return c; };
-        while (countIn (t.page) >= project.tracksPerPage) ++t.page;
+        while (project.tracksPerPage > 0 && countIn (t.page) >= project.tracksPerPage) ++t.page;
     }
     project.tracks.push_back (t);
     engine.addTrackChain();
@@ -1278,6 +1345,12 @@ void ProjectView::deleteSelectedTrack()
         engine.stop();
         pluginWindows.clear();
         eqWindow.reset();
+        if (project.tracks[(size_t) idx].fx)
+        {
+            const int id = project.tracks[(size_t) idx].fxId;
+            for (auto& t : project.tracks)
+                t.sends.erase (std::remove_if (t.sends.begin(), t.sends.end(), [id] (const FxSend& m) { return m.fxId == id; }), t.sends.end());
+        }
         project.tracks.erase (project.tracks.begin() + idx);
         engine.removeTrackChain (idx);
         engine.rebuild();
@@ -1814,7 +1887,7 @@ void ProjectView::resized()
 
     top.removeFromTop (4);
     auto row4 = top.removeFromTop (40);
-    if (bStudio.isVisible()) { bStudio.setBounds (row4.removeFromLeft (190).reduced (2)); row4.removeFromLeft (8); }
+    if (bStudio.isVisible()) { bStudio.setBounds (row4.removeFromLeft (200).reduced (2)); row4.removeFromLeft (8); }
     if (project.mode == Mode::Studio)
         for (auto* b : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo }) b->setBounds (row4.removeFromLeft (80).reduced (2));
     else bDelClip.setBounds (row4.removeFromLeft (90).reduced (2));

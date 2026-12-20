@@ -115,6 +115,18 @@ var Project::trackSettingsToVar (const Track& t)
     to->setProperty ("ritorno_db", t.returnDb);
     to->setProperty ("ritorno_bloccato", t.returnLock);
     to->setProperty ("pagina", t.page);
+    to->setProperty ("effetto", t.fx);
+    to->setProperty ("effetto_id", t.fxId);
+    Array<var> sd;
+    for (auto& m : t.sends)
+    {
+        auto* so = new DynamicObject();
+        so->setProperty ("effetto", m.fxId);
+        so->setProperty ("db", m.db);
+        so->setProperty ("pre", m.pre);
+        sd.add (var (so));
+    }
+    to->setProperty ("mandate", sd);
     Array<var> mx;
     for (auto m : t.matrix) mx.add (m);
     to->setProperty ("matrice", mx);
@@ -141,6 +153,8 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
         tk.arm = (bool) t.getProperty ("rec", false);
         tk.monitor = (bool) t.getProperty ("ascolto", false);
         tk.page = jmax (0, (int) t.getProperty ("pagina", 0));
+        tk.fx = (bool) t.getProperty ("effetto", false);
+        tk.fxId = (int) t.getProperty ("effetto_id", 0);
     }
     if (volumes)
     {
@@ -150,6 +164,13 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
         tk.pan = jlimit (-1.0f, 1.0f, (float) t.getProperty ("pan", 0.0));
         tk.returnDb = jlimit (-12.0f, 12.0f, (float) t.getProperty ("ritorno_db", 0.0));
         tk.returnLock = (bool) t.getProperty ("ritorno_bloccato", false);
+        if (auto* sd = t.getProperty ("mandate", {}).getArray())
+        {
+            tk.sends.clear();
+            for (auto& m : *sd)
+                tk.sends.push_back ({ (int) m.getProperty ("effetto", 0), jlimit (-100.0f, 6.0f, (float) m.getProperty ("db", -100.0)),
+                                      (bool) m.getProperty ("pre", true) });
+        }
         if (auto* mx = t.getProperty ("matrice", {}).getArray())
         {
             tk.matrix.clear();
@@ -178,8 +199,15 @@ void Project::setupTrackForMode (Track& t, int index) const
     {
         t.output = -1;
         t.monitor = true;
-        t.matrix.assign (2, 0.0f);  // di partenza tutte alle uscite 1-2
-        t.page = jmax (0, index / jmax (1, tracksPerPage));
+        // di partenza la traccia va a tutte le uscite controllate
+        for (auto& o : outputs)
+        {
+            const int last = o.first + (o.stereo ? 1 : 0);
+            if ((int) t.matrix.size() <= last) t.matrix.resize ((size_t) last + 1, -100.0f);
+            t.matrix[(size_t) o.first] = 0.0f;
+            if (o.stereo) t.matrix[(size_t) o.first + 1] = 0.0f;
+        }
+        t.page = currentPage;
     }
     else
     {
@@ -215,6 +243,18 @@ bool Project::save() const
     Array<var> unl;
     for (bool b : pairUnlinked) unl.add (b);
     o->setProperty ("coppie_sbloccate", unl);
+    Array<var> outs;
+    for (auto& od : outputs)
+    {
+        auto* oo = new DynamicObject();
+        oo->setProperty ("primo", od.first);
+        oo->setProperty ("stereo", od.stereo);
+        oo->setProperty ("volume_db", od.volDb);
+        outs.add (var (oo));
+    }
+    o->setProperty ("uscite", outs);
+    o->setProperty ("prossimo_effetto", nextFxId);
+    o->setProperty ("plugin_live", liveSnapshot);
     Array<var> pg;
     for (auto& s : pages) pg.add (s);
     o->setProperty ("pagine", pg);
@@ -308,7 +348,13 @@ bool Project::load (const File& f, Project& out)
         for (auto& b : *unl) p.pairUnlinked.push_back ((bool) b);
     if (auto* pg = v.getProperty ("pagine", {}).getArray())
         for (auto& s : *pg) p.pages.add (s.toString());
-    p.tracksPerPage = jlimit (1, 64, (int) v.getProperty ("tracce_pagina", 5));
+    p.tracksPerPage = jlimit (0, 999, (int) v.getProperty ("tracce_pagina", 0));
+    if (auto* outs = v.getProperty ("uscite", {}).getArray())
+        for (auto& od : *outs)
+            p.outputs.push_back ({ jmax (0, (int) od.getProperty ("primo", 0)), (bool) od.getProperty ("stereo", true),
+                                   jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)) });
+    p.nextFxId = jmax (1, (int) v.getProperty ("prossimo_effetto", 1));
+    p.liveSnapshot = v.getProperty ("plugin_live", "").toString();
     p.currentPage = jmax (0, (int) v.getProperty ("pagina_attiva", 0));
     p.rehearsalView = jlimit (0, 2, (int) v.getProperty ("vista_sala", 0));
     p.viewOutPair = jmax (0, (int) v.getProperty ("vista_uscita", 0));
@@ -354,6 +400,20 @@ bool Project::load (const File& f, Project& out)
                 }
             p.tracks.push_back (tk);
         }
+
+    // progetti Rehearsal della V5: le uscite controllate si ricavano dai livelli usati
+    if (p.homeMode == Mode::Rehearsal && p.outputs.empty())
+    {
+        int maxCh = 1;
+        for (auto& t : p.tracks)
+            for (int c = 0; c < (int) t.matrix.size(); ++c)
+                if (t.matrix[(size_t) c] > -99.0f) maxCh = jmax (maxCh, c);
+        for (int pr = 0; pr * 2 <= maxCh; ++pr)
+        {
+            if (p.isLinked (pr)) p.outputs.push_back ({ pr * 2, true, 0.0f });
+            else { p.outputs.push_back ({ pr * 2, false, 0.0f }); p.outputs.push_back ({ pr * 2 + 1, false, 0.0f }); }
+        }
+    }
     out = p;
     return true;
 }

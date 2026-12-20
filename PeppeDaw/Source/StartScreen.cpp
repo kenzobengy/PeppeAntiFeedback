@@ -60,7 +60,25 @@ StartScreen::StartScreen()
     modeBox.addItem ("Rehearsal Room  (sala prove)", 2);
     modeBox.addItem ("Studio  (registrazione e modifica)", 3);
     modeBox.setSelectedId (3, dontSendNotification);
-    modeBox.onChange = [this] { updateModeInfo(); };
+    modeBox.onChange = [this] {
+        updateModeInfo();
+        // la Rehearsal Room parte con una traccia sola (ingresso 1): le altre si aggiungono
+        if (modeBox.getSelectedId() == 2) tracksSl.setValue (1, dontSendNotification);
+        lOuts.setVisible (modeBox.getSelectedId() == 2);
+        outsBox.setVisible (modeBox.getSelectedId() == 2);
+        resized();
+    };
+    lOuts.setText ("Uscite", dontSendNotification);
+    for (int n = 1; n <= 4; ++n)
+    {
+        String t;
+        for (int k = 0; k < n; ++k) t << (k ? ", " : "") << (k * 2 + 1) << "-" << (k * 2 + 2);
+        outsBox.addItem (String (n) + (n == 1 ? " coppia (" : " coppie (") + t + ")", n);
+    }
+    outsBox.setSelectedId (1, dontSendNotification);
+    outsBox.setTooltip ("Le uscite da controllare: altre si aggiungono dopo con \"+ Uscita\" (singole o in coppia)");
+    addChildComponent (lOuts);
+    addChildComponent (outsBox);
     modeInfo.setColour (Label::textColourId, col::dim);
     modeInfo.setJustificationType (Justification::topLeft);
     lRate.setText ("Frequenza", dontSendNotification);
@@ -175,6 +193,8 @@ void StartScreen::create()
     p.bits = bitsList[jlimit (0, 2, bitsBox.getSelectedItemIndex())];
     p.mode = (Mode) jlimit (0, 2, modeBox.getSelectedId() - 1);
     p.homeMode = p.mode;
+    if (p.mode == Mode::Rehearsal)
+        for (int k = 0; k < outsBox.getSelectedId(); ++k) p.outputs.push_back ({ k * 2, true, 0.0f });
     if (p.mode == Mode::Bridge) p.masterMode = 2;
     const int nt = (int) tracksSl.getValue();
     for (int i = 0; i < nt; ++i)
@@ -252,6 +272,7 @@ void StartScreen::resized()
     row (lRate, rateBox);
     row (lBits, bitsBox);
     row (lTracks, tracksSl);
+    if (outsBox.isVisible()) row (lOuts, outsBox);
     q.removeFromTop (8);
     auto info = q.removeFromTop (60);
     bUseSuggested.setBounds (info.removeFromRight (200).removeFromTop (42));

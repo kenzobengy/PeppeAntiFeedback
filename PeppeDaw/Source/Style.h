@@ -11,6 +11,7 @@ namespace col
     static const juce::Colour accent   (0xff2fa8e0);
     static const juce::Colour orange   (0xffff9f1c);
     static const juce::Colour red      (0xffff4d4d);
+    static const juce::Colour violet   (0xffb07cff);
     static const juce::Colour green    (0xff3ccf6e);
 }
 

@@ -164,6 +164,10 @@ private:
         float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
         std::array<float, maxOutChannels> lastSend {};
         bool firstBlock = true;
+        bool fxBus = false;                      // effetto condiviso
+        int fxSlot = -1;                         // indice del suo buffer d'ingresso
+        struct SendRt { int fxSlot; float gain; bool pre; float last; };
+        std::vector<SendRt> sends;               // aggiornate sotto lock
         // registrazione
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer, writerFx;
         juce::int64 recorded = 0;
@@ -202,6 +206,10 @@ private:
     juce::AudioBuffer<float> trackBuf { 2, 4096 }, masterBuf { 2, 4096 }, listenBuf { 2, 4096 }, clickBuf { 1, 4096 },
                              clipBuf { 2, 4096 }, tmpBuf { 2, 4096 }, pluginBuf { 32, 4096 };
     bool midiValid = false;
+    std::vector<juce::AudioBuffer<float>> fxIn;               // ingressi degli effetti condivisi
+    std::array<int, maxOutChannels> chanMode {};               // 0 non usata, 1 sinistra, 2 destra, 3 mono
+    std::array<float, maxOutChannels> outGain {}, lastOutGain {};
+    float rehMaster = 1.0f, lastRehMaster = 1.0f;
     juce::MidiBuffer trackMidi;
     std::atomic<float> masterLevel[2] {}, listenLevel[2] {};
     std::array<std::atomic<float>, maxOutChannels> chanLevel {};

@@ -40,57 +40,88 @@ void MixerPanel::ensureMatrix (Track& t) const
     if ((int) t.matrix.size() < n) t.matrix.resize ((size_t) n, -100.0f);
 }
 
-void MixerPanel::setSend (int track, int pair, int side, float db)
+void MixerPanel::setSend (int track, int outIndex, float db)
 {
-    if (track < 0 || track >= (int) project.tracks.size()) return;
+    if (track < 0 || track >= (int) project.tracks.size() || outIndex < 0 || outIndex >= (int) project.outputs.size()) return;
     auto& t = project.tracks[(size_t) track];
     ensureMatrix (t);
+    const auto& o = project.outputs[(size_t) outIndex];
     const float v = db <= -59.9f ? -100.0f : db;
-    const int a = pair * 2, b = pair * 2 + 1;
-    if (side <= 0 && a < (int) t.matrix.size()) t.matrix[(size_t) a] = v;
-    if ((side < 0 || side == 1) && b < (int) t.matrix.size()) t.matrix[(size_t) b] = v;
+    if (o.first < (int) t.matrix.size()) t.matrix[(size_t) o.first] = v;
+    if (o.stereo && o.first + 1 < (int) t.matrix.size()) t.matrix[(size_t) o.first + 1] = v;
     engine.updateTrackFlags();
     host.markDirty();
 }
 
-void MixerPanel::toggleLink (int pair)
+void MixerPanel::setFxSend (int track, int fxId, float db, int pre)
 {
-    if ((int) project.pairUnlinked.size() <= pair) project.pairUnlinked.resize ((size_t) pair + 1, false);
-    const bool nowLinked = project.pairUnlinked[(size_t) pair];   // era sbloccata: ora si unisce
-    if (! nowLinked)
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    auto& t = project.tracks[(size_t) track];
+    auto* m = t.findSend (fxId);
+    if (m == nullptr) { t.sends.push_back ({ fxId, -100.0f, true }); m = &t.sends.back(); }
+    m->db = db <= -59.9f ? -100.0f : db;
+    if (pre >= 0) m->pre = pre == 1;
+    engine.updateTrackFlags();
+    host.markDirty();
+}
+
+void MixerPanel::addOutput (Component* target)
+{
+    // uscite della scheda ancora libere: singola o coppia
+    PopupMenu m;
+    const int outs = numOutputs();
+    auto names = engine.getOutputNames();
+    for (int c = 0; c < outs; ++c)
     {
-        project.pairUnlinked[(size_t) pair] = true;
-        host.markDirty();
-        refresh();
-        return;
+        if (project.channelUsed (c)) continue;
+        m.addItem (1000 + c, "Out " + String (c + 1) + " singola  (" + names[c] + ")");
+        if (c + 1 < outs && ! project.channelUsed (c + 1))
+            m.addItem (2000 + c, "Out " + String (c + 1) + "-" + String (c + 2) + " coppia stereo");
     }
-    // riunione: se le tracce hanno valori diversi, chiede quale tenere
-    bool differ = false;
-    for (auto& t : project.tracks)
-        if (std::abs (t.sendDb (pair * 2) - t.sendDb (pair * 2 + 1)) > 0.05f) differ = true;
-    auto finish = [this, pair] (int choice) {
-        if (choice == 0) return;
-        for (auto& t : project.tracks)
-        {
-            ensureMatrix (t);
-            const float l = t.sendDb (pair * 2), r = t.sendDb (pair * 2 + 1);
-            float v = choice == 1 ? l : choice == 2 ? r : (l <= -99.0f || r <= -99.0f ? jmax (l, r) : (l + r) * 0.5f);
-            if ((size_t) (pair * 2 + 1) < t.matrix.size()) { t.matrix[(size_t) (pair * 2)] = v; t.matrix[(size_t) (pair * 2 + 1)] = v; }
-        }
-        project.pairUnlinked[(size_t) pair] = false;
+    if (outs == 0) m.addItem (-1, "Nessuna uscita attiva: controlla Audio", false);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this] (int r) {
+        if (r < 1000) return;
+        OutputDef o;
+        o.first = r % 1000;
+        o.stereo = r >= 2000;
+        project.outputs.push_back (o);
+        std::sort (project.outputs.begin(), project.outputs.end(), [] (auto& a, auto& b) { return a.first < b.first; });
         engine.updateTrackFlags();
         host.markDirty();
         refresh();
-    };
-    if (! differ) { finish (3); return; }
-    auto* aw = new AlertWindow ("Riunisci le uscite",
-                                String::fromUTF8 ("Le due uscite hanno livelli diversi su alcune tracce.\nQuale valore tengo per la coppia?"),
-                                MessageBoxIconType::QuestionIcon, this);
-    aw->addButton ("Sinistro", 1);
-    aw->addButton ("Destro", 2);
-    aw->addButton ("Media", 3);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
-    aw->enterModalState (true, ModalCallbackFunction::create (finish), true);
+    });
+}
+
+void MixerPanel::removeOutput (int oi)
+{
+    if (oi < 0 || oi >= (int) project.outputs.size()) return;
+    project.outputs.erase (project.outputs.begin() + oi);
+    engine.updateTrackFlags();
+    host.markDirty();
+    refresh();
+}
+
+void MixerPanel::addEffect()
+{
+    Track t;
+    t.fx = true;
+    t.fxId = project.nextFxId++;
+    t.name = "Effetto " + String (t.fxId);
+    t.input = -1;
+    t.monitor = false;
+    t.page = project.currentPage;
+    for (auto& o : project.outputs)
+    {
+        const int last = o.first + (o.stereo ? 1 : 0);
+        if ((int) t.matrix.size() <= last) t.matrix.resize ((size_t) last + 1, -100.0f);
+        t.matrix[(size_t) o.first] = 0.0f;
+        if (o.stereo) t.matrix[(size_t) o.first + 1] = 0.0f;
+    }
+    project.tracks.push_back (t);
+    engine.addTrackChain();
+    engine.rebuild();
+    host.markDirty();
+    host.structureChanged();
 }
 
 //==============================================================================
@@ -349,7 +380,8 @@ public:
         addAndMakeVisible (*chain);
 
         output.onChange = [this] { track().output = output.getSelectedId() - 2; changed(); };
-        if (mode != Mode::Rehearsal) addAndMakeVisible (output);
+        // nel provino in Studio da Bridge o Sala prove tutto va al master: niente uscite dirette
+        if (mode == Mode::Bridge || (mode == Mode::Studio && mixer.project.homeMode == Mode::Studio)) addAndMakeVisible (output);
         toMaster.setButtonText ("anche al master");
         toMaster.onClick = [this] { track().toMaster = toMaster.getToggleState(); changed (false); };
         if (mode == Mode::Studio) addChildComponent (toMaster);
@@ -387,7 +419,8 @@ public:
         fader.setDoubleClickReturnValue (true, 0.0);
         fader.onValueChange = [this] { track().volumeDb = (float) fader.getValue(); changed (false); };
         if (mode == Mode::Bridge) fader.setTooltip ("Volume della traccia nel riascolto (non tocca il ritorno al mixer)");
-        if (mode != Mode::Rehearsal) addAndMakeVisible (fader);
+        if (mode == Mode::Rehearsal) fader.setTooltip ("Volume della traccia: abbassa insieme tutto quello che manda alle uscite");
+        addAndMakeVisible (fader);
 
         // Rehearsal: una manopola per ogni coppia d'uscita (due se la coppia e sbloccata)
         if (mode == Mode::Rehearsal) buildSends();
@@ -407,7 +440,13 @@ public:
         setupBtn (arm, col::red, [this] (bool v) { track().arm = v; changed(); });
         setupBtn (mon, col::green.darker (0.2f), [this] (bool v) { track().monitor = v; changed(); });
         mon.setTooltip ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)");
-        mon.setVisible (mode != Mode::Bridge);
+        mon.setVisible (mode != Mode::Bridge && ! track().fx);
+        arm.setVisible (! track().fx);
+        if (track().fx) { input.setVisible (false); fxLabel.setText ("EFFETTO CONDIVISO", dontSendNotification); }
+        fxLabel.setFont (FontOptions (11.0f, Font::bold));
+        fxLabel.setJustificationType (Justification::centred);
+        fxLabel.setColour (Label::textColourId, col::violet);
+        addChildComponent (fxLabel);
 
         refreshLists();
         sync();
@@ -417,28 +456,67 @@ public:
 
     void buildSends()
     {
-        sends.clear(); sendLabels.clear(); sendMap.clear();
-        auto outs = mixer.engine.getOutputNames();
-        for (int p = 0; p * 2 < jmin (outs.size(), maxOutChannels); ++p)
+        sends.clear(); sendLabels.clear(); sendMap.clear(); preBtns.clear(); preFx.clear();
+        auto& p = mixer.project;
+        // una manopola per ogni uscita controllata
+        for (int oi = 0; oi < (int) p.outputs.size(); ++oi)
         {
-            const bool linked = mixer.project.isLinked (p) && p * 2 + 1 < outs.size();
-            for (int side = linked ? -1 : 0; side <= (linked ? -1 : (p * 2 + 1 < outs.size() ? 1 : 0)); ++side)
-            {
-                auto* s = sends.add (new FineSlider());
-                setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
-                s->textFromValueFunction = [] (double v) { return sendText (v); };
-                s->setTooltip ("Livello verso questa uscita. Shift o due dita: fine. Doppio clic: 0 dB.");
-                s->onValueChange = [this, s, p, side] { mixer.setSend (index, p, side, (float) s->getValue()); };
-                addAndMakeVisible (s);
-                auto* l = sendLabels.add (new Label());
-                l->setText (side < 0 ? String (p * 2 + 1) + "-" + String (p * 2 + 2) : String (p * 2 + 1 + side), dontSendNotification);
-                l->setFont (FontOptions (11.0f, Font::bold));
-                l->setJustificationType (Justification::centred);
-                l->setColour (Label::textColourId, col::accent);
-                addAndMakeVisible (l);
-                sendMap.push_back ({ p, side });
-            }
+            auto* s = sends.add (new FineSlider());
+            setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
+            s->textFromValueFunction = [] (double v) { return sendText (v); };
+            s->setTooltip ("Livello verso questa uscita. Shift o due dita: fine. Doppio clic: 0 dB.");
+            s->onValueChange = [this, s, oi] { mixer.setSend (index, oi, (float) s->getValue()); };
+            s->setColour (Slider::rotarySliderFillColourId, col::orange);
+            addAndMakeVisible (s);
+            auto* l = sendLabels.add (new Label());
+            l->setText (p.outputName (p.outputs[(size_t) oi]), dontSendNotification);
+            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setJustificationType (Justification::centred);
+            l->setColour (Label::textColourId, col::orange);
+            addAndMakeVisible (l);
+            sendMap.push_back ({ 0, oi });
         }
+        // mandate agli effetti condivisi (le tracce effetto non ne hanno)
+        if (track().fx) return;
+        for (auto& ft : p.tracks)
+        {
+            if (! ft.fx) continue;
+            const int id = ft.fxId;
+            auto* s = sends.add (new FineSlider());
+            setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
+            s->textFromValueFunction = [] (double v) { return sendText (v); };
+            s->setTooltip ("Mandata all'effetto condiviso");
+            s->setColour (Slider::rotarySliderFillColourId, col::violet);
+            s->onValueChange = [this, s, id] { mixer.setFxSend (index, id, (float) s->getValue(), -1); };
+            addAndMakeVisible (s);
+            auto* l = sendLabels.add (new Label());
+            l->setText (ft.name, dontSendNotification);
+            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setJustificationType (Justification::centred);
+            l->setColour (Label::textColourId, col::violet);
+            addAndMakeVisible (l);
+            sendMap.push_back ({ 1, id });
+            auto* b = preBtns.add (new TextButton ("PRE"));
+            b->setTooltip ("PRE: la mandata non cambia col volume della traccia. POST: segue il volume.");
+            b->setColour (TextButton::buttonColourId, col::violet.withAlpha (0.5f));
+            b->onClick = [this, id] {
+                auto* m = track().findSend (id);
+                const bool pre = m == nullptr ? true : m->pre;
+                mixer.setFxSend (index, id, m == nullptr ? -100.0f : m->db, pre ? 0 : 1);
+                sync();
+            };
+            b->setWantsKeyboardFocus (false);
+            addAndMakeVisible (b);
+            preFx.push_back (id);
+        }
+    }
+
+    int preferredHeight() const
+    {
+        // altezza che serve nella Rehearsal Room (si scorre in verticale se non basta)
+        const int knobRows = ((int) sendMap.size() + 1) / 2;
+        const auto& t = mixer.project.tracks[(size_t) index];
+        return 6 + 24 + (t.fx ? 18 : (t.midi ? 52 : 28)) + 2 + 158 + 4 + knobRows * 86 + 4 + 170 + 60 + 8;
     }
 
     void refreshLists()
@@ -476,7 +554,8 @@ public:
         auto& t = track();
         name.setText ((t.midi ? "[MIDI] " : "") + t.name, dontSendNotification);
         const bool midiT = t.midi;
-        input.setVisible (! midiT);
+        input.setVisible (! midiT && ! t.fx);
+        fxLabel.setVisible (t.fx);
         midiDev.setVisible (midiT);
         midiCh.setVisible (midiT);
         midiOut.setVisible (midiT);
@@ -504,9 +583,18 @@ public:
         lock.setButtonText (t.returnLock ? "Bloccato" : "Blocca");
         for (int i = 0; i < sends.size(); ++i)
         {
-            const auto [p, side] = sendMap[(size_t) i];
-            const float db = t.sendDb (p * 2 + jmax (0, side));
+            const auto [kind, v] = sendMap[(size_t) i];
+            float db = -100.0f;
+            if (kind == 0 && v < (int) mixer.project.outputs.size()) db = t.sendDb (mixer.project.outputs[(size_t) v].first);
+            if (kind == 1) if (auto* m = t.findSend (v)) db = m->db;
             sends[i]->setValue (jmax (-60.0f, db), dontSendNotification);
+        }
+        for (int i = 0; i < preBtns.size(); ++i)
+        {
+            auto* m = t.findSend (preFx[(size_t) i]);
+            const bool pre = m == nullptr || m->pre;
+            preBtns[i]->setButtonText (pre ? "PRE" : "POST");
+            preBtns[i]->setColour (TextButton::buttonColourId, pre ? col::violet.withAlpha (0.5f) : col::panel.brighter (0.1f));
         }
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
@@ -530,6 +618,9 @@ public:
     {
         g.setColour (mixer.engine.isRecording() && track().arm ? col::red.withAlpha (0.12f) : col::panel);
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
+        // colore del tipo: blu audio, verde MIDI, viola effetto condiviso
+        g.setColour (track().fx ? col::violet : track().midi ? col::green : col::accent);
+        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
         drawMeter (g, meterArea, level);
         if (track().midi)
         {
@@ -553,7 +644,8 @@ public:
         ledArea = track().midi ? nr.removeFromRight (12).withSizeKeepingCentre (10, 10) : Rectangle<int>();
         nameBtn.setBounds (nr);
         name.setBounds (nr);
-        if (track().midi)
+        if (track().fx) fxLabel.setBounds (r.removeFromTop (18));
+        else if (track().midi)
         {
             midiDev.setBounds (r.removeFromTop (26).reduced (0, 2));
             midiCh.setBounds (r.removeFromTop (26).reduced (0, 2));
@@ -562,7 +654,7 @@ public:
         r.removeFromTop (2);
         chain->setBounds (r.removeFromTop (14 + 5 * 26 + 14));
         if (track().midi) midiOut.setBounds (r.removeFromTop (26).reduced (0, 2));
-        if (mode != Mode::Rehearsal) output.setBounds (r.removeFromTop (28).reduced (0, 2));
+        if (output.isVisible()) output.setBounds (r.removeFromTop (28).reduced (0, 2));
         if (mode == Mode::Studio && toMaster.isVisible()) toMaster.setBounds (r.removeFromTop (22));
         r.removeFromTop (4);
 
@@ -583,8 +675,11 @@ public:
             auto b1 = bottomBtns.removeFromTop (30);
             mute.setBounds (b1.removeFromLeft (b1.getWidth() / 2).reduced (2));
             solo.setBounds (b1.reduced (2));
-            arm.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2).reduced (2));
-            mon.setBounds (bottomBtns.reduced (2));
+            if (! track().fx)
+            {
+                arm.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2).reduced (2));
+                mon.setBounds (bottomBtns.reduced (2));
+            }
         }
         if (mode == Mode::Studio)
         {
@@ -592,21 +687,30 @@ public:
             panLabel.setBounds (panArea.removeFromBottom (14));
             pan.setBounds (panArea);
         }
-        meterArea = r.removeFromRight (12).withTrimmedBottom (mode == Mode::Rehearsal ? 0 : 22);
-        r.removeFromRight (2);
         if (mode == Mode::Rehearsal)
         {
-            // griglia di manopole: due per riga
-            const int cols = 2, kh = 66;
+            // griglia di manopole: due per riga (uscite in arancione, effetti in viola)
+            const int cols = 2, kh = 86;
             const int kw = r.getWidth() / cols;
+            const int rowsN = (sends.size() + 1) / 2;
+            auto kr = r.removeFromTop (rowsN * kh);
+            int pb = 0;
             for (int i = 0; i < sends.size(); ++i)
             {
-                const int cx = r.getX() + (i % cols) * kw, cy = r.getY() + (i / cols) * kh;
+                const int cx = kr.getX() + (i % cols) * kw, cy = kr.getY() + (i / cols) * kh;
                 sendLabels[i]->setBounds (cx, cy, kw, 13);
-                sends[i]->setBounds (cx, cy + 12, kw, kh - 12);
+                if (sendMap[(size_t) i].first == 1 && pb < preBtns.size())
+                {
+                    sends[i]->setBounds (cx, cy + 12, kw, kh - 32);
+                    preBtns[pb++]->setBounds (cx + 12, cy + kh - 20, kw - 24, 18);
+                }
+                else sends[i]->setBounds (cx, cy + 12, kw, kh - 12);
             }
+            r.removeFromTop (4);
         }
-        else fader.setBounds (r);
+        meterArea = r.removeFromRight (12).withTrimmedBottom (22);
+        r.removeFromRight (2);
+        fader.setBounds (r);
     }
 
     static int preferredWidth (const MixerPanel&) { return 170; }
@@ -624,7 +728,10 @@ private:
     Slider pan, fader;
     OwnedArray<FineSlider> sends;
     OwnedArray<Label> sendLabels;
-    std::vector<std::pair<int, int>> sendMap;
+    std::vector<std::pair<int, int>> sendMap;   // (0 = uscita, indice) oppure (1 = effetto, id)
+    OwnedArray<TextButton> preBtns;
+    std::vector<int> preFx;
+    Label fxLabel;
     Rectangle<int> meterArea, ledArea;
     float level = 0.0f;
     int lastMidi = 0, midiBlink = 0;
@@ -633,10 +740,11 @@ public:
     TextButton mute { "M" }, arm { "R" }, mon { "IN" };
     SoloButton solo;
     int trackIndex() const { return index; }
+    int heightNeeded() const { return preferredHeight(); }
 };
 
 //==============================================================================
-// Rehearsal Room: tutte le tracce verso una sola coppia d'uscita (come un mix in cuffia)
+// Rehearsal Room: tutte le tracce verso una sola uscita (come un mix in cuffia)
 class MixerPanel::OutputView : public Component, private Timer
 {
 public:
@@ -654,46 +762,47 @@ public:
 
     void rebuild()
     {
-        auto pairs = MixerPanel::pairNames (mixer.engine.getOutputNames());
+        auto& p = mixer.project;
         pairBox.clear (dontSendNotification);
-        for (int i = 0; i < pairs.size(); ++i) pairBox.addItem (pairs[i], i + 1);
-        const int p = jlimit (0, jmax (0, pairs.size() - 1), mixer.project.viewOutPair);
-        pairBox.setSelectedId (p + 1, dontSendNotification);
-        const bool linked = mixer.project.isLinked (p) && p * 2 + 1 < mixer.engine.getOutputNames().size();
-        title.setText (linked ? "Mix verso " + pairs[p] + " (coppia unita)" : "Mix verso " + pairs[p] + " (canali separati)", dontSendNotification);
-        faders.clear(); names.clear(); map.clear();
+        for (int i = 0; i < (int) p.outputs.size(); ++i) pairBox.addItem (p.outputName (p.outputs[(size_t) i]), i + 1);
+        faders.clear(); names.clear();
+        if (p.outputs.empty()) { title.setText ("Nessuna uscita: aggiungila con \"+ Uscita\"", dontSendNotification); resized(); return; }
+        const int oi = jlimit (0, (int) p.outputs.size() - 1, p.viewOutPair);
+        pairBox.setSelectedId (oi + 1, dontSendNotification);
+        title.setText ("Mix verso " + p.outputName (p.outputs[(size_t) oi]) + (p.outputs[(size_t) oi].stereo ? " (stereo)" : " (mono)"), dontSendNotification);
         for (int t : mixer.visibleTracks())
-            for (int side = linked ? -1 : 0; side <= (linked ? -1 : 1); ++side)
-            {
-                if (! linked && p * 2 + side >= mixer.engine.getOutputNames().size()) continue;
-                auto* f = faders.add (new Slider (Slider::LinearVertical, Slider::TextBoxBelow));
-                f->setRange (-60.0, 6.0, 0.1);
-                f->setSkewFactorFromMidPoint (-12.0);
-                f->setDoubleClickReturnValue (true, 0.0);
-                f->textFromValueFunction = [] (double v) { return sendText (v); };
-                f->setValue (jmax (-60.0f, mixer.project.tracks[(size_t) t].sendDb (p * 2 + jmax (0, side))), dontSendNotification);
-                f->onValueChange = [this, f, t, p, side] { mixer.setSend (t, p, side, (float) f->getValue()); };
-                holder.addAndMakeVisible (f);
-                auto* l = names.add (new Label());
-                l->setText (mixer.project.tracks[(size_t) t].name + (side < 0 ? String() : side == 0 ? " L" : " R"), dontSendNotification);
-                l->setJustificationType (Justification::centred);
-                l->setFont (FontOptions (14.0f, Font::bold));
-                holder.addAndMakeVisible (l);
-                map.push_back (t);
-            }
+        {
+            auto* f = faders.add (new Slider (Slider::LinearVertical, Slider::TextBoxBelow));
+            f->setRange (-60.0, 6.0, 0.1);
+            f->setSkewFactorFromMidPoint (-12.0);
+            f->setDoubleClickReturnValue (true, 0.0);
+            f->textFromValueFunction = [] (double v) { return sendText (v); };
+            f->setValue (jmax (-60.0f, p.tracks[(size_t) t].sendDb (p.outputs[(size_t) oi].first)), dontSendNotification);
+            f->onValueChange = [this, f, t, oi] { mixer.setSend (t, oi, (float) f->getValue()); };
+            holder.addAndMakeVisible (f);
+            auto* l = names.add (new Label());
+            l->setText (p.tracks[(size_t) t].name, dontSendNotification);
+            l->setJustificationType (Justification::centred);
+            l->setFont (FontOptions (14.0f, Font::bold));
+            l->setColour (Label::textColourId, p.tracks[(size_t) t].fx ? col::violet : p.tracks[(size_t) t].midi ? col::green : col::text);
+            holder.addAndMakeVisible (l);
+        }
         resized();
     }
 
     void paint (Graphics& g) override
     {
         g.fillAll (col::bg);
-        const int p = mixer.project.viewOutPair;
+        auto& p = mixer.project;
+        if (p.outputs.empty()) return;
+        const auto& o = p.outputs[(size_t) jlimit (0, (int) p.outputs.size() - 1, p.viewOutPair)];
         auto m = meterArea;
-        drawMeter (g, m.removeFromLeft (m.getWidth() / 2).reduced (2, 0), mixer.engine.getChannelLevel (p * 2));
-        drawMeter (g, m.reduced (2, 0), mixer.engine.getChannelLevel (p * 2 + 1));
-        g.setColour (col::dim);
-        g.setFont (FontOptions (12.0f));
-        g.drawText ("Uscita", meterArea.getX() - 10, meterArea.getBottom() + 2, meterArea.getWidth() + 20, 16, Justification::centred);
+        if (o.stereo)
+        {
+            drawMeter (g, m.removeFromLeft (m.getWidth() / 2).reduced (2, 0), mixer.engine.getChannelLevel (o.first));
+            drawMeter (g, m.reduced (2, 0), mixer.engine.getChannelLevel (o.first + 1));
+        }
+        else drawMeter (g, m.reduced (8, 0), mixer.engine.getChannelLevel (o.first));
     }
 
     void resized() override
@@ -723,7 +832,6 @@ private:
     Component holder;
     OwnedArray<Slider> faders;
     OwnedArray<Label> names;
-    std::vector<int> map;
     Rectangle<int> meterArea;
 };
 
@@ -740,49 +848,33 @@ public:
 
     void rebuild()
     {
-        knobs.clear(); linkBtns.clear(); headers.clear(); rowNames.clear();
-        const int outs = jmin (maxOutChannels, mixer.engine.getOutputNames().size());
-        auto pairs = MixerPanel::pairNames (mixer.engine.getOutputNames());
-        cols.clear();
-        for (int p = 0; p < pairs.size(); ++p)
-        {
-            const bool linked = mixer.project.isLinked (p) && p * 2 + 1 < outs;
-            auto* lb = linkBtns.add (new TextButton (linked ? String::fromUTF8 ("\xe2\x9b\x93 unite") : "separate"));
-            lb->setTooltip ("Unisce o separa le due uscite della coppia");
-            lb->setColour (TextButton::buttonColourId, linked ? col::accent.withAlpha (0.4f) : col::panel);
-            lb->onClick = [this, p] { auto& mx = mixer; MessageManager::callAsync ([&mx, p] { mx.toggleLink (p); }); };
-            holder.addAndMakeVisible (lb);
-            if (linked) cols.push_back ({ p, -1 });
-            else
-            {
-                cols.push_back ({ p, 0 });
-                if (p * 2 + 1 < outs) cols.push_back ({ p, 1 });
-            }
-        }
-        for (auto& c : cols)
+        knobs.clear(); headers.clear(); rowNames.clear();
+        auto& p = mixer.project;
+        for (auto& o : p.outputs)
         {
             auto* h = headers.add (new Label());
-            h->setText (c.second < 0 ? pairs[c.first] : "Out " + String (c.first * 2 + 1 + c.second), dontSendNotification);
+            h->setText (p.outputName (o) + (o.stereo ? "" : " mono"), dontSendNotification);
             h->setJustificationType (Justification::centred);
             h->setFont (FontOptions (12.0f, Font::bold));
-            h->setColour (Label::textColourId, col::accent);
+            h->setColour (Label::textColourId, col::orange);
             holder.addAndMakeVisible (h);
         }
         rows = mixer.visibleTracks();
         for (int t : rows)
         {
             auto* n = rowNames.add (new Label());
-            n->setText (mixer.project.tracks[(size_t) t].name, dontSendNotification);
+            n->setText (p.tracks[(size_t) t].name, dontSendNotification);
             n->setFont (FontOptions (14.0f, Font::bold));
+            n->setColour (Label::textColourId, p.tracks[(size_t) t].fx ? col::violet : p.tracks[(size_t) t].midi ? col::green : col::text);
             holder.addAndMakeVisible (n);
-            for (auto& c : cols)
+            for (int oi = 0; oi < (int) p.outputs.size(); ++oi)
             {
                 auto* k = knobs.add (new FineSlider());
                 setupKnob (*k, -60.0, 6.0, 0.1, 0.0);
+                k->setColour (Slider::rotarySliderFillColourId, col::orange);
                 k->textFromValueFunction = [] (double v) { return sendText (v); };
-                k->setValue (jmax (-60.0f, mixer.project.tracks[(size_t) t].sendDb (c.first * 2 + jmax (0, c.second))), dontSendNotification);
-                const int p = c.first, side = c.second;
-                k->onValueChange = [this, k, t, p, side] { mixer.setSend (t, p, side, (float) k->getValue()); };
+                k->setValue (jmax (-60.0f, p.tracks[(size_t) t].sendDb (p.outputs[(size_t) oi].first)), dontSendNotification);
+                k->onValueChange = [this, k, t, oi] { mixer.setSend (t, oi, (float) k->getValue()); };
                 holder.addAndMakeVisible (k);
             }
         }
@@ -794,24 +886,14 @@ public:
     void resized() override
     {
         viewport.setBounds (getLocalBounds());
-        const int nameW = 150, cw = 74, rh = 70, top = 52;
-        holder.setSize (nameW + (int) cols.size() * cw + 10, top + (int) rows.size() * rh + 10);
-        // pulsanti di unione sopra le colonne della coppia
-        int x = nameW, ci = 0;
-        for (int p = 0; p < linkBtns.size(); ++p)
-        {
-            int span = 0;
-            while (ci + span < (int) cols.size() && cols[(size_t) (ci + span)].first == p) ++span;
-            linkBtns[p]->setBounds (x + 2, 2, span * cw - 4, 22);
-            x += span * cw;
-            ci += span;
-        }
-        for (int c = 0; c < headers.size(); ++c) headers[c]->setBounds (nameW + c * cw, 26, cw, 22);
+        const int nameW = 150, cw = 80, rh = 70, top = 30;
+        const int nOut = (int) mixer.project.outputs.size();
+        holder.setSize (nameW + nOut * cw + 10, top + (int) rows.size() * rh + 10);
+        for (int c = 0; c < headers.size(); ++c) headers[c]->setBounds (nameW + c * cw, 4, cw, 22);
         for (int r = 0; r < rowNames.size(); ++r)
         {
             rowNames[r]->setBounds (4, top + r * rh, nameW - 8, rh);
-            for (int c = 0; c < (int) cols.size(); ++c)
-                knobs[r * (int) cols.size() + c]->setBounds (nameW + c * cw, top + r * rh, cw, rh - 4);
+            for (int c = 0; c < nOut; ++c) knobs[r * nOut + c]->setBounds (nameW + c * cw, top + r * rh, cw, rh - 4);
         }
     }
 
@@ -820,10 +902,92 @@ private:
     Viewport viewport;
     Component holder;
     OwnedArray<FineSlider> knobs;
-    OwnedArray<TextButton> linkBtns;
     OwnedArray<Label> headers, rowNames;
-    std::vector<std::pair<int, int>> cols;
     std::vector<int> rows;
+};
+
+//==============================================================================
+// Rehearsal Room: fader di un'uscita (stereo per le coppie, mono per la singola), sempre a destra
+class MixerPanel::OutputStrip : public Component
+{
+public:
+    OutputStrip (MixerPanel& m, int oi) : mixer (m), index (oi)
+    {
+        auto& o = mixer.project.outputs[(size_t) oi];
+        name.setText (mixer.project.outputName (o), dontSendNotification);
+        name.setFont (FontOptions (15.0f, Font::bold));
+        name.setJustificationType (Justification::centred);
+        name.setColour (Label::textColourId, col::orange);
+        name.setInterceptsMouseClicks (false, false);
+        kind.setText (o.stereo ? "stereo" : "mono", dontSendNotification);
+        kind.setFont (FontOptions (11.0f));
+        kind.setJustificationType (Justification::centred);
+        kind.setColour (Label::textColourId, col::dim);
+        menu.onClick = [this] {
+            PopupMenu pm;
+            pm.addItem (1, "Togli questa uscita");
+            pm.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu), [this] (int r) {
+                if (r == 1) { auto& mx = mixer; const int i = index; MessageManager::callAsync ([&mx, i] { mx.removeOutput (i); }); }
+            });
+        };
+        menu.setTooltip ("Clic per togliere l'uscita");
+        fader.setSliderStyle (Slider::LinearVertical);
+        fader.setTextBoxStyle (Slider::TextBoxBelow, false, 70, 20);
+        fader.setRange (-60.0, 12.0, 0.1);
+        fader.setSkewFactorFromMidPoint (-12.0);
+        fader.setTextValueSuffix (" dB");
+        fader.setDoubleClickReturnValue (true, 0.0);
+        fader.setColour (Slider::thumbColourId, col::orange);
+        fader.setValue (o.volDb, dontSendNotification);
+        fader.setTooltip ("Volume di tutta l'uscita (cuffia o cassa)");
+        fader.onValueChange = [this] {
+            if (index < (int) mixer.project.outputs.size()) mixer.project.outputs[(size_t) index].volDb = (float) fader.getValue();
+            mixer.engine.updateTrackFlags();
+            mixer.host.markDirty();
+        };
+        addAndMakeVisible (menu);
+        addAndMakeVisible (name);
+        addAndMakeVisible (kind);
+        addAndMakeVisible (fader);
+    }
+
+    void paint (Graphics& g) override
+    {
+        g.setColour (col::orange.withAlpha (0.10f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
+        g.setColour (col::orange);
+        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
+        if (index >= (int) mixer.project.outputs.size()) return;
+        auto& o = mixer.project.outputs[(size_t) index];
+        auto m = meterArea;
+        if (o.stereo)
+        {
+            drawMeter (g, m.removeFromLeft (m.getWidth() / 2).reduced (1, 0), mixer.engine.getChannelLevel (o.first));
+            drawMeter (g, m.reduced (1, 0), mixer.engine.getChannelLevel (o.first + 1));
+        }
+        else drawMeter (g, m.reduced (3, 0), mixer.engine.getChannelLevel (o.first));
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (6, 8);
+        auto nr = r.removeFromTop (24);
+        menu.setBounds (nr);
+        name.setBounds (nr);
+        kind.setBounds (r.removeFromTop (16));
+        meterArea = r.removeFromRight (18).withTrimmedBottom (22);
+        fader.setBounds (r);
+    }
+
+    void updateLevels() { repaint (meterArea); }
+
+private:
+    MixerPanel& mixer;
+    int index;
+    Label name, kind;
+    TextButton menu;
+    Slider fader;
+    Rectangle<int> meterArea;
 };
 
 //==============================================================================
@@ -834,7 +998,8 @@ public:
     explicit MasterStrip (MixerPanel& m) : mixer (m)
     {
         const Mode mode = mixer.project.mode;
-        title.setText (mode == Mode::Studio ? "MASTER" : mode == Mode::Bridge ? "RIASCOLTO" : "USCITE", dontSendNotification);
+        title.setText (mode == Mode::Bridge ? "RIASCOLTO" : "MASTER", dontSendNotification);
+        title.setColour (Label::textColourId, mode == Mode::Bridge ? col::text : col::red.brighter (0.3f));
         title.setFont (FontOptions (16.0f, Font::bold));
         title.setJustificationType (Justification::centred);
         addAndMakeVisible (title);
@@ -844,19 +1009,22 @@ public:
             l->setColour (Label::textColourId, col::dim);
             addAndMakeVisible (*l);
         }
-        lOut.setText (mode == Mode::Studio ? "Uscita master" : mode == Mode::Bridge ? "Riascolto su" : "Ascolto quando passi in Studio",
+        lOut.setText (mode == Mode::Bridge ? "Riascolto su" : mode == Mode::Rehearsal ? "Ascolto quando passi in Studio"
+                      : mixer.project.homeMode == Mode::Bridge ? "Ascolto del provino" : "Uscita master",
                       dontSendNotification);
         lMon.setText ("Ascolto (cuffie / aux)", dontSendNotification);
         lMetro.setText ("Uscita metronomo", dontSendNotification);
         lMetroVol.setText ("Volume metronomo", dontSendNotification);
         lMode.setText ("Il master suona", dontSendNotification);
-        lMon.setVisible (mode == Mode::Studio);
-        lMode.setVisible (mode == Mode::Studio);
+        const bool fullStudio = mode == Mode::Studio && mixer.project.homeMode == Mode::Studio;
+        lMon.setVisible (fullStudio);
+        lMode.setVisible (fullStudio);
 
         out.onChange = [this] {
             auto& p = mixer.project;
             const int id = out.getSelectedId();
-            if (p.mode == Mode::Studio && p.homeMode != Mode::Rehearsal) p.masterOut = (id - 1) * 2;
+            if (p.mode == Mode::Studio && p.homeMode == Mode::Studio) p.masterOut = (id - 1) * 2;
+            else if (p.mode == Mode::Studio && p.homeMode == Mode::Bridge) p.listenOut = (id - 1) * 2;
             else if (p.mode != Mode::Bridge) p.studioListenOut = (id - 1) * 2;
             else
             {
@@ -875,7 +1043,7 @@ public:
         silence.setButtonText ("In Play silenzia ingressi dal vivo");
         silence.onClick = [this] { mixer.project.silenceLiveOnPlay = silence.getToggleState(); save(); };
         for (auto* c : { (Component*) &out, (Component*) &metro }) addAndMakeVisible (c);
-        if (mode == Mode::Studio) { addAndMakeVisible (mon); addAndMakeVisible (masterMode); }
+        if (fullStudio) { addAndMakeVisible (mon); addAndMakeVisible (masterMode); }
         if (mode != Mode::Bridge) addAndMakeVisible (silence);
 
         metroVol.setSliderStyle (Slider::LinearHorizontal);
@@ -895,7 +1063,8 @@ public:
             else mixer.project.masterDb = (float) fader.getValue();
             save();
         };
-        if (mode != Mode::Rehearsal) addAndMakeVisible (fader);
+        if (mode == Mode::Rehearsal) fader.setTooltip ("Master della sala: alza o abbassa tutte le uscite in un colpo");
+        addAndMakeVisible (fader);
         refreshLists();
     }
 
@@ -960,7 +1129,7 @@ public:
         }
         else
         {
-            const int sel = (p.mode == Mode::Studio && p.homeMode != Mode::Rehearsal) ? p.masterOut : p.studioListenOut;
+            const int sel = p.mode == Mode::Studio ? p.studioPair() : p.studioListenOut;
             out.setSelectedId (jlimit (1, jmax (1, pairs.size()), sel / 2 + 1), dontSendNotification);
             fader.setValue (p.masterDb, dontSendNotification);
         }
@@ -974,33 +1143,32 @@ public:
     void updateLevels()
     {
         const Mode mode = mixer.project.mode;
-        if (mode == Mode::Rehearsal) { repaint (meterArea); return; }
-        const float l = mode == Mode::Bridge ? mixer.engine.getListenLevel (0) : mixer.engine.getMasterLevel (0);
-        const float r = mode == Mode::Bridge ? mixer.engine.getListenLevel (1) : mixer.engine.getMasterLevel (1);
+        float l = 0.0f, r = 0.0f;
+        if (mode == Mode::Rehearsal)
+            for (auto& o : mixer.project.outputs)
+            {
+                l = jmax (l, mixer.engine.getChannelLevel (o.first));
+                r = jmax (r, mixer.engine.getChannelLevel (o.stereo ? o.first + 1 : o.first));
+            }
+        else
+        {
+            l = mode == Mode::Bridge ? mixer.engine.getListenLevel (0) : mixer.engine.getMasterLevel (0);
+            r = mode == Mode::Bridge ? mixer.engine.getListenLevel (1) : mixer.engine.getMasterLevel (1);
+        }
         if (std::abs (l - lvL) > 0.005f || std::abs (r - lvR) > 0.005f) { lvL = l; lvR = r; repaint (meterArea); }
     }
 
     void paint (Graphics& g) override
     {
-        g.setColour (col::panel.brighter (0.06f));
+        const bool isMaster = mixer.project.mode != Mode::Bridge;
+        g.setColour (isMaster ? col::red.withAlpha (0.10f) : col::panel.brighter (0.06f));
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
-        auto m = meterArea;
-        if (mixer.project.mode == Mode::Rehearsal)
+        if (isMaster)
         {
-            // un indicatore per ogni canale d'uscita
-            const int outs = jmin (maxOutChannels, mixer.engine.getOutputNames().size());
-            if (outs <= 0) return;
-            const int w = jmax (4, m.getWidth() / outs);
-            g.setFont (FontOptions (10.0f));
-            for (int c = 0; c < outs; ++c)
-            {
-                auto cr = Rectangle<int> (m.getX() + c * w, m.getY(), w - 2, m.getHeight() - 14);
-                drawMeter (g, cr, mixer.engine.getChannelLevel (c));
-                g.setColour (col::dim);
-                g.drawText (String (c + 1), cr.getX() - 2, cr.getBottom() + 1, w + 2, 12, Justification::centred);
-            }
-            return;
+            g.setColour (col::red);
+            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
         }
+        auto m = meterArea;
         drawMeter (g, m.removeFromLeft (m.getWidth() / 2).reduced (1, 0), lvL);
         drawMeter (g, m.reduced (1, 0), lvR);
     }
@@ -1012,7 +1180,7 @@ public:
         title.setBounds (r.removeFromTop (24));
         lOut.setBounds (r.removeFromTop (16));
         out.setBounds (r.removeFromTop (28).reduced (0, 2));
-        if (mode == Mode::Studio)
+        if (lMon.isVisible())
         {
             lMon.setBounds (r.removeFromTop (16));
             mon.setBounds (r.removeFromTop (28).reduced (0, 2));
@@ -1025,7 +1193,6 @@ public:
         metroVol.setBounds (r.removeFromTop (26));
         if (mode != Mode::Bridge) silence.setBounds (r.removeFromTop (40));
         r.removeFromTop (8);
-        if (mode == Mode::Rehearsal) { meterArea = r.reduced (2, 0); return; }
         meterArea = r.removeFromRight (22).withTrimmedBottom (24);
         fader.setBounds (r);
     }
@@ -1044,8 +1211,11 @@ private:
 MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), project (p), host (h)
 {
     viewport.setViewedComponent (&holder, false);
-    viewport.setScrollBarsShown (false, true);
+    viewport.setScrollBarsShown (project.mode == Mode::Rehearsal, true);
     addAndMakeVisible (viewport);
+    outViewport.setViewedComponent (&outHolder, false);
+    outViewport.setScrollBarsShown (false, true);
+    if (project.mode == Mode::Rehearsal) addAndMakeVisible (outViewport);
     master = std::make_unique<MasterStrip> (*this);
     addAndMakeVisible (*master);
     if (project.mode == Mode::Rehearsal)
@@ -1063,15 +1233,22 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
             views[i]->onClick = [this, i] { project.rehearsalView = i; host.markDirty(); refresh(); };
             addAndMakeVisible (views[i]);
         }
-        bPages.setTooltip ("Aggiungi, rinomina o elimina le pagine, e scegli quante tracce per pagina");
+        bAddOut.setTooltip ("Aggiungi un'uscita da controllare: singola o coppia stereo");
+        bAddOut.onClick = [this] { addOutput (&bAddOut); };
+        bAddFx.setTooltip ("Aggiungi un effetto condiviso (es. un riverbero per piu tracce)");
+        bAddFx.onClick = [this] { addEffect(); };
+        addAndMakeVisible (bAddOut);
+        addAndMakeVisible (bAddFx);
+        bPages.setTooltip ("Pagine facoltative per ordinare le tracce");
         bPages.onClick = [this] {
             PopupMenu m;
             m.addItem (1, "Nuova pagina");
             m.addItem (2, "Rinomina questa pagina");
             m.addItem (3, "Elimina questa pagina (le tracce vanno nella prima)", project.pages.size() > 1);
             PopupMenu per;
-            for (int n : { 3, 4, 5, 6, 8, 10, 12, 16 }) per.addItem (100 + n, String (n) + " tracce", true, project.tracksPerPage == n);
-            m.addSubMenu ("Tracce per pagina (" + String (project.tracksPerPage) + ")", per);
+            per.addItem (100, "Senza limite", true, project.tracksPerPage == 0);
+            for (int n : { 5, 8, 10, 12, 16, 20, 24, 32 }) per.addItem (100 + n, String (n) + " tracce", true, project.tracksPerPage == n);
+            m.addSubMenu ("Tracce per pagina (" + (project.tracksPerPage == 0 ? String ("senza limite") : String (project.tracksPerPage)) + ")", per);
             m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPages), [this] (int r) {
                 if (r == 1)
                 {
@@ -1102,7 +1279,7 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
                     project.pages.remove (pg);
                     project.currentPage = 0;
                 }
-                else if (r > 100) project.tracksPerPage = r - 100;
+                else if (r >= 100) project.tracksPerPage = r - 100;
                 else return;
                 host.markDirty();
                 refresh();
@@ -1118,9 +1295,15 @@ MixerPanel::~MixerPanel() { stopTimer(); }
 
 std::vector<int> MixerPanel::visibleTracks() const
 {
+    // prima le tracce, poi gli effetti condivisi
     std::vector<int> v;
-    for (int i = 0; i < (int) project.tracks.size(); ++i)
-        if (project.mode != Mode::Rehearsal || project.tracks[(size_t) i].page == project.currentPage) v.push_back (i);
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < (int) project.tracks.size(); ++i)
+        {
+            auto& t = project.tracks[(size_t) i];
+            if (t.fx != (pass == 1)) continue;
+            if (project.mode != Mode::Rehearsal || t.page == project.currentPage) v.push_back (i);
+        }
     return v;
 }
 
@@ -1131,6 +1314,7 @@ void MixerPanel::buildPageTabs()
     int maxPage = jmax (0, project.pages.size() - 1);
     for (auto& t : project.tracks) maxPage = jmax (maxPage, t.page);
     project.currentPage = jlimit (0, maxPage, project.currentPage);
+    if (maxPage == 0) return;   // pagine facoltative: le schede compaiono dalla seconda pagina
     for (int p = 0; p <= maxPage; ++p)
     {
         int count = 0;
@@ -1174,6 +1358,13 @@ void MixerPanel::refresh()
             strips.push_back (std::make_unique<Strip> (*this, i));
             holder.addAndMakeVisible (*strips.back());
         }
+    outStrips.clear();
+    if (rehearsal)
+        for (int i = 0; i < (int) project.outputs.size(); ++i)
+        {
+            outStrips.push_back (std::make_unique<OutputStrip> (*this, i));
+            outHolder.addAndMakeVisible (*outStrips.back());
+        }
     master->refreshLists();
     resized();
     repaint();
@@ -1190,6 +1381,7 @@ void MixerPanel::timerCallback()
     if (! isShowing()) return;
     for (auto& s : strips) s->setLevel (engine.getOutputLevel (s->trackIndex()), engine.getMidiActivity (s->trackIndex()));
     master->updateLevels();
+    for (auto& o : outStrips) o->updateLevels();
 }
 
 void MixerPanel::paint (Graphics& g) { g.fillAll (col::bg); }
@@ -1202,14 +1394,27 @@ void MixerPanel::resized()
         auto top = r.removeFromTop (38).reduced (4, 4);
         for (auto* b : { &bViewTracks, &bViewOut, &bViewMatrix }) b->setBounds (top.removeFromLeft (110).reduced (2, 0));
         top.removeFromLeft (14);
-        bPages.setBounds (top.removeFromRight (110).reduced (2, 0));
+        bPages.setBounds (top.removeFromRight (100).reduced (2, 0));
+        bAddFx.setBounds (top.removeFromRight (110).reduced (2, 0));
+        bAddOut.setBounds (top.removeFromRight (100).reduced (2, 0));
         for (auto* b : pageTabs) b->setBounds (top.removeFromLeft (jmin (150, jmax (90, top.getWidth() / jmax (1, pageTabs.size())))).reduced (2, 0));
     }
-    master->setBounds (r.removeFromRight (project.mode == Mode::Rehearsal ? 230 : 190).reduced (2));
+    master->setBounds (r.removeFromRight (project.mode == Mode::Rehearsal ? 210 : 190).reduced (2));
+    if (project.mode == Mode::Rehearsal)
+    {
+        // uscite sempre a destra, prima del master (al massimo meta schermo, poi si scorre)
+        const int ow = 104;
+        const int want = (int) outStrips.size() * ow;
+        outViewport.setBounds (r.removeFromRight (jmin (want, r.getWidth() / 2)));
+        const int oh = jmax (200, outViewport.getMaximumVisibleHeight());
+        outHolder.setSize (want, oh);
+        for (int i = 0; i < (int) outStrips.size(); ++i) outStrips[(size_t) i]->setBounds (i * ow, 0, ow, oh);
+    }
     viewport.setBounds (r);
     if (outputView) outputView->setBounds (r);
     if (matrixView) matrixView->setBounds (r);
-    const int h = jmax (200, viewport.getMaximumVisibleHeight());
+    int h = jmax (200, viewport.getMaximumVisibleHeight());
+    if (project.mode == Mode::Rehearsal) for (auto& st : strips) h = jmax (h, st->heightNeeded());
     const int w = 170;
     holder.setSize ((int) strips.size() * w, h);
     for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);

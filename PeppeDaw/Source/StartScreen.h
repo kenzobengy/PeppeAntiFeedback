@@ -37,7 +37,8 @@ private:
     juce::TextEditor nameEd;
     juce::TextButton bFolder { "Scegli cartella..." }, bCreate { "Crea progetto" }, bCancel { "Annulla" },
                      bUseSuggested { "Usa consigliato" };
-    juce::ComboBox modeBox, rateBox, bitsBox;
+    juce::ComboBox modeBox, rateBox, bitsBox, outsBox;
+    juce::Label lOuts;
     void updateModeInfo();
     juce::Slider tracksSl { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::File parentFolder;

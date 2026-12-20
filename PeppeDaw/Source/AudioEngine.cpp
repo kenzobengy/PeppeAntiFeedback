@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include <cmath>
+#include <map>
 
 using namespace juce;
 
@@ -84,6 +85,8 @@ void SecondOutput::audioDeviceIOCallbackWithContext (const float* const*, int, f
 AudioEngine::AudioEngine()
 {
     formats.registerBasicFormats();
+    fxIn.resize (16);
+    for (auto& b : fxIn) b.setSize (2, 4096);
     readThread.startThread();
     writeThread.startThread();
     props = std::make_unique<PropertiesFile> (propOptions());
@@ -143,6 +146,9 @@ void AudioEngine::setProject (Project* p)
     {
         applyProjectRate();
         syncChains();
+        // riascolto sull'altra scheda scelta l'ultima volta
+        String err;
+        if (project->listenOnOtherDevice) openSecondOutput (err);
     }
     rebuild();
 }
@@ -389,6 +395,21 @@ void AudioEngine::updateTrackFlags()
 {
     if (project == nullptr) return;
     const ScopedLock sl (lock);
+    // effetti condivisi: ognuno ha un buffer d'ingresso
+    std::map<int, int> fxSlotOf;
+    int nfx = 0;
+    for (size_t i = 0; i < rt.size() && i < project->tracks.size(); ++i)
+        if (project->tracks[i].fx && nfx < (int) fxIn.size()) fxSlotOf[project->tracks[i].fxId] = nfx++;
+    // uscite controllate (Rehearsal Room)
+    chanMode.fill (0);
+    outGain.fill (0.0f);
+    for (auto& o : project->outputs)
+    {
+        const float g = dbToGain (o.volDb);
+        if (o.first >= 0 && o.first < maxOutChannels) { chanMode[(size_t) o.first] = o.stereo ? 1 : 3; outGain[(size_t) o.first] = g; }
+        if (o.stereo && o.first + 1 < maxOutChannels) { chanMode[(size_t) o.first + 1] = 2; outGain[(size_t) o.first + 1] = g; }
+    }
+    rehMaster = dbToGain (project->masterDb);
     for (size_t i = 0; i < rt.size() && i < project->tracks.size(); ++i)
     {
         auto& t = project->tracks[i];
@@ -401,6 +422,18 @@ void AudioEngine::updateTrackFlags()
         for (int c = 0; c < maxOutChannels; ++c)
             r.send[(size_t) c] = dbToGain (t.sendDb (c));
         r.midiCh = t.midiChannel;
+        r.fxBus = t.fx;
+        r.fxSlot = t.fx && fxSlotOf.count (t.fxId) > 0 ? fxSlotOf[t.fxId] : -1;
+        std::vector<TrackRt::SendRt> sends;
+        if (! t.fx)
+            for (auto& m : t.sends)
+                if (fxSlotOf.count (m.fxId) > 0 && m.db > -59.9f)
+                {
+                    float last = 0.0f;
+                    for (auto& old : r.sends) if (old.fxSlot == fxSlotOf[m.fxId]) last = old.last;
+                    sends.push_back ({ fxSlotOf[m.fxId], dbToGain (m.db), m.pre, last });
+                }
+        r.sends = std::move (sends);
         int dev = -1;
         if (t.midiDevice.isNotEmpty())
         {
@@ -789,6 +822,8 @@ void AudioEngine::renderOffline (int64 pos, int n, AudioBuffer<float>& master)
     trackMidi.clear();
     midiValid = false;
     renderTracks (nullptr, 0, nullptr, 0, n, 0, pos, true, false, true, master, listenBuf);
+    // Bridge: il mix esportato e quello del riascolto
+    if (project->mode == Mode::Bridge) for (int c = 0; c < 2; ++c) master.copyFrom (c, 0, listenBuf, c, 0, n);
 }
 
 void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
@@ -799,6 +834,7 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
     for (auto* b : { &trackBuf, &masterBuf, &listenBuf, &clipBuf, &tmpBuf }) b->setSize (2, size, false, false, true);
     clickBuf.setSize (1, size, false, false, true);
     pluginBuf.setSize (32, size, false, false, true);
+    for (auto& b : fxIn) b.setSize (2, size, false, false, true);
     trackMidi.ensureSize (4096);
     {
         const ScopedLock ml (midiLock);
@@ -941,10 +977,16 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
     bool anySolo = false;
     for (auto& t : rt) if (t->solo.load()) { anySolo = true; break; }
     std::array<float, maxOutChannels> chanPeak {};
+    for (auto& b : fxIn) b.clear (0, n);
+    bool monoReady = false;
 
+    // prima le tracce, poi gli effetti condivisi (che ricevono le mandate)
+    for (int pass = 0; pass < 2; ++pass)
     for (auto& trp : rt)
     {
         auto& tr = *trp;
+        if (tr.fxBus != (pass == 1)) continue;
+        monoReady = false;
         const bool isMidi = tr.midi.load();
         const int inp = tr.input.load();
         const float* srcL = (! offline && ! isMidi && in != nullptr && inp >= 0 && inp < numIn) ? in[inp] : nullptr;
@@ -995,7 +1037,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         float* l = trackBuf.getWritePointer (0);
         float* r = trackBuf.getWritePointer (1);
         const bool soloed = tr.solo.load(), muted = tr.mute.load();
-        const bool silencedBySolo = anySolo && ! soloed;
+        const bool silencedBySolo = anySolo && ! soloed && ! tr.fxBus;   // gli effetti non si zittiscono col Solo
 
         bool liveIn = false, clipsIn = false;
         if (bridge)
@@ -1033,6 +1075,11 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
                 if (mc->start + mc->length > pos && mc->start + mc->length <= pos + n)
                     for (int c = 1; c <= 16; ++c) trackMidi.addEvent (MidiMessage::allNotesOff (c), (int) jmax ((int64) 0, mc->start + mc->length - pos - 1));
             }
+        }
+        if (tr.fxBus && tr.fxSlot >= 0 && tr.fxSlot < (int) fxIn.size())
+        {
+            FloatVectorOperations::add (l, fxIn[(size_t) tr.fxSlot].getReadPointer (0), n);
+            FloatVectorOperations::add (r, fxIn[(size_t) tr.fxSlot].getReadPointer (1), n);
         }
         if (liveIn && srcL != nullptr)
         {
@@ -1082,6 +1129,16 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
             continue;
         }
 
+        // mandate agli effetti condivisi (PRE = prima del volume della traccia)
+        for (auto& sd : tr.sends)
+        {
+            if (sd.fxSlot < 0 || sd.fxSlot >= (int) fxIn.size()) continue;
+            const float g1 = sd.gain * (sd.pre ? 1.0f : tr.gain.load()), g0 = tr.firstBlock ? g1 : sd.last;
+            sd.last = g1;
+            rampAdd (fxIn[(size_t) sd.fxSlot].getWritePointer (0), l, g0, g1, n);
+            rampAdd (fxIn[(size_t) sd.fxSlot].getWritePointer (1), r, g0, g1, n);
+        }
+
         if (bridge)
         {
             // ritorno al mixer: In N -> catena -> livello ritorno -> Out N
@@ -1107,16 +1164,35 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         }
         else if (rehearsal)
         {
-            // matrice: ogni canale d'uscita riceve la traccia col suo livello (pari = sinistro, dispari = destro)
-            float pk = jmax (trackBuf.getMagnitude (0, 0, n), trackBuf.getMagnitude (1, 0, n));
+            // volume della traccia, poi una manopola per ogni uscita controllata
+            const float tg = tr.gain.load();
+            float pk = jmax (trackBuf.getMagnitude (0, 0, n), trackBuf.getMagnitude (1, 0, n)) * tg;
             tr.outLevel = jmax (pk, tr.outLevel.load() * 0.85f);
-            for (int c = 0; c < jmin (numOut, maxOutChannels); ++c)
+            if (out == nullptr)
             {
-                const float g1 = tr.send[(size_t) c].load(), g0 = tr.firstBlock ? g1 : tr.lastSend[(size_t) c];
+                // esportazione del mix: la sala diventa un mix stereo
+                master.addFrom (0, 0, trackBuf, 0, 0, n, tg);
+                master.addFrom (1, 0, trackBuf, 1, 0, n, tg);
+            }
+            for (int c = 0; c < jmin (numOut, maxOutChannels) && out != nullptr; ++c)
+            {
+                const int cm = chanMode[(size_t) c];
+                const float g1 = cm == 0 ? 0.0f : tr.send[(size_t) c].load() * tg, g0 = tr.firstBlock ? g1 : tr.lastSend[(size_t) c];
                 tr.lastSend[(size_t) c] = g1;
-                if ((g0 == 0.0f && g1 == 0.0f) || out == nullptr || out[c] == nullptr) continue;
-                rampAdd (out[c], (c & 1) ? r : l, g0, g1, n);
-                chanPeak[(size_t) c] = jmax (chanPeak[(size_t) c], pk * g1);
+                if ((g0 == 0.0f && g1 == 0.0f) || out[c] == nullptr) continue;
+                const float* src = l;
+                if (cm == 2) src = r;
+                if (cm == 3)
+                {
+                    if (! monoReady)
+                    {
+                        tmpBuf.copyFrom (0, 0, l, n, 0.5f);
+                        tmpBuf.addFrom (0, 0, r, n, 0.5f);
+                        monoReady = true;
+                    }
+                    src = tmpBuf.getReadPointer (0);
+                }
+                rampAdd (out[c], src, g0, g1, n);
             }
         }
         else
@@ -1127,7 +1203,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
             const float gl = g * std::cos (ang) * MathConstants<float>::sqrt2, gr = g * std::sin (ang) * MathConstants<float>::sqrt2;
             const float l0 = tr.firstBlock ? gl : tr.lastL, r0 = tr.firstBlock ? gr : tr.lastR;
             tr.lastL = gl; tr.lastR = gr;
-            const int o = tr.output.load();
+            const int o = project->homeMode == Mode::Studio ? tr.output.load() : -1;   // provino: tutto al master
             const bool toMaster = o < 0 || tr.toMaster.load();
             if (toMaster)
             {
@@ -1145,12 +1221,28 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         tr.firstBlock = false;
     }
 
+    if (rehearsal && out != nullptr)
+    {
+        // volume di ogni uscita e master della sala
+        for (int c = 0; c < jmin (numOut, maxOutChannels); ++c)
+        {
+            const float g1 = chanMode[(size_t) c] == 0 ? 0.0f : outGain[(size_t) c] * rehMaster;
+            const float g0 = lastOutGain[(size_t) c];
+            lastOutGain[(size_t) c] = g1;
+            if (out[c] == nullptr) continue;
+            if (std::abs (g1 - g0) < 1e-6f) FloatVectorOperations::multiply (out[c], g1, n);
+            else { const float step = (g1 - g0) / (float) n; float g = g0; for (int i = 0; i < n; ++i) { out[c][i] *= g; g += step; } }
+            chanPeak[(size_t) c] = jmax (std::abs (FloatVectorOperations::findMinimum (out[c], n)), FloatVectorOperations::findMaximum (out[c], n));
+        }
+    }
+    if (rehearsal && out == nullptr) master.applyGain (0, n, rehMaster);
+
     if (studio)
     {
-        const bool masterOn = project->masterMode == 1 || (project->masterMode == 0 && play);
+        const bool masterOn = project->homeMode != Mode::Studio || project->masterMode == 1 || (project->masterMode == 0 && play);
         master.applyGain (0, n, masterOn ? dbToGain (project->masterDb) : 0.0f);
     }
-    else master.clear (0, n);
+    else if (! (rehearsal && out == nullptr)) master.clear (0, n);
     listen.applyGain (0, n, dbToGain (project->listenDb));
     for (int c = 0; c < 2; ++c)
     {
@@ -1183,7 +1275,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     };
 
     const Mode mode = project->mode;
-    const int masterPair = (project->homeMode == Mode::Rehearsal && mode == Mode::Studio) ? project->studioListenOut : project->masterOut;
+    const int masterPair = mode == Mode::Studio ? project->studioPair() : project->masterOut;
+    const bool masterToSecond = mode == Mode::Studio && project->homeMode == Mode::Bridge && project->listenOnOtherDevice && second.isOpen();
 
     // il blocco puo essere diviso: fine del conteggio, ritorno del loop
     int done = 0;
@@ -1210,7 +1303,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 
         renderTracks (inSeg, ni, outSeg, no, len, done, pos, play, rec, false, masterBuf, listenBuf);
 
-        if (mode == Mode::Studio)
+        if (masterToSecond) second.push (masterBuf.getReadPointer (0), masterBuf.getReadPointer (1), len);
+        else if (mode == Mode::Studio)
         {
             outPair (masterPair, masterBuf.getReadPointer (0), masterBuf.getReadPointer (1), done, len);
             if (project->monitorOut >= 0 && project->monitorOut != masterPair)
@@ -1234,7 +1328,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
             const float* c0 = clickBuf.getReadPointer (0);
             const int metroPair = project->metroOut >= 0 ? project->metroOut
                                 : mode == Mode::Studio ? masterPair : mode == Mode::Bridge ? project->listenOut : 0;
-            if (mode == Mode::Bridge && project->metroOut < 0 && project->listenOnOtherDevice && second.isOpen())
+            if ((mode == Mode::Bridge || masterToSecond) && project->metroOut < 0 && project->listenOnOtherDevice && second.isOpen())
                 second.push (c0, c0, len);
             else
                 outPair (metroPair, c0, c0, done, len);

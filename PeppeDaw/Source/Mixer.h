@@ -72,8 +72,11 @@ public:
     static juce::StringArray pairNames (const juce::StringArray& outs);
     int numOutputs() const;
     void ensureMatrix (Track& t) const;
-    void setSend (int track, int pair, int side, float db);   // side: -1 coppia unita, 0 sinistro, 1 destro
-    void toggleLink (int pair);
+    void setSend (int track, int outIndex, float db);
+    void setFxSend (int track, int fxId, float db, int pre);   // pre: -1 invariato, 0 POST, 1 PRE
+    void addOutput (juce::Component* target);
+    void removeOutput (int outIndex);
+    void addEffect();
 
     AudioEngine& engine;
     Project& project;
@@ -85,6 +88,7 @@ private:
     class MasterStrip;
     class OutputView;
     class MatrixView;
+    class OutputStrip;
     void timerCallback() override;
     void buildPageTabs();
     std::vector<int> visibleTracks() const;
@@ -93,9 +97,13 @@ private:
     juce::Component holder;
     std::vector<std::unique_ptr<Strip>> strips;
     std::unique_ptr<MasterStrip> master;
+    juce::Viewport outViewport;
+    juce::Component outHolder;
+    std::vector<std::unique_ptr<OutputStrip>> outStrips;
     std::unique_ptr<OutputView> outputView;
     std::unique_ptr<MatrixView> matrixView;
     // Rehearsal Room: pagine e viste
     juce::OwnedArray<juce::TextButton> pageTabs;
-    juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" };
+    juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" },
+                     bAddOut { "+ Uscita" }, bAddFx { "+ Effetto" };
 };
