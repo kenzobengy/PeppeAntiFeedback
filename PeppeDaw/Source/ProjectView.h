@@ -6,10 +6,12 @@
 #include "Style.h"
 #include "AudioEngine.h"
 #include "Mixer.h"
+#include "AudioImporter.h"
 
 // Vista del progetto: barre di comando + timeline + mixer (quattro modi di vista)
 class ProjectView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener,
-                    private juce::ChangeListener, public MixerHost, public juce::KeyListener
+                    private juce::ChangeListener, public MixerHost, public juce::KeyListener,
+                    public juce::FileDragAndDropTarget
 {
 public:
     ProjectView (AudioEngine&, Project&);
@@ -67,6 +69,18 @@ public:
     void deleteSelectedClips();
     void clipsEdited();
     void setRubberBand (juce::Rectangle<int> r);
+    // griglia: aggancia il punto se "Blocca griglia" e acceso (Alt tenuto premuto = libero)
+    juce::int64 snapped (juce::int64 sample, const juce::ModifierKeys& mods) const;
+    void drawGrid (juce::Graphics& g, float laneX, float width, float y1, float y2) const;
+    juce::int64 clipFileLength (const Clip& c);      // durata del file della clip (per riallungarla)
+
+    // importazione di file audio (Studio)
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override { setRubberBand ({}); }
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
+    void chooseImport (int track, juce::int64 at);
+    void showNote (const juce::String& text);
 
     AudioEngine& engine;
     Project& project;
@@ -78,6 +92,7 @@ private:
     class MixerWindow;
     class EqWindow;
     class ScanJob;
+    class WorkJob;
     class RubberBand;
 
     void timerCallback() override;
@@ -129,6 +144,8 @@ private:
     juce::TextButton bCut { "Taglia" }, bCopy { "Copia" }, bPaste { "Incolla" }, bSplit { "Dividi" }, bDelClip { "Elimina" },
                      bUndo { "Annulla" }, bRedo { "Ripeti" }, bSoundcheck { "SOUNDCHECK" }, bNoSolo { "Togli tutti i Solo" },
                      bStudio { "Passa a Studio" };
+    juce::TextButton bSnap { "Blocca griglia" };
+    juce::ComboBox gridBox;
     juce::ComboBox recModeBox, soundcheckBox;
     juce::Label modeHint, banner;
 
@@ -153,6 +170,17 @@ private:
     bool wasForeground = false;
     juce::TextButton bWindows { "Finestre" };
     juce::TextButton bMore { juce::String::fromUTF8 ("Altro \xe2\x96\xbe") };
+
+    struct ImportQueue { std::vector<juce::File> files; int track = -1; juce::int64 at = 0; bool eachNew = false; };
+    void importFiles (std::vector<juce::File> files, int track, juce::int64 at);
+    void importNext (std::shared_ptr<ImportQueue> q);
+    void importAsk (std::shared_ptr<ImportQueue> q, juce::File f, AudioImporter::Info info);
+    void importRun (std::shared_ptr<ImportQueue> q, juce::File f, AudioImporter::Info info, AudioImporter::Channels mode, bool makeStereo);
+    void importPlace (std::shared_ptr<ImportQueue> q, juce::File f, AudioImporter::Info info, AudioImporter::Channels mode, bool makeStereo, AudioImporter::Result res);
+    int addImportTrack (const juce::String& name, bool stereo, float pan);
+    std::map<juce::String, juce::int64> fileLengths;
+    juce::Label note;
+    int noteTicks = 0;
 
     juce::Label countOverlay;
     juce::AudioThumbnailCache thumbCache { 64 };

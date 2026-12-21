@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(prova_m4a CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_executable(prova_m4a prova_m4a.cpp)
+target_link_libraries(prova_m4a ole32)

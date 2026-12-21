@@ -174,11 +174,13 @@ struct Project
     double bpm = 120.0;
     int sigNum = 4, sigDen = 4;
     bool metroPlay = false;
-    bool metroRec = true;
+    bool metroRec = false;       // sempre spento finche non lo accendi (i progetti salvati tengono la loro scelta)
     float metroDb = -6.0f;
     int metroOut = -1;           // -1 = sul master, altrimenti coppia d'uscita
     int countIn = 0;             // 0 nessuno, 2/4/6/8 battiti, 101/102 = 1/2 battute
     bool showBars = true;
+    bool gridSnap = false;       // Studio: blocca griglia
+    int gridDiv = 2;             // fittezza: 0 battuta, 1 = 1/2, 2 = 1/4, 3 = 1/8, 4 = 1/16
     bool loopOn = false;
     juce::int64 loopStart = 0, loopEnd = 0;
     std::vector<Marker> markers;
@@ -211,6 +213,26 @@ struct Project
     {
         // nei tempi in ottavi il battito e l'ottavo
         return sampleRate * 60.0 / bpm * (4.0 / (double) sigDen);
+    }
+    // 6/8, 9/8, 12/8: il battito della griglia vale tre ottavi
+    bool compound() const { return sigDen == 8 && sigNum > 3 && sigNum % 3 == 0; }
+    double barSamples() const { return samplesPerBeat() * sigNum; }
+    // passo della griglia in campioni (0 battuta, 1 = 1/2, 2 = 1/4 o battito, 3 = 1/8, 4 = 1/16)
+    double gridStep (int div) const
+    {
+        const double whole = samplesPerBeat() * sigDen;
+        const double beat = compound() ? whole * 3.0 / 8.0 : whole / 4.0;
+        const double s = div <= 0 ? barSamples() : div == 1 ? beat * 2.0 : div == 2 ? beat : div == 3 ? whole / 8.0 : whole / 16.0;
+        return juce::jmin (s, barSamples());
+    }
+    // linea di griglia piu vicina (la griglia riparte a ogni battuta)
+    juce::int64 nearestGrid (juce::int64 sample) const
+    {
+        const double bar = barSamples(), step = gridStep (gridDiv);
+        const double s = (double) juce::jmax ((juce::int64) 0, sample);
+        const double b = std::floor (s / bar) * bar;
+        const double lo = std::floor ((s - b) / step) * step, hi = juce::jmin (lo + step, bar);
+        return (juce::int64) std::llround (b + ((s - b) - lo < hi - (s - b) ? lo : hi));
     }
     int countInBeats() const
     {

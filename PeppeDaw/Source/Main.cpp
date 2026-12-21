@@ -55,6 +55,11 @@ public:
             if (! view && act == "new") start.showNewPanelForShots();
             if (view && (act == "out" || act == "matrix")) { project->rehearsalView = act == "out" ? 1 : 2; view->structureChanged(); }
         });
+        // PALCO_DROP="file;x;y": come trascinare un file nella finestra
+        auto drop = StringArray::fromTokens (env ("PALCO_DROP"), ";", "");
+        if (drop.size() == 3)
+            Timer::callAfterDelay (2500, [this, drop] { if (view) { StringArray f { drop[0] }; if (view->isInterestedInFileDrag (f)) view->filesDropped (f, drop[1].getIntValue(), drop[2].getIntValue()); } });
+        if (out.isEmpty()) return;        // senza foto resta aperto (prove con mouse e tastiera simulati)
         Timer::callAfterDelay (3200, [this, out, act] {
             Component* c = getTopLevelComponent();
             if (act.startsWith ("eq"))

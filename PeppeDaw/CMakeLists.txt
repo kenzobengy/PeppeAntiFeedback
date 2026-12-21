@@ -34,7 +34,7 @@ target_sources(PalcoDawLite PRIVATE
     Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp
     Source/Exporter.cpp Source/AlsWriter.cpp Source/Templates.cpp Source/EqEditor.cpp
-    Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp
+    Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
     ${SHINE_SOURCES})
 
 set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
@@ -44,6 +44,7 @@ target_compile_definitions(PalcoDawLite PRIVATE
     JUCE_APPLICATION_NAME_STRING="PalcoDaw Lite"
     JUCE_APPLICATION_VERSION_STRING="${DAW_VERSION_NUM}"
     DAW_VERSION_TEXT="V${DAW_VERSION_NUM}"
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LV2=0 JUCE_PLUGINHOST_LADSPA=0)
 
 if(WIN32 AND DEFINED ASIO_SDK_DIR AND EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h")

@@ -82,6 +82,14 @@ jobs:
           if [ -n "$ASIO_DIR" ]; then EXTRA="-DASIO_SDK_DIR=$ASIO_DIR"; fi
           cmake -S PeppeDaw -B build -A ${{ matrix.arch }} $EXTRA
           cmake --build build --config Release --parallel 4
+      - name: Prova lettura M4A
+        if: matrix.arch == 'x64'
+        shell: bash
+        continue-on-error: true
+        run: |
+          cmake -S PeppeDaw/tools -B provam4a -A x64 > /dev/null
+          cmake --build provam4a --config Release > /dev/null
+          ./provam4a/Release/prova_m4a.exe PeppeDaw/tools/prova.m4a
       - name: Installer
         shell: bash
         run: |

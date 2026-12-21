@@ -280,6 +280,8 @@ bool Project::saveTo (const File& target, bool backup) const
     o->setProperty ("metro_out", metroOut);
     o->setProperty ("conteggio", countIn);
     o->setProperty ("battute", showBars);
+    o->setProperty ("griglia_blocca", gridSnap);
+    o->setProperty ("griglia_passo", gridDiv);
     o->setProperty ("loop", loopOn);
     o->setProperty ("loop_inizio", (int64) loopStart);
     o->setProperty ("loop_fine", (int64) loopEnd);
@@ -383,6 +385,8 @@ bool Project::load (const File& f, Project& out)
     p.metroOut = (int) v.getProperty ("metro_out", -1);
     p.countIn = (int) v.getProperty ("conteggio", 0);
     p.showBars = (bool) v.getProperty ("battute", true);
+    p.gridSnap = (bool) v.getProperty ("griglia_blocca", false);
+    p.gridDiv = jlimit (0, 4, (int) v.getProperty ("griglia_passo", 2));
     p.loopOn = (bool) v.getProperty ("loop", false);
     p.loopStart = (int64) v.getProperty ("loop_inizio", 0);
     p.loopEnd = (int64) v.getProperty ("loop_fine", 0);
