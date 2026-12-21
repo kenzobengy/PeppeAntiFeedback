@@ -77,6 +77,7 @@ public:
     void addOutput (juce::Component* target);
     void removeOutput (int outIndex);
     void toggleOutputLink (int outIndex);
+    void renameOutput (int outIndex);
     void moveOutput (int outIndex, int newFirst);
     bool canJoin (int outIndex) const;
     bool anyMissingOutput() const;

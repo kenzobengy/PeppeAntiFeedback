@@ -1,4 +1,5 @@
 #include "PluginHost.h"
+#include "Diag.h"
 
 using namespace juce;
 
@@ -183,11 +184,28 @@ std::unique_ptr<AudioProcessor> PluginHost::create (const String& id, const Stri
     mono.inputBuses.add (AudioChannelSet::mono());     mono.outputBuses.add (AudioChannelSet::mono());
     stereo.inputBuses.add (AudioChannelSet::stereo()); stereo.outputBuses.add (AudioChannelSet::stereo());
     instr.outputBuses.add (AudioChannelSet::stereo());
+    // layout con il numero di bus che il plugin ha già (molti strumenti, es. Kontakt,
+    // non permettono di togliere bus): bus principali stereo, tutti gli altri spenti
+    auto mainOnly = [&p] (bool withInput, const AudioChannelSet& set)
+    {
+        auto l = p->getBusesLayout();
+        for (int i = 0; i < l.inputBuses.size(); ++i)
+            l.inputBuses.getReference (i) = (i == 0 && withInput) ? set : AudioChannelSet::disabled();
+        for (int i = 0; i < l.outputBuses.size(); ++i)
+            l.outputBuses.getReference (i) = i == 0 ? set : AudioChannelSet::disabled();
+        return p->setBusesLayout (l);
+    };
     if (d.isInstrument)
     {
-        if (! p->setBusesLayout (instr)) p->setBusesLayout (stereo);
+        if (! p->setBusesLayout (instr) && ! mainOnly (false, AudioChannelSet::stereo())
+            && ! mainOnly (true, AudioChannelSet::stereo()))
+            p->setBusesLayout (stereo);
     }
-    else if (! p->setBusesLayout (stereo)) p->setBusesLayout (mono);
+    else if (! p->setBusesLayout (stereo) && ! mainOnly (true, AudioChannelSet::stereo())
+             && ! p->setBusesLayout (mono))
+        mainOnly (true, AudioChannelSet::mono());
+    Diag::log ("Plugin " + d.name + ": ingressi " + String (p->getTotalNumInputChannels())
+               + ", uscite " + String (p->getTotalNumOutputChannels()));
     p->setRateAndBufferSizeDetails (sr, block);
     p->prepareToPlay (sr, block);
     if (state.isNotEmpty())

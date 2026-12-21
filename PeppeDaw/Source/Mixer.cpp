@@ -186,7 +186,8 @@ void MixerPanel::toggleOutputLink (int oi)
     if (o.stereo)
     {
         // apertura: due uscite singole con lo stesso volume, le manopole restano uguali
-        const OutputDef right { o.first + 1, false, o.volDb };
+        const OutputDef right { o.first + 1, false, o.volDb, o.name.isNotEmpty() ? o.name + " R" : String() };
+        if (o.name.isNotEmpty()) o.name += " L";
         o.stereo = false;
         project.outputs.insert (project.outputs.begin() + oi + 1, right);
         engine.updateTrackFlags();
@@ -246,6 +247,23 @@ void MixerPanel::moveOutput (int oi, int newFirst)
     engine.updateTrackFlags();
     host.markDirty();
     refresh();
+}
+
+void MixerPanel::renameOutput (int oi)
+{
+    if (oi < 0 || oi >= (int) project.outputs.size()) return;
+    auto& o = project.outputs[(size_t) oi];
+    auto* aw = new AlertWindow ("Rinomina uscita", "Nome dell'uscita " + String (o.stereo ? "Out " + String (o.first + 1) + "-" + String (o.first + 2) : "Out " + String (o.first + 1))
+                                + " (es. Cuffia batteria). Vuoto = nome normale:", MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", o.name);
+    aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, oi] (int r) {
+        if (r != 1 || oi >= (int) project.outputs.size()) return;
+        project.outputs[(size_t) oi].name = aw->getTextEditorContents ("n").trim();
+        host.markDirty();
+        refresh();
+    }), true);
 }
 
 void MixerPanel::removeOutput (int oi)
@@ -636,7 +654,14 @@ public:
         addAndMakeVisible (fader);
 
         // Rehearsal: una manopola per ogni coppia d'uscita (due se la coppia e sbloccata)
-        if (mode == Mode::Rehearsal) buildSends();
+        if (mode == Mode::Rehearsal)
+        {
+            knobView.setViewedComponent (&knobHolder, false);
+            knobView.setScrollBarsShown (true, false);
+            knobView.setScrollBarThickness (8);
+            addAndMakeVisible (knobView);
+            buildSends();
+        }
 
         auto setupBtn = [this] (TextButton& b, Colour c, std::function<void (bool)> f) {
             b.setClickingTogglesState (true);
@@ -680,13 +705,13 @@ public:
             s->setTooltip ("Livello verso questa uscita. Shift o due dita: fine. Doppio clic: 0 dB.");
             s->onValueChange = [this, s, oi] { mixer.setSend (index, oi, (float) s->getValue()); };
             s->setColour (Slider::rotarySliderFillColourId, col::orange);
-            addAndMakeVisible (s);
+            knobHolder.addAndMakeVisible (s);
             auto* l = sendLabels.add (new Label());
             l->setText (p.outputName (p.outputs[(size_t) oi]), dontSendNotification);
             l->setFont (FontOptions (11.0f, Font::bold));
             l->setJustificationType (Justification::centred);
             l->setColour (Label::textColourId, col::orange);
-            addAndMakeVisible (l);
+            knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 0, oi });
         }
         // mandate agli effetti condivisi (le tracce effetto non ne hanno)
@@ -701,13 +726,13 @@ public:
             s->setTooltip ("Mandata all'effetto condiviso");
             s->setColour (Slider::rotarySliderFillColourId, col::violet);
             s->onValueChange = [this, s, id] { mixer.setFxSend (index, id, (float) s->getValue(), -1); };
-            addAndMakeVisible (s);
+            knobHolder.addAndMakeVisible (s);
             auto* l = sendLabels.add (new Label());
             l->setText (ft.name, dontSendNotification);
             l->setFont (FontOptions (11.0f, Font::bold));
             l->setJustificationType (Justification::centred);
             l->setColour (Label::textColourId, col::violet);
-            addAndMakeVisible (l);
+            knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 1, id });
             auto* b = preBtns.add (new TextButton ("PRE"));
             b->setTooltip ("PRE: la mandata non cambia col volume della traccia. POST: segue il volume.");
@@ -719,7 +744,7 @@ public:
                 sync();
             };
             b->setWantsKeyboardFocus (false);
-            addAndMakeVisible (b);
+            knobHolder.addAndMakeVisible (b);
             preFx.push_back (id);
         }
     }
@@ -835,6 +860,14 @@ public:
         g.setColour (track().fx ? col::violet : track().midi ? col::green : col::accent);
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
         drawMeter (g, meterArea, level);
+        if (! clipArea.isEmpty())
+        {
+            g.setColour (clipOn ? col::red : col::bg);
+            g.fillRoundedRectangle (clipArea.toFloat(), 3.0f);
+            g.setColour (clipOn ? Colours::white : col::dim.withAlpha (0.6f));
+            g.setFont (FontOptions (10.0f, Font::bold));
+            g.drawText ("CLIP", clipArea, Justification::centred);
+        }
         if (track().midi)
         {
             g.setColour (midiBlink > 0 ? col::green : col::bg);
@@ -847,12 +880,21 @@ public:
         if (midiAct != lastMidi) { lastMidi = midiAct; midiBlink = 4; repaint (ledArea); }
         else if (midiBlink > 0 && --midiBlink == 0) repaint (ledArea);
         if (std::abs (l - level) > 0.005f) { level = l; repaint (meterArea); }
+        const bool c = mixer.engine.getClip (index);
+        if (c != clipOn) { clipOn = c; repaint (clipArea); }
+    }
+
+    // la spia CLIP resta accesa: si spegne cliccandola
+    void mouseDown (const MouseEvent& e) override
+    {
+        if (clipArea.contains (e.getPosition())) { mixer.engine.resetClip (index); clipOn = false; repaint (clipArea); }
     }
 
     void resized() override
     {
         const Mode mode = mixer.project.mode;
         auto r = getLocalBounds().reduced (8, 6);
+        const bool small = getHeight() < 640;          // schermo piccolo (es. tablet 10")
         auto nr = r.removeFromTop (24);
         ledArea = track().midi ? nr.removeFromRight (12).withSizeKeepingCentre (10, 10) : Rectangle<int>();
         nameBtn.setBounds (nr);
@@ -865,23 +907,19 @@ public:
         }
         else input.setBounds (r.removeFromTop (28).reduced (0, 2));
         r.removeFromTop (2);
-        chain->setBounds (r.removeFromTop (14 + 5 * 30 + 14));
+        chain->setBounds (r.removeFromTop (small ? 14 + 5 * 22 + 14 : 14 + 5 * 30 + 14));
         if (track().midi) midiOut.setBounds (r.removeFromTop (26).reduced (0, 2));
         if (output.isVisible()) output.setBounds (r.removeFromTop (28).reduced (0, 2));
         if (mode == Mode::Studio && toMaster.isVisible()) toMaster.setBounds (r.removeFromTop (22));
         r.removeFromTop (4);
 
+        // pulsanti M S R IN: sempre in fondo, sempre visibili
         auto bottomBtns = r.removeFromBottom (mode == Mode::Bridge ? 30 : 60);
         if (mode == Mode::Bridge)
         {
             mute.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 3).reduced (2));
             solo.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2).reduced (2));
             arm.setBounds (bottomBtns.reduced (2));
-            retLabel.setBounds (r.removeFromTop (14));
-            auto kr = r.removeFromTop (jmin (130, jmax (90, r.getHeight() / 2)));
-            lock.setBounds (kr.removeFromBottom (22).reduced (14, 0));
-            ret.setBounds (kr);
-            r.removeFromTop (4);
         }
         else
         {
@@ -894,23 +932,46 @@ public:
                 mon.setBounds (bottomBtns.reduced (2));
             }
         }
+        r.removeFromBottom (2);
+        // spia CLIP dell'ingresso (solo tracce audio)
+        clipArea = (! track().midi && ! track().fx) ? r.removeFromBottom (16).reduced (14, 1) : Rectangle<int>();
+        r.removeFromBottom (2);
+
+        const int minFader = small ? 100 : 140;       // il fader si accorcia fino a qui, poi scorrono le manopole
+        if (mode == Mode::Bridge)
+        {
+            retLabel.setBounds (r.removeFromTop (14));
+            const int kh = jlimit (60, 130, jmin (r.getHeight() / 2, r.getHeight() - minFader));
+            auto kr = r.removeFromTop (kh);
+            lock.setBounds (kr.removeFromBottom (22).reduced (14, 0));
+            ret.setBounds (kr);
+            r.removeFromTop (4);
+        }
         if (mode == Mode::Studio)
         {
-            auto panArea = r.removeFromTop (50);
+            auto panArea = r.removeFromTop (small ? 42 : 50);
             panLabel.setBounds (panArea.removeFromBottom (14));
             pan.setBounds (panArea);
         }
         if (mode == Mode::Rehearsal)
         {
             // griglia di manopole: due per riga (uscite in arancione, effetti in viola)
-            const int cols = 2, kh = 86;
-            const int kw = r.getWidth() / cols;
             const int rowsN = (sends.size() + 1) / 2;
-            auto kr = r.removeFromTop (rowsN * kh);
+            const int room = jmax (0, r.getHeight() - minFader - 4);
+            int kh = 86;
+            if (rowsN * kh > room) kh = 68;            // manopole piu piccole
+            const int need = rowsN * kh;
+            const int shown = jmin (need, jmax (kh, room));
+            const bool scroll = need > shown;
+            knobView.setBounds (r.removeFromTop (shown));
+            const int w = knobView.getWidth() - (scroll ? 8 : 0);
+            knobHolder.setSize (w, need);
+            const int cols = 2;
+            const int kw = w / cols;
             int pb = 0;
             for (int i = 0; i < sends.size(); ++i)
             {
-                const int cx = kr.getX() + (i % cols) * kw, cy = kr.getY() + (i / cols) * kh;
+                const int cx = (i % cols) * kw, cy = (i / cols) * kh;
                 sendLabels[i]->setBounds (cx, cy, kw, 13);
                 if (sendMap[(size_t) i].first == 1 && pb < preBtns.size())
                 {
@@ -939,6 +1000,8 @@ private:
     FineSlider ret;
     TextButton lock { "Blocca" };
     Slider pan, fader;
+    Viewport knobView;
+    Component knobHolder;
     OwnedArray<FineSlider> sends;
     OwnedArray<Label> sendLabels;
     std::vector<std::pair<int, int>> sendMap;   // (0 = uscita, indice) oppure (1 = effetto, id)
@@ -947,6 +1010,8 @@ private:
     Label fxLabel;
     Rectangle<int> meterArea, ledArea;
     float level = 0.0f;
+    bool clipOn = false;
+    Rectangle<int> clipArea;
     int lastMidi = 0, midiBlink = 0;
 
 public:
@@ -1141,6 +1206,7 @@ public:
         kind.setColour (Label::textColourId, col::dim);
         menu.onClick = [this] {
             PopupMenu pm;
+            pm.addItem (2, "Rinomina...");
             pm.addItem (1, "Togli questa uscita");
             PopupMenu mv;
             const auto& od = mixer.project.outputs[(size_t) index];
@@ -1161,10 +1227,11 @@ public:
             pm.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu), [this] (int r) {
                 auto& mx = mixer; const int i = index;
                 if (r == 1) MessageManager::callAsync ([&mx, i] { mx.removeOutput (i); });
+                if (r == 2) MessageManager::callAsync ([&mx, i] { mx.renameOutput (i); });
                 if (r >= 100) MessageManager::callAsync ([&mx, i, r] { mx.moveOutput (i, r - 100); });
             });
         };
-        menu.setTooltip ("Clic per togliere l'uscita");
+        menu.setTooltip ("Clic: rinomina, sposta o togli l'uscita");
         // lucchetto: coppia unita (chiuso) o canali separati (aperto)
         const int nDev = mixer.numOutputs();
         missing = o.first + (o.stereo ? 1 : 0) >= nDev;
@@ -1223,7 +1290,7 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (6, 8);
+        auto r = getLocalBounds().reduced (6, getHeight() < 640 ? 4 : 8);
         auto nr = r.removeFromTop (24);
         menu.setBounds (nr);
         name.setBounds (nr);
@@ -1458,22 +1525,23 @@ public:
     {
         const Mode mode = mixer.project.mode;
         auto r = getLocalBounds().reduced (8, 6);
+        const int lh = getHeight() < 640 ? 13 : 16, ch = getHeight() < 640 ? 24 : 28;
         title.setBounds (r.removeFromTop (24));
-        lOut.setBounds (r.removeFromTop (16));
-        out.setBounds (r.removeFromTop (28).reduced (0, 2));
+        lOut.setBounds (r.removeFromTop (lh));
+        out.setBounds (r.removeFromTop (ch).reduced (0, 2));
         if (lMon.isVisible())
         {
-            lMon.setBounds (r.removeFromTop (16));
-            mon.setBounds (r.removeFromTop (28).reduced (0, 2));
-            lMode.setBounds (r.removeFromTop (16));
-            masterMode.setBounds (r.removeFromTop (28).reduced (0, 2));
+            lMon.setBounds (r.removeFromTop (lh));
+            mon.setBounds (r.removeFromTop (ch).reduced (0, 2));
+            lMode.setBounds (r.removeFromTop (lh));
+            masterMode.setBounds (r.removeFromTop (ch).reduced (0, 2));
         }
-        lMetro.setBounds (r.removeFromTop (16));
-        metro.setBounds (r.removeFromTop (28).reduced (0, 2));
-        lMetroVol.setBounds (r.removeFromTop (16));
+        lMetro.setBounds (r.removeFromTop (lh));
+        metro.setBounds (r.removeFromTop (ch).reduced (0, 2));
+        lMetroVol.setBounds (r.removeFromTop (lh));
         metroVol.setBounds (r.removeFromTop (26));
-        if (mode != Mode::Bridge) silence.setBounds (r.removeFromTop (40));
-        r.removeFromTop (8);
+        if (mode != Mode::Bridge) silence.setBounds (r.removeFromTop (getHeight() < 640 ? 30 : 40));
+        r.removeFromTop (getHeight() < 640 ? 4 : 8);
         meterArea = r.removeFromRight (22).withTrimmedBottom (24);
         fader.setBounds (r);
     }
@@ -1694,8 +1762,8 @@ void MixerPanel::resized()
     viewport.setBounds (r);
     if (outputView) outputView->setBounds (r);
     if (matrixView) matrixView->setBounds (r);
-    int h = jmax (200, viewport.getMaximumVisibleHeight());
-    if (project.mode == Mode::Rehearsal) for (auto& st : strips) h = jmax (h, st->heightNeeded());
+    // le strisce occupano tutta l'altezza; sotto il minimo si scorre in verticale
+    int h = jmax (420, viewport.getMaximumVisibleHeight());
     const int w = 170;
     holder.setSize ((int) strips.size() * w, h);
     for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);

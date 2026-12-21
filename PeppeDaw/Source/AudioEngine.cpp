@@ -202,6 +202,13 @@ void AudioEngine::syncChains()
         }
 }
 
+static void nameSpot (Chain& c, int track, int slot, const String& name)
+{
+    auto* buf = Diag::spotName (track * 4 + slot);
+    String ("traccia " + String (track + 1) + ", slot " + String (slot + 1) + ": " + name).copyToUTF8 (buf, 95);
+    c.spot[(size_t) slot] = buf;
+}
+
 bool AudioEngine::loadSlot (int track, int slot, String& error)
 {
     if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
@@ -215,6 +222,7 @@ bool AudioEngine::loadSlot (int track, int slot, String& error)
         chains[(size_t) track]->slot[(size_t) slot] = std::move (inst);
         chains[(size_t) track]->bypass[(size_t) slot] = ps.bypass;
         chains[(size_t) track]->mix[(size_t) slot] = ps.bypass ? 0.0f : 1.0f;
+        nameSpot (*chains[(size_t) track], track, slot, chains[(size_t) track]->slot[(size_t) slot]->getName());
     }
     Diag::debug ("Plugin caricato: " + ps.activeName() + " (traccia " + String (track + 1) + ", slot " + String (slot + 1) + ")");
     return true;
@@ -240,6 +248,7 @@ bool AudioEngine::setPlugin (int track, int slot, const PluginSlot& s, String& e
         chains[(size_t) track]->slot[(size_t) slot] = std::move (inst);
         chains[(size_t) track]->bypass[(size_t) slot] = false;
         chains[(size_t) track]->mix[(size_t) slot] = 1.0f;
+        nameSpot (*chains[(size_t) track], track, slot, chains[(size_t) track]->slot[(size_t) slot]->getName());
     }
     Diag::log ("Plugin inserito: " + s.activeName() + " (traccia " + String (track + 1) + ", slot " + String (slot + 1) + ")");
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
@@ -264,6 +273,7 @@ void AudioEngine::movePlugin (int track, int from, int to)
         const SpinLock::ScopedLockType sl (c.lock);
         std::swap (c.slot[(size_t) from], c.slot[(size_t) to]);
         std::swap (c.mix[(size_t) from], c.mix[(size_t) to]);
+        std::swap (c.spot[(size_t) from], c.spot[(size_t) to]);
         const bool b = c.bypass[(size_t) from];
         c.bypass[(size_t) from] = c.bypass[(size_t) to].load();
         c.bypass[(size_t) to] = b;
@@ -623,6 +633,28 @@ StringArray AudioEngine::getOutputNames() const
     return out;
 }
 
+bool AudioEngine::getClip (int track) const
+{
+    const ScopedLock sl (lock);
+    return track >= 0 && track < (int) rt.size() && rt[(size_t) track]->clip.load();
+}
+
+void AudioEngine::resetClip (int track)
+{
+    const ScopedLock sl (lock);
+    if (track >= 0 && track < (int) rt.size()) rt[(size_t) track]->clip = false;
+}
+
+int AudioEngine::copyRecPeaks (int track, int from, std::vector<float>& dst) const
+{
+    const ScopedLock sl (lock);
+    if (track < 0 || track >= (int) rt.size()) return 0;
+    auto& tr = *rt[(size_t) track];
+    const int n = jmin (tr.recPeakCount.load(), (int) tr.recPeaks.size());
+    for (int i = jmax (0, from); i < n; ++i) dst.push_back (tr.recPeaks[(size_t) i]);
+    return n;
+}
+
 float AudioEngine::getInputLevel (int track) const
 {
     const ScopedLock sl (lock);
@@ -669,7 +701,7 @@ bool AudioEngine::record()
 {
     if (project == nullptr || ! rateMatches() || recording || isCounting()) return false;
     WavAudioFormat wav;
-    struct NewRec { int track; std::unique_ptr<AudioFormatWriter::ThreadedWriter> w, wfx; String file, fxFile; bool midi; };
+    struct NewRec { int track; std::unique_ptr<AudioFormatWriter::ThreadedWriter> w, wfx; String file, fxFile; bool midi; std::vector<float> peaks; };
     std::vector<NewRec> recs;
     project->audioFolder().createDirectory();
     const int take = ++project->takeCounter;
@@ -716,6 +748,8 @@ bool AudioEngine::record()
             if (! clean) { r.w = std::move (r.wfx); r.file = r.fxFile; r.fxFile = {}; }
         }
         if (r.w == nullptr) continue;
+        // spazio per l'anteprima: fino a 3 ore di registrazione
+        r.peaks.assign ((size_t) (project->sampleRate * 3 * 3600 / peakStep), 0.0f);
         recs.push_back (std::move (r));
     }
     if (recs.empty()) return false;
@@ -741,6 +775,9 @@ bool AudioEngine::record()
             {
                 tr.writer = std::move (r.w);
                 tr.writerFx = std::move (r.wfx);
+                tr.recPeaks.swap (r.peaks);
+                tr.recPeakCount = 0;
+                tr.accPeak = 0.0f; tr.accN = 0;
             }
         }
         clickEnv = 0.0f;
@@ -867,7 +904,7 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
     const int size = jmax (4096, curBlock * 2);
     for (auto* b : { &trackBuf, &masterBuf, &listenBuf, &clipBuf, &tmpBuf, &dryBuf }) b->setSize (2, size, false, false, true);
     clickBuf.setSize (1, size, false, false, true);
-    pluginBuf.setSize (32, size, false, false, true);
+    pluginBuf.setSize (128, size, false, false, true);
     for (auto& b : fxIn) b.setSize (2, size, false, false, true);
     trackMidi.ensureSize (4096);
     {
@@ -977,7 +1014,9 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         if (mx == 0.0f && target == 0.0f) continue;
         const bool fading = mx != target;
         if (fading) { dryBuf.copyFrom (0, 0, l, n); dryBuf.copyFrom (1, 0, r, n); }
-        const int chs = jlimit (1, pluginBuf.getNumChannels(), jmax (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()));
+        const int need = jmax (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels());
+        if (need > pluginBuf.getNumChannels()) continue;   // plugin con troppi canali: meglio muto che un crash
+        const int chs = jmax (1, need);
         const bool monoPlug = jmax (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()) == 1;
         if (monoPlug)
         {
@@ -991,7 +1030,9 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         AudioBuffer<float> view (pluginBuf.getArrayOfWritePointers(), chs, n);
         {
             const ScopedLock pl (p->getCallbackLock());
+            Diag::audioSpot() = ch.spot[(size_t) s];
             if (! p->isSuspended()) p->processBlock (view, midi);
+            Diag::audioSpot() = nullptr;
         }
         FloatVectorOperations::copy (l, pluginBuf.getReadPointer (0), n);
         FloatVectorOperations::copy (r, pluginBuf.getReadPointer (chs > 1 ? 1 : 0), n);
@@ -1050,6 +1091,12 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         {
             auto rng = FloatVectorOperations::findMinAndMax (srcL, n);
             peak = jmax (std::abs (rng.getStart()), std::abs (rng.getEnd()));
+            if (srcR != srcL)
+            {
+                auto r2 = FloatVectorOperations::findMinAndMax (srcR, n);
+                peak = jmax (peak, std::abs (r2.getStart()), std::abs (r2.getEnd()));
+            }
+            if (peak >= 0.999f) tr.clip = true;
         }
 
         // MIDI in arrivo per questa traccia
@@ -1081,6 +1128,27 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         {
             const float* d[2] = { srcL, srcR };
             tr.writer->write (d, n);
+        }
+        // anteprima: un picco ogni peakStep campioni (spazio gia riservato, niente allocazioni qui)
+        if (rec && srcL != nullptr && tr.writer != nullptr && ! tr.recPeaks.empty())
+        {
+            int i = 0;
+            while (i < n)
+            {
+                const int take = jmin (n - i, peakStep - tr.accN);
+                auto a = FloatVectorOperations::findMinAndMax (srcL + i, take);
+                float pk = jmax (std::abs (a.getStart()), std::abs (a.getEnd()));
+                if (srcR != srcL) { auto b = FloatVectorOperations::findMinAndMax (srcR + i, take); pk = jmax (pk, std::abs (b.getStart()), std::abs (b.getEnd())); }
+                tr.accPeak = jmax (tr.accPeak, pk);
+                tr.accN += take;
+                i += take;
+                if (tr.accN >= peakStep)
+                {
+                    const int c = tr.recPeakCount.load();
+                    if (c < (int) tr.recPeaks.size()) { tr.recPeaks[(size_t) c] = tr.accPeak; tr.recPeakCount = c + 1; }
+                    tr.accPeak = 0.0f; tr.accN = 0;
+                }
+            }
         }
         if (rec && (tr.writer != nullptr || tr.recordingMidi)) tr.recorded += n;
 

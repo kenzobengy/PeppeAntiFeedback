@@ -20,6 +20,8 @@ jobs:
         run: echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION)" >> $GITHUB_ENV
       - name: Scarica JUCE
         run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Correggi JUCE
+        run: python3 PeppeDaw/tools/correggi_juce.py JUCE
       - name: Compila
         run: |
           cmake -S PeppeDaw -B build -DCMAKE_BUILD_TYPE=Release
@@ -63,6 +65,9 @@ jobs:
       - name: Scarica JUCE
         shell: bash
         run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Correggi JUCE
+        shell: bash
+        run: python PeppeDaw/tools/correggi_juce.py JUCE
       - name: ASIO SDK
         shell: bash
         continue-on-error: true

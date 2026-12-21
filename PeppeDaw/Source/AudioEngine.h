@@ -18,6 +18,7 @@ struct Chain
     std::atomic<int> eqPos { 0 };
     std::atomic<bool> allNotesOff { false };
     juce::SpinLock lock;
+    std::array<const char*, 4> spot { nullptr, nullptr, nullptr, nullptr };   // nome per la diagnostica
 };
 
 // Seconda scheda per il riascolto silenzioso (es. la scheda interna del computer)
@@ -103,6 +104,11 @@ public:
     juce::StringArray getInputNames() const;
     juce::StringArray getOutputNames() const;
     float getInputLevel (int track) const;
+    bool getClip (int track) const;
+    void resetClip (int track);
+    static constexpr int peakStep = 512;
+    // copia i picchi registrati dalla posizione 'from'; restituisce quanti ce ne sono in tutto
+    int copyRecPeaks (int track, int from, std::vector<float>& dst) const;
     float getOutputLevel (int track) const;
     float getChannelLevel (int ch) const { return ch >= 0 && ch < maxOutChannels ? chanLevel[(size_t) ch].load() : 0.0f; }
     float getMasterLevel (int ch) const { return masterLevel[ch & 1].load(); }
@@ -167,6 +173,12 @@ private:
         std::atomic<float> gain { 1.0f }, pan { 0.0f }, ret { 1.0f };
         std::array<std::atomic<float>, maxOutChannels> send {};
         std::atomic<float> level { 0.0f }, outLevel { 0.0f };
+        std::atomic<bool> clip { false };        // ingresso arrivato a 0 dB (resta acceso finche lo spegni)
+        // anteprima della registrazione: un picco ogni 'peakStep' campioni
+        std::vector<float> recPeaks;
+        std::atomic<int> recPeakCount { 0 };
+        float accPeak = 0.0f;
+        int accN = 0;
         std::atomic<int> midiActivity { 0 };
         float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
         std::array<float, maxOutChannels> lastSend {};

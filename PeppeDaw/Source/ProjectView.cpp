@@ -288,7 +288,24 @@ public:
         resized();
     }
 
-    void setLevel (float l) { if (std::abs (l - level) > 0.01f) { level = l; repaint (0, 0, headerW, getHeight()); } }
+    void setLevel (float l)
+    {
+        if (std::abs (l - level) > 0.01f) { level = l; repaint (0, 0, headerW, getHeight()); }
+        const bool c = view.engine.getClip (index);
+        if (c != clipOn) { clipOn = c; repaint (clipArea); }
+        // anteprima della registrazione: aggiunge i picchi nuovi
+        if (view.engine.isRecording() && track().arm && ! track().midi)
+        {
+            const int before = (int) recPeaks.size();
+            const int total = view.engine.copyRecPeaks (index, before, recPeaks);
+            if (total < before) { recPeaks.clear(); view.engine.copyRecPeaks (index, 0, recPeaks); }
+            if ((int) recPeaks.size() != before) repaint (headerW, 0, getWidth() - headerW, getHeight());
+        }
+        else if (! view.engine.isRecording() && ! recPeaks.empty()) recPeaks.clear();
+    }
+    std::vector<float> recPeaks;
+    bool clipOn = false;
+    Rectangle<int> clipArea;
 
     void resized() override
     {
@@ -305,7 +322,10 @@ public:
         name.setBounds (top);
         h.removeFromTop (6);
         auto bottom = h.removeFromTop (30);
-        meterArea = bottom.removeFromRight (50).reduced (0, 8);
+        auto mr = bottom.removeFromRight (64);
+        clipArea = mr.removeFromRight (12).reduced (0, 8);
+        mr.removeFromRight (2);
+        meterArea = mr.reduced (0, 8);
         bottom.removeFromRight (4);
         if (mon.isVisible()) { mon.setBounds (bottom.removeFromRight (40)); bottom.removeFromRight (4); }
         if (track().midi) { midiCh.setBounds (bottom.removeFromRight (64)); bottom.removeFromRight (4); }
@@ -334,6 +354,11 @@ public:
         const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
         g.setColour (db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
         g.fillRect (meterArea.withWidth ((int) (meterArea.getWidth() * frac)));
+        if (! track().midi && ! track().fx)
+        {
+            g.setColour (clipOn ? col::red : col::bg);
+            g.fillRect (clipArea);
+        }
 
         auto lane = getLocalBounds().withTrimmedLeft (headerW);
         g.setColour (col::lane);
@@ -418,8 +443,29 @@ public:
         if (view.engine.isRecording() && track().arm && (track().input >= 0 || track().midi))
         {
             const float x1 = lx + view.xFor (view.engine.getRecordStart()), x2 = lx + view.xFor (view.engine.getPosition());
-            g.setColour (col::red.withAlpha (0.35f));
-            g.fillRoundedRectangle (Rectangle<float> (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f), 4.0f);
+            const Rectangle<float> box (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f);
+            g.setColour (col::red.withAlpha (0.25f));
+            g.fillRoundedRectangle (box, 4.0f);
+            if (! recPeaks.empty())
+            {
+                // forma d'onda dal vivo; in rosso i punti arrivati a 0 dB
+                const float mid = box.getCentreY(), half = box.getHeight() * 0.5f - 2.0f;
+                const double spp = (double) AudioEngine::peakStep;
+                const auto start = view.engine.getRecordStart();
+                const int px0 = jmax ((int) x1, headerW), px1 = jmin ((int) x2, getWidth());
+                for (int x = px0; x < px1; ++x)
+                {
+                    const auto sa = view.sampleFor ((float) (x - lx)) - start, sb = view.sampleFor ((float) (x + 1 - lx)) - start;
+                    int ia = (int) (sa / spp), ib = jmax (ia + 1, (int) (sb / spp));
+                    ia = jmax (0, ia); ib = jmin ((int) recPeaks.size(), ib);
+                    if (ia >= ib) continue;
+                    float pk = 0.0f;
+                    for (int i = ia; i < ib; ++i) pk = jmax (pk, recPeaks[(size_t) i]);
+                    const float h = jmax (0.5f, jmin (1.0f, pk) * half);
+                    g.setColour (pk >= 0.999f ? col::red : Colours::white.withAlpha (0.8f));
+                    g.fillRect ((float) x, mid - h, 1.0f, h * 2.0f);
+                }
+            }
         }
         if (view.selStart >= 0 && view.selEnd > view.selStart)
         {
@@ -447,6 +493,7 @@ public:
     {
         view.selTrack = index;
         drag = DragNone;
+        if (clipArea.expanded (6).contains (e.getPosition())) { view.engine.resetClip (index); clipOn = false; repaint (clipArea); return; }
         if (e.x < headerW) { view.repaint(); return; }
         const int ci = clipAt (e.x);
         auto& p = view.project;
@@ -581,10 +628,14 @@ public:
             naturalH = jmax (60, ed->getHeight());
             size.addItem ("Dimensione: automatica", 1);
             size.addItem ("Dimensione: 100%", 2);
-            size.addItem ("Dimensione: 50% (se resta spazio vuoto)", 3);
+            size.addItem ("Ritaglia sulla grafica (se resta spazio colorato)", 3);
             size.addItem ("Dimensione: 200% (se e troppo piccola)", 4);
-            size.setTooltip ("Se la grafica del plugin occupa solo una parte della finestra, prova 50%. La scelta si ricorda per questo plugin.");
-            size.setSelectedId (jlimit (1, 4, settings.getIntValue ("finestra_" + key, 1)), dontSendNotification);
+           #if JUCE_MAC
+            size.addItem ("Scala Retina (se la grafica e a meta)", 5);
+           #endif
+            size.setTooltip (String::fromUTF8 ("Se la grafica del plugin \xc3\xa8 piccola o resta uno spazio colorato, prova le altre voci: si torna indietro quando vuoi. La scelta si ricorda per questo plugin."));
+            size.setSelectedId (jlimit (1, 5, settings.getIntValue ("finestra_" + key, 1)), dontSendNotification);
+            if (size.getSelectedId() == 0) size.setSelectedId (1, dontSendNotification);
             size.onChange = [this] { settings.setValue ("finestra_" + key, size.getSelectedId()); settings.saveIfNeeded(); apply(); };
             size.setWantsKeyboardFocus (false);
             addAndMakeVisible (size);
@@ -596,6 +647,15 @@ public:
         void apply()
         {
             const int id = size.getSelectedId();
+            // scala mandata al plugin: solo con "Scala Retina", altrimenti decide macOS
+            const float sc = id == 5 ? 2.0f : 1.0f;
+            if (sc != lastScale)
+            {
+                lastScale = sc;
+                ed->setScaleFactor (sc);
+                naturalW = jmax (100, ed->getWidth());
+                naturalH = jmax (60, ed->getHeight());
+            }
             float f = 1.0f;
             if (id == 3) f = 0.5f;
             if (id == 4) f = 2.0f;
@@ -606,13 +666,13 @@ public:
         }
         void resized() override
         {
-            size.setBounds (getLocalBounds().removeFromTop (barH).reduced (2).removeFromLeft (300));
+            size.setBounds (getLocalBounds().removeFromTop (barH).reduced (2).removeFromLeft (jmin (getWidth() - 4, 330)));
             ed->setTopLeftPosition (0, barH);
         }
         void childBoundsChanged (Component* c) override
         {
             // il plugin cambia grandezza da solo (es. pulsante zoom): la finestra lo segue
-            if (c == ed && size.getSelectedId() <= 2)
+            if (c == ed && (size.getSelectedId() <= 2 || size.getSelectedId() == 5))
             {
                 naturalW = ed->getWidth();
                 naturalH = ed->getHeight();
@@ -625,6 +685,7 @@ public:
         PropertiesFile& settings;
         ComboBox size;
         int naturalW = 400, naturalH = 300;
+        float lastScale = 1.0f;
     };
 
     PluginWindow (ProjectView& o, AudioProcessor& p, int t, int s, const String& title)
@@ -633,10 +694,6 @@ public:
         setUsingNativeTitleBar (true);
         AudioProcessorEditor* ed = p.hasEditor() ? p.createEditorIfNeeded() : nullptr;
         if (ed == nullptr) ed = new GenericAudioProcessorEditor (p);
-       #if JUCE_MAC
-        // Mac: i VST3 ricevono la scala 1 (macOS gestisce da solo il Retina)
-        if (PluginHost::formatOf (o.project.tracks[(size_t) t].plugins[(size_t) s].activeId()) == "VST3") ed->setScaleFactor (1.0f);
-       #endif
         String key = o.project.tracks[(size_t) t].plugins[(size_t) s].activeName();
         PluginDescription d;
         if (PluginHost::describe (o.project.tracks[(size_t) t].plugins[(size_t) s].activeId(), d)) key = d.pluginFormatName + "_" + d.name;
@@ -685,7 +742,7 @@ public:
 class ProjectView::EqWindow : public DocumentWindow
 {
 public:
-    EqWindow (ProjectView& o, int t) : DocumentWindow ("EQ - " + o.project.tracks[(size_t) t].name, col::panel, DocumentWindow::closeButton),
+    EqWindow (ProjectView& o, int t) : DocumentWindow (o.project.tracks[(size_t) t].name + String::fromUTF8 (" \xc2\xb7 EQ"), col::panel, DocumentWindow::closeButton),
                                        owner (o), track (t)
     {
         setUsingNativeTitleBar (true);
@@ -697,13 +754,16 @@ public:
         setContentOwned (ed, true);
         addKeyListener (&owner);
         centreAroundComponent (&o, getWidth(), getHeight());
+        setTopLeftPosition (getX() + 30 * (t % 6), getY() + 30 * (t % 6));
         setVisible (true);
+        toFront (true);
     }
     ~EqWindow() override { removeKeyListener (&owner); }
     void closeButtonPressed() override
     {
         auto sp = Component::SafePointer<ProjectView> (&owner);
-        MessageManager::callAsync ([sp] { if (sp != nullptr) sp->eqWindow.reset(); });
+        auto* self = this;
+        MessageManager::callAsync ([sp, self] { if (sp != nullptr) sp->closeEqWindow (self); });
     }
     ProjectView& owner;
     int track;
@@ -916,6 +976,24 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bAddTrack.onClick = [this] { addTrackMenu(); };
     bDelTrack.onClick = [this] { deleteSelectedTrack(); };
     bAddMarker.onClick = [this] { addMarker(); };
+    bWindows.setTooltip ("Finestre dei plugin e degli EQ aperte: portale davanti o chiudile");
+    bWindows.onClick = [this] { windowsMenu(); };
+    bMore.setTooltip ("Altri comandi (sullo schermo piccolo non c'e posto per tutti)");
+    bMore.onClick = [this] {
+        PopupMenu m;
+        m.addItem (1, "Raccogli tutto", bCollect.isEnabled());
+        m.addItem (2, "Cartella del progetto");
+        if (project.mode != Mode::Studio) m.addItem (3, "Modelli...", bTemplates.isEnabled());
+        m.addItem (4, "Info");
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bMore), [this] (int r) {
+            if (r == 1 && bCollect.onClick) bCollect.onClick();
+            if (r == 2 && bFolder.onClick) bFolder.onClick();
+            if (r == 3) templatesMenu();
+            if (r == 4 && bInfo.onClick) bInfo.onClick();
+        });
+    };
+    addChildComponent (bMore);
+    addAndMakeVisible (bWindows);
 
     addAndMakeVisible (timelineArea);
     ruler = std::make_unique<Ruler> (*this);
@@ -956,7 +1034,7 @@ ProjectView::~ProjectView()
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
     engine.setSoundcheck (false);
     if (project.dirty) engine.backupProject();
-    eqWindow.reset();
+    eqWindows.clear();
     pluginWindows.clear();
     mixerWindow.reset();
     for (auto& t : thumbs) t.second->removeChangeListener (this);
@@ -1031,6 +1109,7 @@ void ProjectView::applyTempoFields()
 
 void ProjectView::modelChanged()
 {
+    updateWindowTitles();
     for (auto& r : rows) r->sync();
     mixer->syncFromModel();
     repaint();
@@ -1280,7 +1359,7 @@ void ProjectView::switchStudio()
             if (r == 0)
             {
                 pluginWindows.clear();
-                eqWindow.reset();
+                eqWindows.clear();
                 auto snap = JSON::parse (project.liveSnapshot);
                 if (auto* arr = snap.getArray())
                     for (int i = 0; i < arr->size() && i < (int) project.tracks.size(); ++i)
@@ -1355,7 +1434,7 @@ void ProjectView::trackMenu (int track, Component* target)
             engine.stop();
             closePluginEditors (track);
             closePluginEditors (to);
-            eqWindow.reset();
+            eqWindows.clear();
             std::swap (project.tracks[(size_t) track], project.tracks[(size_t) to]);
             engine.moveTrackChain (track, to);
             engine.rebuild();
@@ -1428,7 +1507,7 @@ void ProjectView::deleteSelectedTrack()
         if (r != 1 || idx >= (int) project.tracks.size()) return;
         engine.stop();
         pluginWindows.clear();
-        eqWindow.reset();
+        eqWindows.clear();
         if (project.tracks[(size_t) idx].fx)
         {
             const int id = project.tracks[(size_t) idx].fxId;
@@ -1590,8 +1669,10 @@ void ProjectView::openPluginEditor (int track, int slot)
     if (p == nullptr) return;
     for (auto* w : pluginWindows)
         if (w->proc == p) { w->toFront (true); return; }
-    auto title = project.tracks[(size_t) track].name + " - " + String (slot + 1) + ": " + project.tracks[(size_t) track].plugins[(size_t) slot].activeName();
-    pluginWindows.add (new PluginWindow (*this, *p, track, slot, title));
+    auto title = project.tracks[(size_t) track].name + String::fromUTF8 (" \xc2\xb7 ") + project.tracks[(size_t) track].plugins[(size_t) slot].activeName();
+    auto* w = pluginWindows.add (new PluginWindow (*this, *p, track, slot, title));
+    w->toFront (true);
+    keepWindowsOnTop();
 }
 
 void ProjectView::closePluginEditors (int track)
@@ -1609,8 +1690,47 @@ void ProjectView::closePluginWindow (PluginWindow* w)
 void ProjectView::openEqEditor (int track)
 {
     if (track < 0 || track >= (int) project.tracks.size()) return;
-    eqWindow.reset();
-    eqWindow = std::make_unique<EqWindow> (*this, track);
+    for (auto* w : eqWindows) if (w->track == track) { w->toFront (true); return; }
+    eqWindows.add (new EqWindow (*this, track));
+    keepWindowsOnTop();
+}
+
+void ProjectView::closeEqWindow (EqWindow* w) { eqWindows.removeObject (w); }
+
+// finestre di plugin ed EQ sopra PalcoDaw, ma non sopra gli altri programmi
+void ProjectView::keepWindowsOnTop()
+{
+    const bool fg = Process::isForegroundProcess();
+    wasForeground = fg;
+    for (auto* w : pluginWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
+    for (auto* w : eqWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
+}
+
+void ProjectView::updateWindowTitles()
+{
+    for (auto* w : pluginWindows)
+        if (w->track < (int) project.tracks.size())
+            w->setName (project.tracks[(size_t) w->track].name + String::fromUTF8 (" \xc2\xb7 ") + project.tracks[(size_t) w->track].plugins[(size_t) w->slot].activeName());
+    for (auto* w : eqWindows)
+        if (w->track < (int) project.tracks.size()) w->setName (project.tracks[(size_t) w->track].name + String::fromUTF8 (" \xc2\xb7 EQ"));
+}
+
+void ProjectView::windowsMenu()
+{
+    const int n = pluginWindows.size() + eqWindows.size();
+    PopupMenu m;
+    m.addSectionHeader ("Finestre aperte: " + String (n));
+    for (auto* w : pluginWindows) m.addItem (1000 + pluginWindows.indexOf (w), w->getName());
+    for (auto* w : eqWindows) m.addItem (2000 + eqWindows.indexOf (w), w->getName());
+    m.addSeparator();
+    m.addItem (1, "Porta davanti tutte", n > 0);
+    m.addItem (2, "Chiudi tutte", n > 0);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bWindows), [this] (int r) {
+        if (r == 1) { for (auto* w : pluginWindows) w->toFront (false); for (auto* w : eqWindows) w->toFront (false); }
+        if (r == 2) { pluginWindows.clear(); eqWindows.clear(); }
+        if (r >= 2000 && r - 2000 < eqWindows.size()) eqWindows[r - 2000]->toFront (true);
+        else if (r >= 1000 && r - 1000 < pluginWindows.size()) pluginWindows[r - 1000]->toFront (true);
+    });
 }
 
 void ProjectView::scanPlugins()
@@ -1693,7 +1813,7 @@ void ProjectView::templatesMenu()
         m.addSubMenu (files[i].getFileNameWithoutExtension(), sub);
     }
     if (files.isEmpty()) m.addItem (-1, "Nessun modello salvato", false);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bTemplates), [this, files] (int r) {
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (bTemplates.isVisible() ? (Component*) &bTemplates : (Component*) &bMore), [this, files] (int r) {
         if (r == 1)
         {
             auto* aw = new AlertWindow ("Nuovo modello", "Nome del modello (es. Serata piano bar):", MessageBoxIconType::NoIcon, this);
@@ -1720,7 +1840,7 @@ void ProjectView::templatesMenu()
         }
         closePluginEditors (-1);
         pluginWindows.clear();
-        eqWindow.reset();
+        eqWindows.clear();
         String rep;
         const auto w = what == 1 ? Templates::What::All : what == 2 ? Templates::What::Volumes : Templates::What::PluginsEq;
         const int before = (int) project.tracks.size();
@@ -1953,6 +2073,7 @@ void ProjectView::timerCallback()
         autosaveTicks = 0;
         engine.backupProject();
     }
+    if (Process::isForegroundProcess() != wasForeground) keepWindowsOnTop();
     // indicatore CPU, due volte al secondo
     if (++cpuTicks >= 15)
     {
@@ -2009,66 +2130,63 @@ void ProjectView::layoutContent (Rectangle<int> area)
 void ProjectView::resized()
 {
     auto r = getLocalBounds();
-    auto top = r.removeFromTop (206).reduced (10, 6);
+    // schermi piccoli (tablet): righe piu basse e pulsanti meno usati nel menu "Altro"
+    const bool compact = getHeight() < 860;
+    const bool narrow = getWidth() < 1250;
+    const int h1 = compact ? 36 : 44, h2 = compact ? 40 : 48, h3 = compact ? 36 : 44, h4 = compact ? 34 : 40, gap = compact ? 2 : 4;
+    auto top = r.removeFromTop (h1 + h2 + h3 + h4 + 3 * gap + 12).reduced (10, 6);
 
-    auto row1 = top.removeFromTop (44);
-    for (auto* b : { &bHome, &bSave, &bSaveAs, &bCollect, &bFolder, &bAudio, &bPlugins, &bExport })
-        b->setBounds (row1.removeFromLeft (b == &bSaveAs || b == &bCollect ? 124 : 82).reduced (2));
-    if (bTemplates.isVisible()) bTemplates.setBounds (row1.removeFromLeft (86).reduced (2));
-    bInfo.setBounds (row1.removeFromLeft (60).reduced (2));
-    cpuBtn.setBounds (row1.removeFromRight (150).reduced (2, 6));
-    row1.removeFromLeft (10);
+    // mette i pulsanti di una riga; se non c'e spazio li stringe tutti in proporzione
+    struct Item { Component* c; int w; int dy; };
+    auto place = [] (Rectangle<int>& row, std::initializer_list<Item> items, int reserve = 0)
+    {
+        int total = 0;
+        for (auto& it : items) if (it.c->isVisible()) total += it.w;
+        const float k = total > 0 ? jmin (1.0f, (float) (row.getWidth() - reserve) / (float) total) : 1.0f;
+        for (auto& it : items)
+            if (it.c->isVisible()) it.c->setBounds (row.removeFromLeft (roundToInt (it.w * k)).reduced (2, it.dy));
+    };
+
+    for (auto* b : { &bCollect, &bFolder, &bInfo }) b->setVisible (! narrow);
+    if (narrow) bTemplates.setVisible (false);
+    else bTemplates.setVisible (project.mode != Mode::Studio);
+    bMore.setVisible (narrow);
+
+    auto row1 = top.removeFromTop (h1);
+    cpuBtn.setBounds (row1.removeFromRight (narrow ? 110 : 150).reduced (2, 6));
+    place (row1, { { &bHome, 82, 0 }, { &bSave, 82, 0 }, { &bSaveAs, 124, 0 }, { &bCollect, 124, 0 }, { &bFolder, 82, 0 },
+                   { &bAudio, 82, 0 }, { &bPlugins, 82, 0 }, { &bExport, 82, 0 }, { &bTemplates, 86, 0 }, { &bInfo, 60, 0 },
+                   { &bMore, 82, 0 } }, 260);
+    row1.removeFromLeft (8);
     nameLabel.setBounds (row1.removeFromLeft (jmin (460, row1.getWidth() / 2)));
     status.setBounds (row1);
 
-    top.removeFromTop (4);
-    auto row2 = top.removeFromTop (48);
-    bStart.setBounds (row2.removeFromLeft (48).reduced (2));
-    bPlay.setBounds (row2.removeFromLeft (76).reduced (2));
-    bStop.setBounds (row2.removeFromLeft (76).reduced (2));
-    bRec.setBounds (row2.removeFromLeft (76).reduced (2));
-    bLoop.setBounds (row2.removeFromLeft (66).reduced (2));
-    bLoopMenu.setBounds (row2.removeFromLeft (30).reduced (2));
-    row2.removeFromLeft (4);
-    timeLabel.setBounds (row2.removeFromLeft (150).reduced (2));
-    row2.removeFromLeft (6);
-    lBpm.setBounds (row2.removeFromLeft (34));
-    bpmEd.setBounds (row2.removeFromLeft (60).reduced (2, 6));
-    lSig.setBounds (row2.removeFromLeft (44));
-    sigEd.setBounds (row2.removeFromLeft (58).reduced (2, 6));
-    row2.removeFromLeft (6);
-    bClick.setBounds (row2.removeFromLeft (96).reduced (2));
-    bClickRec.setBounds (row2.removeFromLeft (106).reduced (2));
-    countBox.setBounds (row2.removeFromLeft (150).reduced (2, 6));
-    bBars.setBounds (row2.removeFromLeft (76).reduced (2));
+    top.removeFromTop (gap);
+    auto row2 = top.removeFromTop (h2);
+    place (row2, { { &bStart, 48, 0 }, { &bPlay, 76, 0 }, { &bStop, 76, 0 }, { &bRec, 76, 0 }, { &bLoop, 66, 0 }, { &bLoopMenu, 30, 0 },
+                   { &timeLabel, 150, 0 }, { &lBpm, 34, 0 }, { &bpmEd, 60, 6 }, { &lSig, 44, 0 }, { &sigEd, 58, 6 },
+                   { &bClick, 96, 0 }, { &bClickRec, 106, 0 }, { &countBox, 150, 6 }, { &bBars, 76, 0 } });
 
-    top.removeFromTop (4);
-    auto row3 = top.removeFromTop (44);
-    const int vws[4] = { 110, 95, 115, 150 };
-    for (int i = 0; i < 4; ++i) bViews[i].setBounds (row3.removeFromLeft (vws[i]).reduced (2));
-    row3.removeFromLeft (10);
-    bAddMarker.setBounds (row3.removeFromLeft (96).reduced (2));
-    bAddTrack.setBounds (row3.removeFromLeft (96).reduced (2));
-    bDelTrack.setBounds (row3.removeFromLeft (130).reduced (2));
-    bZoomIn.setBounds (row3.removeFromRight (76).reduced (2));
-    bZoomOut.setBounds (row3.removeFromRight (76).reduced (2));
+    top.removeFromTop (gap);
+    auto row3 = top.removeFromTop (h3);
+    bZoomIn.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
+    bZoomOut.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
+    place (row3, { { &bViews[0], 110, 0 }, { &bViews[1], 95, 0 }, { &bViews[2], 115, 0 }, { &bViews[3], 150, 0 },
+                   { &bAddMarker, 96, 0 }, { &bAddTrack, 96, 0 }, { &bDelTrack, 130, 0 }, { &bWindows, 100, 0 } }, 8);
 
-    top.removeFromTop (4);
-    auto row4 = top.removeFromTop (40);
-    if (bStudio.isVisible()) { bStudio.setBounds (row4.removeFromLeft (200).reduced (2)); row4.removeFromLeft (8); }
+    top.removeFromTop (gap);
+    auto row4 = top.removeFromTop (h4);
     if (project.mode == Mode::Studio)
-        for (auto* b : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo }) b->setBounds (row4.removeFromLeft (80).reduced (2));
-    else bDelClip.setBounds (row4.removeFromLeft (90).reduced (2));
-    row4.removeFromLeft (8);
-    if (project.mode == Mode::Bridge)
-    {
-        bSoundcheck.setBounds (row4.removeFromLeft (130).reduced (2));
-        soundcheckBox.setBounds (row4.removeFromLeft (270).reduced (2, 5));
-        recModeBox.setBounds (row4.removeFromLeft (250).reduced (2, 5));
-    }
-    bNoSolo.setBounds (row4.removeFromLeft (150).reduced (2));
+        place (row4, { { &bStudio, 200, 0 }, { &bCut, 80, 0 }, { &bCopy, 80, 0 }, { &bPaste, 80, 0 }, { &bSplit, 80, 0 },
+                       { &bDelClip, 80, 0 }, { &bUndo, 80, 0 }, { &bRedo, 80, 0 }, { &bNoSolo, 150, 0 } }, 160);
+    else if (project.mode == Mode::Bridge)
+        place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bSoundcheck, 130, 0 }, { &soundcheckBox, 270, 5 },
+                       { &recModeBox, 250, 5 }, { &bNoSolo, 150, 0 } }, 0);
+    else
+        place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bNoSolo, 150, 0 } }, 160);
     row4.removeFromLeft (8);
     modeHint.setBounds (row4);
+    modeHint.setVisible (row4.getWidth() > 150);
 
     if (banner.isVisible()) banner.setBounds (r.removeFromTop (32));
     layoutContent (r);

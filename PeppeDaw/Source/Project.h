@@ -85,6 +85,7 @@ struct OutputDef
     int first = 0;               // primo canale (indice tra le uscite attive)
     bool stereo = true;          // true = coppia first, first+1
     float volDb = 0.0f;
+    juce::String name;           // nome dato dall'utente (es. "Cuffia batteria"), vuoto = "Out 1-2"
 };
 
 // mandata da una traccia a un effetto condiviso
@@ -194,6 +195,7 @@ struct Project
     bool isLinked (int pair) const { return pair < 0 || pair >= (int) pairUnlinked.size() || ! pairUnlinked[(size_t) pair]; }
     juce::String outputName (const OutputDef& o) const
     {
+        if (o.name.isNotEmpty()) return o.name;
         return o.stereo ? "Out " + juce::String (o.first + 1) + "-" + juce::String (o.first + 2) : "Out " + juce::String (o.first + 1);
     }
     bool channelUsed (int ch) const

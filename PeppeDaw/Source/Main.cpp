@@ -41,6 +41,12 @@ public:
     {
         auto env = [] (const char* n) { auto* v = getenv (n); return v != nullptr ? String (v) : String(); };
         auto open = env ("PALCO_OPEN"), out = env ("PALCO_SHOT"), viewS = env ("PALCO_VIEW"), act = env ("PALCO_ACTION");
+        auto size = env ("PALCO_SIZE");
+        if (size.contains ("x"))
+            Timer::callAfterDelay (300, [this, size] {
+                if (auto* tl = getTopLevelComponent()) tl->setSize (size.upToFirstOccurrenceOf ("x", false, false).getIntValue(),
+                                                                    size.fromFirstOccurrenceOf ("x", false, false).getIntValue());
+            });
         Timer::callAfterDelay (800, [this, open] { if (open.isNotEmpty()) openFile (File (open)); });
         Timer::callAfterDelay (1800, [this, viewS, act] {
             if (view && viewS.isNotEmpty()) view->setViewMode (viewS.getIntValue());
@@ -53,7 +59,7 @@ public:
             Component* c = getTopLevelComponent();
             if (act.startsWith ("eq"))
                 for (int i = 0; i < Desktop::getInstance().getNumComponents(); ++i)
-                    if (Desktop::getInstance().getComponent (i)->getName().startsWith ("EQ")) c = Desktop::getInstance().getComponent (i);
+                    if (Desktop::getInstance().getComponent (i)->getName().endsWith ("EQ")) c = Desktop::getInstance().getComponent (i);
             auto img = c->createComponentSnapshot (c->getLocalBounds());
             File f (out);
             f.deleteFile();

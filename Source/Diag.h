@@ -1,5 +1,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include <atomic>
+#include <cstdio>
 
 // Diagnostica: registro sempre acceso (ultime 5 sessioni), modalita debug, rapporto per l'assistenza.
 // Si usa solo dal thread dei messaggi o da thread normali, mai dal thread audio.
@@ -16,6 +18,24 @@ namespace Diag
     };
 
     inline State& state() { static State s; return s; }
+
+    // ultimo plugin che il thread audio stava facendo lavorare (per capire chi causa un crash)
+    inline std::atomic<const char*>& audioSpot() { static std::atomic<const char*> p { nullptr }; return p; }
+    inline char* spotName (int i) { static char names[256][96] {}; return names[i & 255]; }
+
+    // se il programma si chiude male scrive nel registro dove e successo
+    inline void crashHandler (void*)
+    {
+        auto& s = state();
+        juce::String t = "\n*** CHIUSURA IMPROVVISA ***\n";
+        if (auto* spot = audioSpot().load()) t << "Plugin al lavoro in quel momento: " << spot << "\n";
+        t << juce::SystemStats::getStackBacktrace() << "\n";
+        if (auto* f = fopen (s.current.getFullPathName().toRawUTF8(), "a"))
+        {
+            fputs (t.toRawUTF8(), f);
+            fclose (f);
+        }
+    }
 
     inline juce::File folder() { return state().folder; }
     inline bool previousSessionCrashed() { return state().previousCrashed; }
@@ -66,6 +86,7 @@ namespace Diag
              + "  core: " + juce::String (juce::SystemStats::getNumCpus())
              + "  memoria: " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
         if (s.previousCrashed) error ("La sessione precedente non si e chiusa correttamente");
+        juce::SystemStats::setApplicationCrashHandler (crashHandler);
     }
 
     // da chiamare alla chiusura normale

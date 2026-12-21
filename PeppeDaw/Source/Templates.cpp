@@ -36,6 +36,7 @@ bool Templates::save (AudioEngine& engine, Project& p, const String& name, Strin
         oo->setProperty ("primo", od.first);
         oo->setProperty ("stereo", od.stereo);
         oo->setProperty ("volume_db", od.volDb);
+        oo->setProperty ("nome", od.name);
         outs.add (var (oo));
     }
     o->setProperty ("uscite", outs);
@@ -142,7 +143,7 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
             p.outputs.clear();
             for (auto& od : *outs)
                 p.outputs.push_back ({ jmax (0, (int) od.getProperty ("primo", 0)), (bool) od.getProperty ("stereo", true),
-                                       jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)) });
+                                       jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)), od.getProperty ("nome", "").toString() });
         }
         for (auto& t : p.tracks) if (t.fx) p.nextFxId = jmax (p.nextFxId, t.fxId + 1);
     }

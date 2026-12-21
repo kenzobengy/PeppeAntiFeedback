@@ -145,7 +145,14 @@ private:
     std::unique_ptr<juce::StretchableLayoutResizerBar> splitBar;
     std::unique_ptr<MixerWindow> mixerWindow;
     juce::OwnedArray<PluginWindow> pluginWindows;
-    std::unique_ptr<EqWindow> eqWindow;
+    juce::OwnedArray<EqWindow> eqWindows;
+    void closeEqWindow (EqWindow* w);
+    void windowsMenu();
+    void keepWindowsOnTop();
+    void updateWindowTitles();
+    bool wasForeground = false;
+    juce::TextButton bWindows { "Finestre" };
+    juce::TextButton bMore { juce::String::fromUTF8 ("Altro \xe2\x96\xbe") };
 
     juce::Label countOverlay;
     juce::AudioThumbnailCache thumbCache { 64 };
