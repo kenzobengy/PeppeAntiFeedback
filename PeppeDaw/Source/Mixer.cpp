@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "PluginChooser.h"
 
 using namespace juce;
 
@@ -92,6 +93,161 @@ void MixerPanel::addOutput (Component* target)
     });
 }
 
+// due uscite singole vicine (pari + successiva) si possono unire in coppia
+// copia un plugin (con le sue impostazioni) o l'EQ su un'altra traccia
+void MixerPanel::copyChainItem (int fromTrack, int fromDisp, int toTrack, int toDisp)
+{
+    if (fromTrack < 0 || toTrack < 0 || fromTrack >= (int) project.tracks.size() || toTrack >= (int) project.tracks.size()) return;
+    auto& src = project.tracks[(size_t) fromTrack];
+    auto& dst = project.tracks[(size_t) toTrack];
+    auto itemOf = [] (const Track& t, int d) { const int eqPos = t.eq.position; return d == eqPos ? -1 : (d < eqPos ? d : d - 1); };
+    const int srcItem = itemOf (src, fromDisp);
+    if (srcItem < 0)
+    {
+        const int keepPos = dst.eq.position;
+        dst.eq = src.eq;
+        dst.eq.position = keepPos;
+        engine.updateTrackFlags();
+        host.markDirty();
+        refresh();
+        return;
+    }
+    auto* proc = engine.getPlugin (fromTrack, srcItem);
+    if (proc == nullptr) return;
+    int slot = itemOf (dst, toDisp);
+    if (slot < 0) slot = toDisp < 4 ? itemOf (dst, toDisp + 1) : itemOf (dst, toDisp - 1);
+    PluginSlot copy = src.plugins[(size_t) srcItem];
+    MemoryBlock mb;
+    proc->getStateInformation (mb);
+    copy.setActiveState (mb.toBase64Encoding());
+    copy.params = PluginHost::snapshotParams (*proc);
+    const bool bypass = copy.bypass;
+    auto doCopy = [this, toTrack, slot, copy, bypass] {
+        host.closePluginEditors (toTrack);
+        String err;
+        if (! engine.setPlugin (toTrack, slot, copy, err))
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Copia plugin", "Impossibile copiare il plugin:\n" + err);
+            return;
+        }
+        engine.setBypass (toTrack, slot, bypass);
+        host.markDirty();
+        refresh();
+    };
+    auto& occupied = dst.plugins[(size_t) slot];
+    if (occupied.activeId().isEmpty()) { doCopy(); return; }
+    auto* aw = new AlertWindow ("Copia plugin", "Sostituire " + occupied.activeName() + " con la copia di " + copy.activeName() + "?",
+                                MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (String::fromUTF8 ("S\xc3\xac"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([doCopy] (int r) { if (r == 1) doCopy(); }), true);
+}
+
+void MixerPanel::choosePlugin (int track, int slot)
+{
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    auto sp = Component::SafePointer<MixerPanel> (this);
+    PluginChooser::show (engine, project.tracks[(size_t) track].midi, this,
+        [sp, track, slot] (const PluginDescription& d) {
+            if (sp == nullptr || track >= (int) sp->project.tracks.size()) return;
+            PluginSlot ps;
+            ps.id = PluginHost::idFor (d);
+            ps.name = d.name;
+            sp->host.closePluginEditors (track);
+            String err;
+            if (! sp->engine.setPlugin (track, slot, ps, err))
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Plugin", "Impossibile caricare il plugin:\n" + err);
+            sp->host.markDirty();
+            sp->refresh();
+        },
+        [sp] { if (sp != nullptr) sp->host.scanPlugins(); });
+}
+
+bool MixerPanel::anyMissingOutput() const
+{
+    const int n = numOutputs();
+    for (auto& o : project.outputs) if (o.first + (o.stereo ? 1 : 0) >= n) return true;
+    return false;
+}
+
+bool MixerPanel::canJoin (int oi) const
+{
+    if (oi < 0 || oi >= (int) project.outputs.size()) return false;
+    const auto& o = project.outputs[(size_t) oi];
+    if (o.stereo || (o.first % 2) != 0) return false;
+    for (auto& o2 : project.outputs) if (! o2.stereo && o2.first == o.first + 1) return true;
+    return false;
+}
+
+void MixerPanel::toggleOutputLink (int oi)
+{
+    if (oi < 0 || oi >= (int) project.outputs.size()) return;
+    auto& o = project.outputs[(size_t) oi];
+    if (o.stereo)
+    {
+        // apertura: due uscite singole con lo stesso volume, le manopole restano uguali
+        const OutputDef right { o.first + 1, false, o.volDb };
+        o.stereo = false;
+        project.outputs.insert (project.outputs.begin() + oi + 1, right);
+        engine.updateTrackFlags();
+        host.markDirty();
+        refresh();
+        return;
+    }
+    if (! canJoin (oi)) return;
+    const int ch = o.first;
+    int other = -1;
+    for (int j = 0; j < (int) project.outputs.size(); ++j)
+        if (! project.outputs[(size_t) j].stereo && project.outputs[(size_t) j].first == ch + 1) other = j;
+    bool differ = false;
+    for (auto& t : project.tracks) if (std::abs (t.sendDb (ch) - t.sendDb (ch + 1)) > 0.05f) differ = true;
+    auto finish = [this, ch, other] (int choice) {
+        if (choice == 0) return;
+        for (auto& t : project.tracks)
+        {
+            ensureMatrix (t);
+            const float l = t.sendDb (ch), r = t.sendDb (ch + 1);
+            const float v = choice == 1 ? l : choice == 2 ? r : (l <= -99.0f || r <= -99.0f ? jmax (l, r) : (l + r) * 0.5f);
+            if ((size_t) ch + 1 < t.matrix.size()) { t.matrix[(size_t) ch] = v; t.matrix[(size_t) ch + 1] = v; }
+        }
+        for (auto& od : project.outputs) if (od.first == ch && ! od.stereo) od.stereo = true;
+        if (other >= 0 && other < (int) project.outputs.size()) project.outputs.erase (project.outputs.begin() + other);
+        engine.updateTrackFlags();
+        host.markDirty();
+        refresh();
+    };
+    if (! differ) { finish (3); return; }
+    auto* aw = new AlertWindow ("Riunisci le uscite",
+                                String::fromUTF8 ("Le due uscite hanno livelli diversi su alcune tracce.\nQuale valore tengo per la coppia?"),
+                                MessageBoxIconType::QuestionIcon, this);
+    aw->addButton ("Sinistro", 1);
+    aw->addButton ("Destro", 2);
+    aw->addButton ("Media", 3);
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create (finish), true);
+}
+
+// sposta un'uscita su altri canali della scheda, portandosi dietro le manopole di tutte le tracce
+void MixerPanel::moveOutput (int oi, int newFirst)
+{
+    if (oi < 0 || oi >= (int) project.outputs.size()) return;
+    auto& o = project.outputs[(size_t) oi];
+    const int n = o.stereo ? 2 : 1;
+    for (auto& t : project.tracks)
+    {
+        ensureMatrix (t);
+        if ((int) t.matrix.size() < newFirst + n) t.matrix.resize ((size_t) (newFirst + n), -100.0f);
+        float v[2] = { t.sendDb (o.first), t.sendDb (o.first + 1) };
+        for (int k = 0; k < n; ++k) if (o.first + k < (int) t.matrix.size()) t.matrix[(size_t) (o.first + k)] = -100.0f;
+        for (int k = 0; k < n; ++k) t.matrix[(size_t) (newFirst + k)] = v[k];
+    }
+    o.first = newFirst;
+    std::sort (project.outputs.begin(), project.outputs.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+    engine.updateTrackFlags();
+    host.markDirty();
+    refresh();
+}
+
 void MixerPanel::removeOutput (int oi)
 {
     if (oi < 0 || oi >= (int) project.outputs.size()) return;
@@ -125,10 +281,63 @@ void MixerPanel::addEffect()
 }
 
 //==============================================================================
-// Catena: EQ interno + 4 plugin, con l'ordine visibile (INGRESSO in alto, USCITA in basso)
-class MixerPanel::ChainView : public Component
+// Catena: EQ interno + 4 plugin. INGRESSO in alto, USCITA in basso.
+// Doppio clic: apre il plugin. Clic: menu. Trascinare: sposta, o copia su un'altra traccia. ON/OFF: bypass rapido.
+class MixerPanel::ChainView : public Component, public DragAndDropTarget
 {
 public:
+    // una riga della catena (plugin o EQ)
+    class Row : public Component, private Timer
+    {
+    public:
+        Row (ChainView& c, int d) : chain (c), disp (d)
+        {
+            power.setClickingTogglesState (true);
+            power.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
+            power.setWantsKeyboardFocus (false);
+            power.onClick = [this] { chain.powerClicked (disp, power.getToggleState()); };
+            addAndMakeVisible (power);
+        }
+        String text;
+        Colour fill = col::bg, ink = col::text;
+        bool showPower = false, highlight = false;
+        TextButton power { "ON" };
+
+        void paint (Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (0.5f, 1.0f);
+            g.setColour (fill);
+            g.fillRoundedRectangle (r, 4.0f);
+            if (highlight) { g.setColour (col::accent); g.drawRoundedRectangle (r, 4.0f, 2.0f); }
+            g.setColour (ink);
+            g.setFont (FontOptions (12.5f, Font::bold));
+            g.drawText (text, getLocalBounds().withTrimmedRight (showPower ? 40 : 0).reduced (6, 0), Justification::centredLeft, true);
+        }
+        void resized() override { power.setBounds (getLocalBounds().removeFromRight (38).reduced (2, 3)); power.setVisible (showPower); }
+
+        void mouseDown (const MouseEvent&) override { dragging = false; }
+        void mouseDrag (const MouseEvent& e) override
+        {
+            if (dragging || e.getDistanceFromDragStart() < 8 || chain.isEmptyAt (disp)) return;
+            dragging = true;
+            stopTimer();
+            if (auto* dc = DragAndDropContainer::findParentDragContainerFor (this))
+                dc->startDragging ("catena:" + String (chain.trackIndex()) + ":" + String (disp), this);
+        }
+        void mouseUp (const MouseEvent& e) override
+        {
+            if (dragging || e.getDistanceFromDragStart() >= 8) return;
+            if (e.getNumberOfClicks() >= 2) return;      // ci pensa il doppio clic
+            startTimer (300);                             // aspetta un eventuale secondo tocco
+        }
+        void mouseDoubleClick (const MouseEvent&) override { stopTimer(); chain.openItem (disp); }
+    private:
+        void timerCallback() override { stopTimer(); chain.rowClicked (disp, this); }
+        ChainView& chain;
+        int disp;
+        bool dragging = false;
+    };
+
     ChainView (MixerPanel& m, int idx) : mixer (m), index (idx)
     {
         chainIn.setText (String::fromUTF8 ("INGRESSO \xe2\x86\x93"), dontSendNotification);
@@ -138,35 +347,27 @@ public:
             l->setFont (FontOptions (11.0f, Font::bold));
             l->setColour (Label::textColourId, col::accent);
             l->setJustificationType (Justification::centred);
+            l->setInterceptsMouseClicks (false, false);
             addAndMakeVisible (*l);
         }
         for (int d = 0; d < 5; ++d)
         {
-            rowBtn[d].onClick = [this, d] { rowClicked (d); };
+            rows[d] = std::make_unique<Row> (*this, d);
+            addAndMakeVisible (*rows[d]);
             up[d] = std::make_unique<ArrowButton> ("su", 0.75, col::accent);
             down[d] = std::make_unique<ArrowButton> ("giu", 0.25, col::accent);
-            up[d]->setTooltip ("Sposta prima nella catena");
-            down[d]->setTooltip ("Sposta dopo nella catena");
+            up[d]->setTooltip ("Sposta prima nella catena (o trascina la riga)");
+            down[d]->setTooltip ("Sposta dopo nella catena (o trascina la riga)");
             up[d]->onClick = [this, d] { move (d, d - 1); };
             down[d]->onClick = [this, d] { move (d, d + 1); };
-            addAndMakeVisible (rowBtn[d]);
             addAndMakeVisible (*up[d]);
             addAndMakeVisible (*down[d]);
         }
-        eqPower.setClickingTogglesState (true);
-        eqPower.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
-        eqPower.setTooltip ("Accende o spegne l'EQ interno");
-        eqPower.onClick = [this] {
-            track().eq.enabled = eqPower.getToggleState();
-            mixer.engine.updateTrackFlags();
-            mixer.host.markDirty();
-            sync();
-        };
-        addAndMakeVisible (eqPower);
         sync();
     }
 
     Track& track() { return mixer.project.tracks[(size_t) index]; }
+    int trackIndex() const { return index; }
 
     // elemento visualizzato in posizione d: -1 = EQ, altrimenti indice dello slot
     int itemAt (int d)
@@ -175,6 +376,7 @@ public:
         if (d == eqPos) return -1;
         return d < eqPos ? d : d - 1;
     }
+    bool isEmptyAt (int d) { const int it = itemAt (d); return it >= 0 && track().plugins[(size_t) it].activeId().isEmpty(); }
 
     void sync()
     {
@@ -182,17 +384,18 @@ public:
         for (int d = 0; d < 5; ++d)
         {
             const int it = itemAt (d);
-            auto& b = rowBtn[d];
+            auto& row = *rows[d];
             if (it < 0)
             {
-                String txt = "EQ ";
-                txt << (t.eq.style == 0 ? "grafico" : "manopole");
-                b.setButtonText (txt);
-                b.setColour (TextButton::buttonColourId, t.eq.enabled ? col::green.withAlpha (0.35f) : col::bg);
-                b.setColour (TextButton::textColourOffId, t.eq.enabled ? col::text : col::dim);
+                row.text = String ("EQ ") + (t.eq.style == 0 ? "grafico" : "manopole");
+                row.fill = t.eq.enabled ? col::green.withAlpha (0.35f) : col::bg;
+                row.ink = t.eq.enabled ? col::text : col::dim;
+                row.showPower = true;
+                row.power.setToggleState (t.eq.enabled, dontSendNotification);
+                row.power.setButtonText (t.eq.enabled ? "ON" : "OFF");
+                row.power.setTooltip ("Accende o spegne l'EQ interno");
                 up[d]->setEnabled (d > 0);
                 down[d]->setEnabled (d < 4);
-                eqRow = d;
             }
             else
             {
@@ -206,21 +409,34 @@ public:
                     if (ps.disabled) txt << (PluginHost::formatOf (ps.id) == "AudioUnit" ? " (solo Mac)" : " (disattivato)");
                     else if (! loaded) txt << " (mancante)";
                 }
-                b.setButtonText (txt);
+                row.text = txt;
                 const bool grey = ps.disabled || (ps.activeId().isNotEmpty() && ! loaded);
-                b.setColour (TextButton::buttonColourId, ps.activeId().isEmpty() ? col::bg
-                                                         : grey ? col::panel.brighter (0.02f)
-                                                         : ps.bypass ? col::panel.brighter (0.05f) : col::accent.withAlpha (0.45f));
-                b.setColour (TextButton::textColourOffId, ps.bypass || grey ? col::dim : col::text);
+                row.fill = ps.activeId().isEmpty() ? col::bg : grey ? col::panel.brighter (0.02f)
+                         : ps.bypass ? col::panel.brighter (0.05f) : col::accent.withAlpha (0.45f);
+                row.ink = ps.bypass || grey ? col::dim : col::text;
+                row.showPower = ps.activeId().isNotEmpty() && loaded;
+                row.power.setToggleState (! ps.bypass, dontSendNotification);
+                row.power.setButtonText (ps.bypass ? "OFF" : "ON");
+                row.power.setTooltip ("Bypass rapido del plugin (con una breve dissolvenza, niente clic)");
                 up[d]->setEnabled (d > 0 && ps.activeId().isNotEmpty());
                 down[d]->setEnabled (d < 4 && ps.activeId().isNotEmpty());
             }
+            row.resized();
+            row.repaint();
             up[d]->setAlpha (up[d]->isEnabled() ? 1.0f : 0.25f);
             down[d]->setAlpha (down[d]->isEnabled() ? 1.0f : 0.25f);
         }
-        eqPower.setToggleState (t.eq.enabled, dontSendNotification);
-        eqPower.setButtonText (t.eq.enabled ? "ON" : "OFF");
         resized();
+    }
+
+    void powerClicked (int d, bool on)
+    {
+        const int it = itemAt (d);
+        if (it < 0) track().eq.enabled = on;
+        else mixer.engine.setBypass (index, it, ! on);
+        mixer.engine.updateTrackFlags();
+        mixer.host.markDirty();
+        sync();
     }
 
     void move (int from, int to)
@@ -235,75 +451,72 @@ public:
         sync();
     }
 
-    void rowClicked (int d)
+    void openItem (int d)
     {
         const int it = itemAt (d);
         if (it < 0) { mixer.host.openEqEditor (index); return; }
-        slotMenu (it, &rowBtn[d]);
+        if (track().plugins[(size_t) it].activeId().isEmpty()) { mixer.choosePlugin (index, it); return; }
+        if (mixer.engine.getPlugin (index, it) != nullptr) mixer.host.openPluginEditor (index, it);
+        else mixer.host.fixPlugins();
+    }
+
+    void rowClicked (int d, Component* target)
+    {
+        const int it = itemAt (d);
+        if (it < 0) { mixer.host.openEqEditor (index); return; }
+        slotMenu (it, target);
     }
 
     void slotMenu (int s, Component* target)
     {
         auto& ps = track().plugins[(size_t) s];
-        PopupMenu m, choose;
-        auto types = mixer.engine.plugins.known.getTypes();
-        std::sort (types.begin(), types.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
-        const bool midiTrack = track().midi;
-        int item = 0;
-        for (int pass = 0; pass < 2; ++pass)
-        {
-            // sulle tracce MIDI prima gli strumenti
-            if (pass == 1 && item > 0) choose.addSeparator();
-            for (int i = 0; i < types.size(); ++i)
-            {
-                const bool instr = types[i].isInstrument;
-                if ((pass == 0) != (midiTrack ? instr : ! instr)) continue;
-                choose.addItem (100 + i, types[i].name + "  (" + types[i].manufacturerName + ", " + types[i].pluginFormatName
-                                + (instr ? ", strumento)" : ")"));
-                ++item;
-            }
-        }
-        if (types.isEmpty()) choose.addItem (-1, "Nessun plugin trovato: usa \"Cerca plugin installati\"", false);
-        choose.addSeparator();
-        choose.addItem (2, "Cerca plugin installati...");
-
+        if (ps.activeId().isEmpty()) { mixer.choosePlugin (index, s); return; }
+        PopupMenu m;
         const bool loaded = mixer.engine.getPlugin (index, s) != nullptr;
-        if (ps.activeId().isEmpty())
-        {
-            m.addSectionHeader ("Slot " + String (s + 1) + ": scegli un plugin");
-            m.addSubMenu ("Inserisci plugin", choose);
-        }
-        else
-        {
-            m.addSectionHeader ("Slot " + String (s + 1) + ": " + ps.activeName());
-            m.addItem (3, "Apri finestra del plugin", loaded);
-            m.addItem (4, ps.bypass ? "Riattiva (togli bypass)" : "Bypass (escludi)", loaded);
-            if (ps.disabled || ! loaded) m.addItem (6, "Prova un'altra versione o scegli un sostituto...");
-            m.addSubMenu ("Sostituisci con", choose);
-            m.addItem (5, "Rimuovi plugin");
-        }
-
+        m.addSectionHeader ("Slot " + String (s + 1) + ": " + ps.activeName());
+        m.addItem (3, "Apri finestra del plugin", loaded);
+        m.addItem (4, ps.bypass ? "Riattiva (ON)" : "Bypass (OFF)", loaded);
+        if (ps.disabled || ! loaded) m.addItem (6, "Prova un'altra versione o scegli un sostituto...");
+        m.addItem (7, "Sostituisci con...");
+        m.addItem (5, "Rimuovi plugin");
         auto sp = Component::SafePointer<ChainView> (this);
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp, s, types] (int r) {
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp, s] (int r) {
             if (sp == nullptr || r == 0) return;
             auto& mx = sp->mixer;
             const int index = sp->index;
-            if (r == 2) { mx.host.scanPlugins(); return; }
-            if (r == 3) { mx.host.openPluginEditor (index, s); return; }
-            if (r == 4) { mx.engine.setBypass (index, s, ! sp->track().plugins[(size_t) s].bypass); mx.host.markDirty(); sp->sync(); return; }
-            if (r == 5) { mx.host.closePluginEditors (index); mx.engine.removePlugin (index, s); mx.host.markDirty(); sp->sync(); return; }
-            if (r == 6) { mx.host.fixPlugins(); return; }
-            if (r < 100 || r - 100 >= types.size()) return;
-            PluginSlot slot;
-            slot.id = PluginHost::idFor (types[r - 100]);
-            slot.name = types[r - 100].name;
-            mx.host.closePluginEditors (index);
-            String err;
-            if (! mx.engine.setPlugin (index, s, slot, err))
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Plugin", "Impossibile caricare il plugin:\n" + err);
-            mx.host.markDirty();
-            sp->sync();
+            if (r == 3) mx.host.openPluginEditor (index, s);
+            if (r == 4) { mx.engine.setBypass (index, s, ! sp->track().plugins[(size_t) s].bypass); mx.host.markDirty(); sp->sync(); }
+            if (r == 5) { mx.host.closePluginEditors (index); mx.engine.removePlugin (index, s); mx.host.markDirty(); sp->sync(); }
+            if (r == 6) mx.host.fixPlugins();
+            if (r == 7) mx.choosePlugin (index, s);
         });
+    }
+
+    // trascinamento: posizione di arrivo nella catena
+    int dispAtY (int y) const
+    {
+        for (int d = 0; d < 5; ++d) if (y < rows[d]->getBottom()) return d;
+        return 4;
+    }
+    bool isInterestedInDragSource (const SourceDetails& sd) override { return sd.description.toString().startsWith ("catena:"); }
+    void itemDragMove (const SourceDetails& sd) override { setHighlight (dispAtY (sd.localPosition.y)); }
+    void itemDragExit (const SourceDetails&) override { setHighlight (-1); }
+    void itemDropped (const SourceDetails& sd) override
+    {
+        setHighlight (-1);
+        auto parts = StringArray::fromTokens (sd.description.toString(), ":", "");
+        if (parts.size() < 3) return;
+        const int fromTrack = parts[1].getIntValue(), fromDisp = parts[2].getIntValue();
+        const int toDisp = dispAtY (sd.localPosition.y);
+        if (fromTrack == index)
+        {
+            // spostamento nella stessa traccia, un passo alla volta
+            int d = fromDisp;
+            while (d < toDisp) { move (d, d + 1); ++d; }
+            while (d > toDisp) { move (d, d - 1); --d; }
+            return;
+        }
+        mixer.copyChainItem (fromTrack, fromDisp, index, toDisp);
     }
 
     void paint (Graphics& g) override
@@ -317,26 +530,26 @@ public:
         auto r = getLocalBounds();
         chainIn.setBounds (r.removeFromTop (14));
         const int top = r.getY();
-        const int rowH = jmin (28, (r.getHeight() - 14) / 5);
+        const int rowH = jmin (30, (r.getHeight() - 14) / 5);
         for (int d = 0; d < 5; ++d)
         {
             auto rr = r.removeFromTop (rowH).reduced (0, 1);
-            auto arrows = rr.removeFromRight (20);
-            up[d]->setBounds (arrows.removeFromTop (arrows.getHeight() / 2).reduced (3, 1));
-            down[d]->setBounds (arrows.reduced (3, 1));
-            if (d == eqRow) eqPower.setBounds (rr.removeFromRight (38).reduced (1));
-            rowBtn[d].setBounds (rr);
+            auto arrows = rr.removeFromRight (24);
+            up[d]->setBounds (arrows.removeFromTop (arrows.getHeight() / 2).reduced (2, 0));
+            down[d]->setBounds (arrows.reduced (2, 0));
+            rows[d]->setBounds (rr);
         }
         chainLine = Rectangle<int> (0, top, 2, r.getY() - top);
         chainOut.setBounds (r.removeFromTop (14));
     }
 
 private:
+    void setHighlight (int d) { for (int k = 0; k < 5; ++k) { rows[k]->highlight = k == d; rows[k]->repaint(); } }
+
     MixerPanel& mixer;
     int index;
-    int eqRow = 0;
     Label chainIn, chainOut;
-    TextButton rowBtn[5], eqPower { "OFF" };
+    std::unique_ptr<Row> rows[5];
     std::unique_ptr<ArrowButton> up[5], down[5];
     Rectangle<int> chainLine;
 };
@@ -516,7 +729,7 @@ public:
         // altezza che serve nella Rehearsal Room (si scorre in verticale se non basta)
         const int knobRows = ((int) sendMap.size() + 1) / 2;
         const auto& t = mixer.project.tracks[(size_t) index];
-        return 6 + 24 + (t.fx ? 18 : (t.midi ? 52 : 28)) + 2 + 158 + 4 + knobRows * 86 + 4 + 170 + 60 + 8;
+        return 6 + 24 + (t.fx ? 18 : (t.midi ? 52 : 28)) + 2 + 178 + 4 + knobRows * 86 + 4 + 170 + 60 + 8;
     }
 
     void refreshLists()
@@ -652,7 +865,7 @@ public:
         }
         else input.setBounds (r.removeFromTop (28).reduced (0, 2));
         r.removeFromTop (2);
-        chain->setBounds (r.removeFromTop (14 + 5 * 26 + 14));
+        chain->setBounds (r.removeFromTop (14 + 5 * 30 + 14));
         if (track().midi) midiOut.setBounds (r.removeFromTop (26).reduced (0, 2));
         if (output.isVisible()) output.setBounds (r.removeFromTop (28).reduced (0, 2));
         if (mode == Mode::Studio && toMaster.isVisible()) toMaster.setBounds (r.removeFromTop (22));
@@ -850,6 +1063,7 @@ public:
     {
         knobs.clear(); headers.clear(); rowNames.clear();
         auto& p = mixer.project;
+        nCols = (int) p.outputs.size();   // colonne di questa costruzione (le uscite possono cambiare dopo)
         for (auto& o : p.outputs)
         {
             auto* h = headers.add (new Label());
@@ -887,13 +1101,14 @@ public:
     {
         viewport.setBounds (getLocalBounds());
         const int nameW = 150, cw = 80, rh = 70, top = 30;
-        const int nOut = (int) mixer.project.outputs.size();
+        const int nOut = nCols;
         holder.setSize (nameW + nOut * cw + 10, top + (int) rows.size() * rh + 10);
         for (int c = 0; c < headers.size(); ++c) headers[c]->setBounds (nameW + c * cw, 4, cw, 22);
         for (int r = 0; r < rowNames.size(); ++r)
         {
             rowNames[r]->setBounds (4, top + r * rh, nameW - 8, rh);
-            for (int c = 0; c < nOut; ++c) knobs[r * nOut + c]->setBounds (nameW + c * cw, top + r * rh, cw, rh - 4);
+            for (int c = 0; c < nOut; ++c)
+                if (auto* k = knobs[r * nOut + c]) k->setBounds (nameW + c * cw, top + r * rh, cw, rh - 4);
         }
     }
 
@@ -904,6 +1119,7 @@ private:
     OwnedArray<FineSlider> knobs;
     OwnedArray<Label> headers, rowNames;
     std::vector<int> rows;
+    int nCols = 0;
 };
 
 //==============================================================================
@@ -926,11 +1142,48 @@ public:
         menu.onClick = [this] {
             PopupMenu pm;
             pm.addItem (1, "Togli questa uscita");
+            PopupMenu mv;
+            const auto& od = mixer.project.outputs[(size_t) index];
+            const int nDev = mixer.numOutputs();
+            for (int c = 0; c + (od.stereo ? 1 : 0) < nDev; ++c)
+            {
+                bool freeCh = true;
+                for (int k = 0; k <= (od.stereo ? 1 : 0); ++k)
+                    for (int j = 0; j < (int) mixer.project.outputs.size(); ++j)
+                    {
+                        if (j == index) continue;
+                        auto& o2 = mixer.project.outputs[(size_t) j];
+                        if (c + k == o2.first || (o2.stereo && c + k == o2.first + 1)) freeCh = false;
+                    }
+                if (freeCh && c != od.first) mv.addItem (100 + c, od.stereo ? "Out " + String (c + 1) + "-" + String (c + 2) : "Out " + String (c + 1));
+            }
+            pm.addSubMenu ("Sposta su...", mv, mv.getNumItems() > 0);
             pm.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu), [this] (int r) {
-                if (r == 1) { auto& mx = mixer; const int i = index; MessageManager::callAsync ([&mx, i] { mx.removeOutput (i); }); }
+                auto& mx = mixer; const int i = index;
+                if (r == 1) MessageManager::callAsync ([&mx, i] { mx.removeOutput (i); });
+                if (r >= 100) MessageManager::callAsync ([&mx, i, r] { mx.moveOutput (i, r - 100); });
             });
         };
         menu.setTooltip ("Clic per togliere l'uscita");
+        // lucchetto: coppia unita (chiuso) o canali separati (aperto)
+        const int nDev = mixer.numOutputs();
+        missing = o.first + (o.stereo ? 1 : 0) >= nDev;
+        canLink = o.stereo || mixer.canJoin (oi);
+        lockBtn.locked = o.stereo;
+        lockBtn.setButtonText (o.stereo ? "unite" : "separate");
+        lockBtn.setTooltip (o.stereo ? "Apri il lucchetto: la coppia diventa due uscite singole" : "Chiudi il lucchetto: unisce questa uscita con la successiva in una coppia");
+        lockBtn.setColour (TextButton::buttonColourId, o.stereo ? col::orange.withAlpha (0.45f) : col::panel.brighter (0.08f));
+        lockBtn.onClick = [this] { auto& mx = mixer; const int i = index; MessageManager::callAsync ([&mx, i] { mx.toggleOutputLink (i); }); };
+        lockBtn.setWantsKeyboardFocus (false);
+        if (canLink) addAndMakeVisible (lockBtn);
+        if (missing)
+        {
+            kind.setText ("NON PRESENTE", dontSendNotification);
+            kind.setColour (Label::textColourId, col::red);
+            fader.setEnabled (false);
+            setAlpha (0.55f);
+            kind.setTooltip (String::fromUTF8 ("Questa uscita non c'\xc3\xa8 sulla scheda collegata: spostala con \"Sposta su...\" dal menu del nome"));
+        }
         fader.setSliderStyle (Slider::LinearVertical);
         fader.setTextBoxStyle (Slider::TextBoxBelow, false, 70, 20);
         fader.setRange (-60.0, 12.0, 0.1);
@@ -975,6 +1228,7 @@ public:
         menu.setBounds (nr);
         name.setBounds (nr);
         kind.setBounds (r.removeFromTop (16));
+        if (lockBtn.isVisible()) { lockBtn.setBounds (r.removeFromTop (26).reduced (2, 2)); r.removeFromTop (2); }
         meterArea = r.removeFromRight (18).withTrimmedBottom (22);
         fader.setBounds (r);
     }
@@ -986,6 +1240,33 @@ private:
     int index;
     Label name, kind;
     TextButton menu;
+    // pulsante con il disegno del lucchetto (chiuso = coppia unita, aperto = separate)
+    struct LockButton : public TextButton
+    {
+        bool locked = true;
+        void paintButton (Graphics& g, bool over, bool down) override
+        {
+            getLookAndFeel().drawButtonBackground (g, *this, findColour (buttonColourId), over, down);
+            auto r = getLocalBounds().toFloat().reduced (4);
+            auto icon = r.removeFromLeft (r.getHeight()).reduced (1);
+            g.setColour (col::text);
+            const float w = icon.getWidth();
+            Path shackle;
+            const float sx = icon.getX() + w * 0.25f, ex = icon.getX() + w * 0.75f, top = icon.getY(), mid = icon.getY() + w * 0.5f;
+            shackle.startNewSubPath (sx, mid);
+            shackle.lineTo (sx, top + w * 0.2f);
+            shackle.quadraticTo (sx, top, (sx + ex) * 0.5f, top);
+            shackle.quadraticTo (ex, top, ex, top + w * 0.2f);
+            shackle.lineTo (ex, locked ? mid : top + w * 0.3f);
+            if (! locked) shackle.applyTransform (AffineTransform::translation (w * 0.22f, -w * 0.08f));
+            g.strokePath (shackle, PathStrokeType (1.6f));
+            g.fillRoundedRectangle (icon.getX() + w * 0.12f, mid, w * 0.76f, icon.getBottom() - mid, 1.5f);
+            g.setFont (FontOptions (12.0f, Font::bold));
+            g.drawText (getButtonText(), r.withTrimmedLeft (3), Justification::centredLeft);
+        }
+    };
+    LockButton lockBtn;
+    bool missing = false, canLink = false;
     Slider fader;
     Rectangle<int> meterArea;
 };
@@ -1348,8 +1629,8 @@ void MixerPanel::refresh()
         bViewMatrix.setToggleState (view == 2, dontSendNotification);
         outputView->setVisible (view == 1);
         matrixView->setVisible (view == 2);
-        if (view == 1) outputView->rebuild();
-        if (view == 2) matrixView->rebuild();
+        outputView->rebuild();
+        matrixView->rebuild();
     }
     viewport.setVisible (view == 0);
     if (view == 0)

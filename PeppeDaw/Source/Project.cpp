@@ -217,9 +217,16 @@ void Project::setupTrackForMode (Track& t, int index) const
 }
 
 //==============================================================================
-bool Project::save() const
+bool Project::saveTo (const File& target, bool backup) const
 {
     auto* o = new DynamicObject();
+    o->setProperty ("senza_nome", untitled);
+    if (backup)
+    {
+        // il backup sta altrove: ricorda dove sono il progetto e le registrazioni
+        o->setProperty ("cartella_progetto", folder.getFullPathName());
+        o->setProperty ("nome_progetto", name);
+    }
     o->setProperty ("formato", "PeppeDaw");
     o->setProperty ("programma", "PalcoDaw Lite");
     o->setProperty ("versione", 3);
@@ -312,8 +319,9 @@ bool Project::save() const
     o->setProperty ("tracce", tr);
     folder.createDirectory();
     audioFolder().createDirectory();
+    target.getParentDirectory().createDirectory();
     // salvataggio sicuro: prima un file temporaneo, poi la sostituzione
-    TemporaryFile tmp (projectFile());
+    TemporaryFile tmp (target);
     if (! tmp.getFile().replaceWithText (JSON::toString (var (o)))) return false;
     return tmp.overwriteTargetFileWithTemporary();
 }
@@ -326,6 +334,12 @@ bool Project::load (const File& f, Project& out)
     Project p;
     p.folder = f.getParentDirectory();
     p.name = f.getFileNameWithoutExtension();
+    if (v.hasProperty ("cartella_progetto"))
+    {
+        p.folder = File (v.getProperty ("cartella_progetto", "").toString());
+        p.name = v.getProperty ("nome_progetto", p.name).toString();
+    }
+    p.untitled = (bool) v.getProperty ("senza_nome", false);
     // i progetti di Peppe Daw (versioni 1 e 2) si aprono in Studio
     p.mode = (Mode) jlimit (0, 2, (int) v.getProperty ("modalita", 2));
     p.homeMode = (Mode) jlimit (0, 2, (int) v.getProperty ("modalita_base", (int) p.mode));

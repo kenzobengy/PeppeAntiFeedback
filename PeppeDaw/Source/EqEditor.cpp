@@ -33,7 +33,7 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
 
     help.setColour (Label::textColourId, col::dim);
     help.setFont (FontOptions (12.0f));
-    help.setText (String::fromUTF8 ("Trascina i punti nel grafico. Doppio clic: nuovo punto. Rotella su un punto: larghezza (Q). "
+    help.setText (String::fromUTF8 ("Trascina i punti. Tocca una campana: le maniglie bianche ai lati cambiano la larghezza (Q). Doppio clic: nuovo punto. "
                                     "I valori si possono anche scrivere."), dontSendNotification);
     addAndMakeVisible (help);
 
@@ -122,9 +122,9 @@ void EqEditor::syncFields()
         r.on.setToggleState (b.on, dontSendNotification);
         r.type.setSelectedId (b.type + 1, dontSendNotification);
         r.slope.setSelectedId (jlimit (1, 4, b.slope / 12), dontSendNotification);
-        if (! r.freq.hasKeyboardFocus (false)) r.freq.setText (String ((int) std::round (b.freq)), false);
-        if (! r.gain.hasKeyboardFocus (false)) r.gain.setText (num (b.gainDb, 1), false);
-        if (! r.q.hasKeyboardFocus (false)) r.q.setText (num (b.q, 2), false);
+        r.freq.setText (String ((int) std::round (b.freq)), false);
+        r.gain.setText (num (b.gainDb, 1), false);
+        r.q.setText (num (b.q, 2), false);
         r.gain.setEnabled (b.type == 1);
         r.q.setEnabled (b.type == 1);
         r.slope.setEnabled (b.type != 1);
@@ -163,6 +163,17 @@ Point<float> EqEditor::pointFor (int i) const
 {
     auto& b = eq.bands[(size_t) i];
     return { xForFreq (b.freq), yForDb (b.type == 1 ? b.gainDb : 0.0f) };
+}
+
+// larghezza della campana in ottave <-> Q
+static float octavesFromQ (float q) { return 2.0f / std::log (2.0f) * std::asinh (1.0f / (2.0f * q)); }
+static float qFromOctaves (float oct) { return 1.0f / (2.0f * std::sinh (std::log (2.0f) * 0.5f * oct)); }
+
+Point<float> EqEditor::handleFor (int i, int side) const
+{
+    auto& b = eq.bands[(size_t) i];
+    const float half = octavesFromQ (b.q) * 0.5f;
+    return { xForFreq (b.freq * std::pow (2.0f, side * half)), yForDb (b.gainDb * 0.5f) };
 }
 
 int EqEditor::bandAt (Point<float> p) const
@@ -207,6 +218,25 @@ void EqEditor::paint (Graphics& g)
     }
     g.setColour (eq.enabled ? col::accent : col::dim);
     g.strokePath (p, PathStrokeType (2.0f));
+    // maniglie della larghezza sulla campana selezionata
+    if (eq.style == 0 && selBand >= 0 && eq.bands[(size_t) selBand].on && eq.bands[(size_t) selBand].type == 1)
+    {
+        auto& b = eq.bands[(size_t) selBand];
+        for (int side : { -1, 1 })
+        {
+            auto h = handleFor (selBand, side);
+            g.setColour (col::orange.withAlpha (0.4f));
+            g.drawLine (pointFor (selBand).x, h.y, h.x, h.y, 1.5f);
+            g.setColour (Colours::white);
+            g.fillRoundedRectangle (h.x - 6, h.y - 9, 12, 18, 3.0f);
+            g.setColour (col::orange);
+            g.drawRoundedRectangle (h.x - 6, h.y - 9, 12, 18, 3.0f, 1.5f);
+        }
+        g.setColour (col::text);
+        g.setFont (FontOptions (14.0f, Font::bold));
+        g.drawText ("Punto " + String (selBand + 1) + ":  " + String ((int) std::round (b.freq)) + " Hz   " + num (b.gainDb, 1) + " dB   Q " + num (b.q, 2),
+                    graph.reduced (40, 6).removeFromTop (20), Justification::topRight);
+    }
     if (eq.style == 0)
         for (int i = 0; i < 5; ++i)
         {
@@ -226,12 +256,35 @@ void EqEditor::paint (Graphics& g)
     }
 }
 
-void EqEditor::mouseDown (const MouseEvent& e) { dragBand = graph.contains (e.getPosition()) ? bandAt (e.position) : -1; }
+void EqEditor::mouseDown (const MouseEvent& e)
+{
+    // toccando il grafico i campi di testo si rilasciano, cosi i numeri sotto seguono sempre
+    Component::unfocusAllComponents();
+    dragHandle = 0;
+    dragBand = -1;
+    if (! graph.contains (e.getPosition())) return;
+    if (selBand >= 0 && eq.bands[(size_t) selBand].on && eq.bands[(size_t) selBand].type == 1)
+        for (int side : { -1, 1 })
+            if (handleFor (selBand, side).getDistanceFrom (e.position) < 14.0f) { dragHandle = side; dragBand = selBand; return; }
+    dragBand = bandAt (e.position);
+    selBand = dragBand;
+    syncFields();
+    repaint (graph);
+}
 
 void EqEditor::mouseDrag (const MouseEvent& e)
 {
     if (dragBand < 0) return;
     auto& b = eq.bands[(size_t) dragBand];
+    if (dragHandle != 0)
+    {
+        // maniglia: la distanza dal centro decide la larghezza (la campana resta centrata)
+        const float f = jlimit (20.0f, 20000.0f, freqForX (e.position.x));
+        const float halfOct = jmax (0.02f, std::abs (std::log2 (f / b.freq)));
+        b.q = jlimit (0.1f, 18.0f, qFromOctaves (halfOct * 2.0f));
+        changed();
+        return;
+    }
     b.freq = jlimit (20.0f, 20000.0f, freqForX (e.position.x));
     if (b.type == 1) b.gainDb = jlimit (-24.0f, 24.0f, std::round (dbForY (e.position.y) * 10.0f) / 10.0f);
     changed();
@@ -249,6 +302,7 @@ void EqEditor::mouseDoubleClick (const MouseEvent& e)
             b.gainDb = jlimit (-24.0f, 24.0f, dbForY (e.position.y));
             b.q = 1.0f;
             eq.enabled = true;
+            selBand = (int) (&b - &eq.bands[0]);
             changed();
             return;
         }
@@ -256,10 +310,12 @@ void EqEditor::mouseDoubleClick (const MouseEvent& e)
 
 void EqEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
 {
-    const int i = bandAt (e.position);
+    const int i = bandAt (e.position) >= 0 ? bandAt (e.position) : selBand;
     if (i < 0) return;
     auto& b = eq.bands[(size_t) i];
     if (b.type != 1) return;
+    Component::unfocusAllComponents();
+    selBand = i;
     b.q = jlimit (0.1f, 18.0f, b.q * (w.deltaY > 0 ? 1.12f : 1.0f / 1.12f));
     changed();
 }

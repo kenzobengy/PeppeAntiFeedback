@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Diag.h"
 
 using namespace juce;
 
@@ -177,9 +178,9 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     title.setText (String ("Peppe AntiFeedback ") + PAF_VERSION_TEXT, dontSendNotification);
     title.setFont (FontOptions (20.0f, Font::bold));
     addAndMakeVisible (title);
-    credit.setText (String::fromUTF8 ("Un'idea di Giuseppe Madonia"), dontSendNotification);
-    credit.setFont (FontOptions (12.0f, Font::italic));
-    credit.setColour (Label::textColourId, Colour (0xffff9f1c));
+    credit.setText (String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia"), dontSendNotification);
+    credit.setFont (FontOptions (11.0f));
+    credit.setColour (Label::textColourId, Colour (0xff8a93a3).withAlpha (0.7f));
     addAndMakeVisible (credit);
 
     onBtn.setClickingTogglesState (true);
@@ -261,12 +262,12 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
     testSigAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "testsignal", testSigBox);
     setupKnob (kCeiling, cp, "ceiling", "Limiter di sicurezza");
     manBtn.onClick = [this] {
-        if (proc.engine.getStatus().mode == EngineMode::CalManual) proc.engine.stopCalibration();
-        else proc.engine.startManual();
+        if (proc.engine.getStatus().mode == EngineMode::CalManual) { proc.engine.stopCalibration(); if (proc.diagStarted) Diag::log ("Calibrazione manuale fermata"); }
+        else { proc.engine.startManual(); if (proc.diagStarted) Diag::log ("Calibrazione manuale avviata"); }
     };
     autoBtn.onClick = [this] {
-        if (proc.engine.getStatus().mode == EngineMode::CalAuto) proc.engine.stopCalibration();
-        else proc.engine.startAuto();
+        if (proc.engine.getStatus().mode == EngineMode::CalAuto) { proc.engine.stopCalibration(); if (proc.diagStarted) Diag::log ("Calibrazione completa fermata"); }
+        else { proc.engine.startAuto(); if (proc.diagStarted) Diag::log ("Calibrazione completa avviata"); }
     };
     cp.addAndMakeVisible (manBtn);
     cp.addAndMakeVisible (autoBtn);
@@ -300,6 +301,18 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
         if (r >= 0) proc.engine.setFixedNotchDepth (r, (float) notchDepth.getValue());
     };
     bMixerList.onClick = [this] { showMixerList(); };
+    // solo standalone: rapporto per l'assistenza (registri + profili)
+    bReport.onClick = [this] {
+        Array<File> extra;
+        for (auto& f : File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("PeppeAntiFeedback").getChildFile ("Profili").findChildFiles (File::findFiles, false, "*.paf"))
+            extra.add (f);
+        auto z = Diag::createReport (extra, String ("PeppeAntiFeedback ") + PAF_VERSION_TEXT + " standalone");
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Rapporto per l'assistenza",
+            z.existsAsFile() ? "Rapporto creato sul desktop:\n" + z.getFileName() + "\n\nMandalo in chat." : String ("Rapporto non creato."));
+        if (z.existsAsFile()) z.revealToUser();
+    };
+    bReport.setTooltip ("Crea uno ZIP con i registri e i profili da mandare all'assistenza");
+    if (proc.diagStarted) pp.addAndMakeVisible (bReport);
     bRemoveNotch.onClick = [this] {
         int r = notchList.getSelectedRow();
         if (r >= 0) { proc.engine.removeFixedNotch (r); notchList.deselectAllRows(); refreshNotches(); }
@@ -757,6 +770,7 @@ void PafEditor::resized()
         auto ds = right.removeFromBottom (44);
         notchList.setBounds (right.withTrimmedBottom (6));
         notchDepth.setBounds (ds.reduced (2, 6));
+        if (bReport.isVisible()) bReport.setBounds (rb.removeFromRight (rb.getWidth() / 3).reduced (3));
         bMixerList.setBounds (rb.removeFromRight (rb.getWidth() / 2).reduced (3));
         bRemoveNotch.setBounds (rb.reduced (3));
     }

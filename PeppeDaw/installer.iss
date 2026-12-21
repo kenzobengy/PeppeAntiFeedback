@@ -1,4 +1,4 @@
-; Installer Windows di PalcoDaw Lite (Inno Setup)
+﻿; Installer Windows di PalcoDaw Lite (Inno Setup)
 ; Stesso AppId di Peppe Daw: l'installazione sostituisce Peppe Daw
 #ifndef PafVer
   #define PafVer "0"
@@ -13,9 +13,12 @@ AppName=PalcoDaw Lite
 AppVersion={#PafVer}
 AppVerName=PalcoDaw Lite V{#PafVer}
 AppPublisher=Giuseppe Madonia
-AppComments=Un'idea di Giuseppe Madonia
+AppCopyright=© 2026 Giuseppe Madonia
+VersionInfoCopyright=© 2026 Giuseppe Madonia
+SetupIconFile=Resources\icona.ico
+UninstallDisplayIcon={app}\PalcoDawLite.exe
 VersionInfoCompany=Giuseppe Madonia
-VersionInfoDescription=PalcoDaw Lite - un'idea di Giuseppe Madonia
+VersionInfoDescription=PalcoDaw Lite
 DefaultDirName={autopf}\PalcoDawLite
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
@@ -52,5 +55,5 @@ Type: files; Name: "{autodesktop}\Peppe Daw.lnk"
 Source: "pkg\PalcoDawLite.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"; Comment: "Un'idea di Giuseppe Madonia"
+Name: "{autoprograms}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"
 Name: "{autodesktop}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"; Tasks: desktopicon

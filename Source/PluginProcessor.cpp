@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Diag.h"
 #include "PluginEditor.h"
 
 namespace ids
@@ -64,10 +65,18 @@ PafProcessor::PafProcessor()
 {
     for (auto* id : { ids::preset, ids::sens, ids::confirm, ids::maxdepth, ids::numlive, ids::release })
         apvts.addParameterListener (id, this);
+    // diagnostica solo nella versione standalone (dentro Ableton gli errori li gestisce Ableton)
+    if (juce::PluginHostType::getPluginLoadedAs() == AudioProcessor::wrapperType_Standalone && ! diagStarted)
+    {
+        diagStarted = true;
+        Diag::init (juce::String ("PeppeAntiFeedback ") + PAF_VERSION_TEXT + " standalone",
+                    juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("PeppeAntiFeedback"));
+    }
 }
 
 PafProcessor::~PafProcessor()
 {
+    if (diagStarted) Diag::shutdown();
     cancelPendingUpdate();
     for (auto* id : { ids::preset, ids::sens, ids::confirm, ids::maxdepth, ids::numlive, ids::release })
         apvts.removeParameterListener (id, this);
@@ -82,6 +91,7 @@ bool PafProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 
 void PafProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    if (diagStarted) Diag::log ("Audio: " + juce::String (sampleRate / 1000.0, 1) + " kHz, blocco " + juce::String (samplesPerBlock));
     engine.prepare (sampleRate);
     mono.assign ((size_t) std::max (1, samplesPerBlock), 0.0f);
 }
@@ -210,6 +220,7 @@ Profile PafProcessor::makeProfile (const juce::String& name) const
 
 void PafProcessor::newProfile (const juce::String& name)
 {
+    if (diagStarted) Diag::log ("Nuovo profilo: " + name);
     engine.setFixedNotches ({});
     profileName = ProfileManager::sanitize (name);
     ProfileManager::save (makeProfile (profileName));

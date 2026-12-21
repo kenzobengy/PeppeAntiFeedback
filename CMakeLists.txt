@@ -25,6 +25,8 @@ endif()
 
 juce_add_plugin(PeppeAntiFeedback
     COMPANY_NAME "Giuseppe Madonia"
+    COMPANY_COPYRIGHT "(c) 2026 Giuseppe Madonia"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icona.png"
     BUNDLE_ID "com.peppe.antifeedback"
     PLUGIN_MANUFACTURER_CODE Pepp
     PLUGIN_CODE Paf1

@@ -24,13 +24,15 @@ public:
     void parentHierarchyChanged() override;
     void checkPluginsAfterOpen();
 
-    std::function<void()> onHome, onAudioSettings, onRebuild;
+    std::function<void()> onHome, onAudioSettings, onRebuild, onReport;
     std::function<void (juce::File)> onOpenFile;
 
     // MixerHost
     void modelChanged() override;
     void structureChanged() override { refreshTracks(); }
-    void markDirty() override { dirty = true; }
+    void markDirty() override { project.dirty = true; }
+    // Salva: per un progetto nuovo chiede nome e cartella; onSaved riceve il nuovo file (se cambia)
+    void saveCommand (std::function<void (juce::File)> onSaved);
     void openPluginEditor (int track, int slot) override;
     void closePluginEditors (int track) override;
     void openEqEditor (int track) override;
@@ -111,6 +113,8 @@ private:
                      bFolder { "Cartella" }, bAudio { "Audio" }, bPlugins { "Plugin" }, bExport { "Esporta" },
                      bTemplates { "Modelli" }, bInfo { "Info" };
     juce::Label nameLabel, status;
+    juce::TextButton cpuBtn;
+    int cpuTicks = 0, lastXruns = 0;
     // riga 2: trasporto e tempo
     juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" }, bLoop { "LOOP" }, bLoopMenu { "..." };
     juce::Label timeLabel, lBpm, lSig;
@@ -148,7 +152,6 @@ private:
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs;
     std::map<juce::String, std::vector<std::array<juce::int64, 3>>> midiNotes;
     juce::int64 lastPos = -1;
-    bool dirty = false;
     int autosaveTicks = 0;
     juce::Component* keyTarget = nullptr;
 

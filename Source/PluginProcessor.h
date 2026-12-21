@@ -9,6 +9,9 @@ class PafProcessor : public juce::AudioProcessor,
                      private juce::AsyncUpdater
 {
 public:
+    bool diagStarted = false;   // registro di diagnostica (solo standalone)
+
+public:
     PafProcessor();
     ~PafProcessor() override;
 

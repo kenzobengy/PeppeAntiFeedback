@@ -30,7 +30,8 @@ private:
     double sr;
     std::function<void()> notify;
     juce::Rectangle<int> graph;
-    int dragBand = -1;
+    int dragBand = -1, selBand = -1, dragHandle = 0;    // dragHandle: -1 sinistra, +1 destra
+    juce::Point<float> handleFor (int band, int side) const;
 
     juce::ToggleButton enabled { "EQ acceso" };
     juce::TextButton bGraphic { "GRAFICO" }, bKnobs { "MANOPOLE" };

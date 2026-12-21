@@ -59,7 +59,7 @@ private:
     bool longDone = false;
 };
 
-class MixerPanel : public juce::Component, private juce::Timer
+class MixerPanel : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
     MixerPanel (AudioEngine&, Project&, MixerHost&);
@@ -76,6 +76,12 @@ public:
     void setFxSend (int track, int fxId, float db, int pre);   // pre: -1 invariato, 0 POST, 1 PRE
     void addOutput (juce::Component* target);
     void removeOutput (int outIndex);
+    void toggleOutputLink (int outIndex);
+    void moveOutput (int outIndex, int newFirst);
+    bool canJoin (int outIndex) const;
+    bool anyMissingOutput() const;
+    void copyChainItem (int fromTrack, int fromDisp, int toTrack, int toDisp);
+    void choosePlugin (int track, int slot);
     void addEffect();
 
     AudioEngine& engine;

@@ -223,7 +223,11 @@ struct Project
         return e;
     }
 
-    bool save() const;
+    bool untitled = false;           // progetto nuovo non ancora salvato (sta nella cartella di lavoro)
+    bool dirty = false;              // modifiche non salvate (non va nel file)
+
+    bool saveTo (const juce::File& f, bool backup = false) const;
+    bool save() const { return saveTo (projectFile()); }
     static bool load (const juce::File& f, Project& out);
     static juce::String modeName (Mode m)
     {

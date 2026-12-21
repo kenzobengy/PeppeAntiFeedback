@@ -13,6 +13,7 @@ struct Chain
 {
     std::array<std::unique_ptr<juce::AudioProcessor>, 4> slot;
     std::array<std::atomic<bool>, 4> bypass {};
+    std::array<float, 4> mix { 1.0f, 1.0f, 1.0f, 1.0f };   // dissolvenza del bypass (solo thread audio)
     TrackEq eq;
     std::atomic<int> eqPos { 0 };
     std::atomic<bool> allNotesOff { false };
@@ -61,6 +62,9 @@ public:
     void rebuild();                     // dopo modifiche a tracce o registrazioni
     void updateTrackFlags();            // arm/mute/solo/ingressi/uscite/volumi/EQ/matrice cambiati
     void saveProject();                 // salva anche lo stato dei plugin
+    bool backupProject();               // backup silenzioso (non tocca il progetto salvato)
+    static juce::File backupFile();
+    bool takeNewRecordings() { return newRecordings.exchange (false); }
     void capturePluginStates();         // copia nel progetto lo stato dei plugin
 
     // catena plugin
@@ -109,6 +113,9 @@ public:
     bool rateMatches() const;
     void applyProjectRate();
     juce::String deviceDescription() const;
+    double getCpuLoad() const { return deviceManager.getCpuUsage(); }
+    int getXRuns() const;               // picchi (audio arrivato in ritardo) dall'ultimo azzeramento, -1 = non disponibile
+    void resetXRuns();
     void saveDeviceState();
 
     // MIDI
@@ -200,11 +207,13 @@ private:
     std::atomic<bool> playing { false }, recording { false }, exporting { false }, inCallback { false }, soundcheck { false };
     std::atomic<juce::int64> position { 0 }, countRemaining { 0 };
     std::atomic<float> fadeTarget { 1.0f };
+    std::atomic<bool> newRecordings { false };
     float fadeGain = 1.0f;
     juce::int64 countTotal = 0;
     juce::int64 recordStart = 0;
     juce::AudioBuffer<float> trackBuf { 2, 4096 }, masterBuf { 2, 4096 }, listenBuf { 2, 4096 }, clickBuf { 1, 4096 },
-                             clipBuf { 2, 4096 }, tmpBuf { 2, 4096 }, pluginBuf { 32, 4096 };
+                             clipBuf { 2, 4096 }, tmpBuf { 2, 4096 }, dryBuf { 2, 4096 }, pluginBuf { 32, 4096 };
+    int xrunBase = 0;
     bool midiValid = false;
     std::vector<juce::AudioBuffer<float>> fxIn;               // ingressi degli effetti condivisi
     std::array<int, maxOutChannels> chanMode {};               // 0 non usata, 1 sinistra, 2 destra, 3 mono

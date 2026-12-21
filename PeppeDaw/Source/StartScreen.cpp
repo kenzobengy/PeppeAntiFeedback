@@ -1,4 +1,5 @@
 #include "StartScreen.h"
+#include "PluginHost.h"
 
 using namespace juce;
 
@@ -10,16 +11,16 @@ StartScreen::StartScreen()
     title.setText (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dontSendNotification);
     title.setFont (FontOptions (34.0f, Font::bold));
     subtitle.setText ("Daw leggera per il palco, la sala prove e lo studio", dontSendNotification);
-    credit.setText (String::fromUTF8 ("Un'idea di Giuseppe Madonia"), dontSendNotification);
-    credit.setFont (FontOptions (15.0f, Font::italic));
-    credit.setColour (Label::textColourId, col::orange);
-    credit.setJustificationType (Justification::centredRight);
+    footer.setText (String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia"), dontSendNotification);
+    footer.setFont (FontOptions (12.0f));
+    footer.setColour (Label::textColourId, col::dim.withAlpha (0.7f));
+    footer.setJustificationType (Justification::centredRight);
     subtitle.setFont (FontOptions (17.0f));
     subtitle.setColour (Label::textColourId, col::dim);
     recentTitle.setText ("Progetti recenti", dontSendNotification);
     recentTitle.setFont (FontOptions (17.0f, Font::bold));
     recentTitle.setColour (Label::textColourId, col::accent);
-    for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &credit, (Component*) &recentTitle, (Component*) &bNew,
+    for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &footer, (Component*) &recentTitle, (Component*) &bNew,
                      (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &bAudio, (Component*) &bInfo, (Component*) &recentList })
         addAndMakeVisible (c);
     recentList.setRowHeight (40);
@@ -38,14 +39,23 @@ StartScreen::StartScreen()
         if (r >= 0 && r < recent.size() && onOpen) onOpen (File (recent[r]));
     };
     bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
-    bInfo.onClick = [] {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Informazioni",
-            String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + String::fromUTF8 ("\nUn'idea di Giuseppe Madonia\n\n"
+    bInfo.onClick = [this] {
+        const bool dbg = isDebug && isDebug();
+        auto* aw = new AlertWindow ("Informazioni",
+            String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + String::fromUTF8 ("\n\xc2\xa9 2026 Giuseppe Madonia\n\n"
             "Tre modalit\xc3\xa0:\n"
             "Bridge Mixer: ponte tra mixer digitale e computer (In N -> plugin -> Out N)\n"
-            "Rehearsal Room: sala prove, ogni ingresso va alle uscite con le sue manopole\n"
+            "Rehearsal Room: sala prove, ogni traccia va alle uscite con le sue manopole\n"
             "Studio: registrazione e modifica delle tracce\n\n"
-            "I progetti stanno in Documenti/PalcoDawLite."));
+            "Diagnostica: ") + (dbg ? "modalita debug ACCESA" : "registro normale"),
+            MessageBoxIconType::InfoIcon, this);
+        aw->addButton ("OK", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
+        aw->addButton (dbg ? "Spegni debug" : "Accendi debug", 1);
+        aw->addButton ("Crea rapporto per l'assistenza", 2);
+        aw->enterModalState (true, ModalCallbackFunction::create ([this, dbg] (int r) {
+            if (r == 1 && setDebug) setDebug (! dbg);
+            if (r == 2 && onReport) onReport();
+        }), true);
     };
 
     // ---- pannello nuovo progetto
@@ -66,19 +76,13 @@ StartScreen::StartScreen()
         if (modeBox.getSelectedId() == 2) tracksSl.setValue (1, dontSendNotification);
         lOuts.setVisible (modeBox.getSelectedId() == 2);
         outsBox.setVisible (modeBox.getSelectedId() == 2);
+        fillOutputs();
         resized();
     };
     lOuts.setText ("Uscite", dontSendNotification);
-    for (int n = 1; n <= 4; ++n)
-    {
-        String t;
-        for (int k = 0; k < n; ++k) t << (k ? ", " : "") << (k * 2 + 1) << "-" << (k * 2 + 2);
-        outsBox.addItem (String (n) + (n == 1 ? " coppia (" : " coppie (") + t + ")", n);
-    }
-    outsBox.setSelectedId (1, dontSendNotification);
-    outsBox.setTooltip ("Le uscite da controllare: altre si aggiungono dopo con \"+ Uscita\" (singole o in coppia)");
-    addChildComponent (lOuts);
-    addChildComponent (outsBox);
+    outsBox.setTooltip ("Le uscite della scheda da controllare: altre si aggiungono dopo con \"+ Uscita\"");
+    newPanel.addChildComponent (lOuts);
+    newPanel.addChildComponent (outsBox);
     modeInfo.setColour (Label::textColourId, col::dim);
     modeInfo.setJustificationType (Justification::topLeft);
     lRate.setText ("Frequenza", dontSendNotification);
@@ -118,11 +122,28 @@ StartScreen::StartScreen()
     bCreate.onClick = [this] { create(); };
 }
 
+// proposte basate sulle uscite vere della scheda collegata
+void StartScreen::fillOutputs()
+{
+    const int n = getOutputNames ? getOutputNames().size() : 0;
+    outsBox.clear (dontSendNotification);
+    if (n <= 0) { outsBox.addItem ("Nessuna uscita: scegli la scheda in Impostazioni audio", 999); outsBox.setSelectedId (999, dontSendNotification); return; }
+    if (n == 1) { outsBox.addItem ("1 uscita singola (1)", 501); outsBox.setSelectedId (501, dontSendNotification); return; }
+    for (int k = 1; k <= n / 2; ++k)
+    {
+        String t;
+        for (int j = 0; j < k; ++j) t << (j ? ", " : "") << (j * 2 + 1) << "-" << (j * 2 + 2);
+        outsBox.addItem (String (k) + (k == 1 ? " coppia (" : " coppie (") + t + ")", k);
+    }
+    if (n == 2) outsBox.addItem ("2 uscite singole (1 e 2)", 502);
+    outsBox.setSelectedId (1, dontSendNotification);
+}
+
 void StartScreen::updateModeInfo()
 {
     const int m = modeBox.getSelectedId();
     modeInfo.setText (m == 1 ? String::fromUTF8 ("Ogni ingresso passa dai plugin e torna al mixer sulla sua uscita. Registrazione pulita, riascolto in cuffia, soundcheck virtuale.")
-                      : m == 2 ? String::fromUTF8 ("Ogni traccia (audio o MIDI) va alle uscite con le sue manopole, a coppie. Pagine, modelli, EQ leggero.")
+                      : m == 2 ? String::fromUTF8 ("Ogni traccia (audio o MIDI) va alle uscite con le sue manopole, Uscite singole o in coppia, effetti condivisi, modelli, EQ leggero.")
                                : String::fromUTF8 ("Mixer con master, pan e plugin. Taglia, copia, incolla, dissolvenze, annulla."),
                       dontSendNotification);
 }
@@ -161,40 +182,36 @@ void StartScreen::showNewPanel (bool show)
         c->setVisible (! show);
     if (! show) return;
 
-    // nome proposto e controllo del computer
-    String base = "Progetto " + Time::getCurrentTime().formatted ("%d-%m-%Y");
-    String n = base; int k = 2;
-    while (parentFolder.getChildFile (n).exists()) n = base + " (" + String (k++) + ")";
-    nameEd.setText (n);
-    folderPath.setText (parentFolder.getFullPathName(), dontSendNotification);
+    // nome e cartella si scelgono al primo salvataggio
+    for (auto* c : { (Component*) &lName, (Component*) &nameEd, (Component*) &lFolder, (Component*) &bFolder, (Component*) &folderPath })
+        c->setVisible (false);
+    fillOutputs();
     resInfo.setText ("Controllo del computer in corso...", dontSendNotification);
     repaint();
     suggestion = runResourceCheck();
     resInfo.setText (suggestion.description, dontSendNotification);
     bUseSuggested.onClick();
-    nameEd.grabKeyboardFocus();
+    resized();
 }
 
 void StartScreen::create()
 {
-    auto name = File::createLegalFileName (nameEd.getText().trim());
-    if (name.isEmpty()) return;
-    auto folder = parentFolder.getChildFile (name);
-    if (folder.getChildFile (name + ".pdaw").exists())
-    {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PalcoDaw Lite",
-                                          String::fromUTF8 ("Esiste gi\xc3\xa0 un progetto con questo nome in quella cartella."));
-        return;
-    }
+    // progetto nuovo: sta nella cartella di lavoro finche non lo salvi
     Project p;
-    p.name = name;
-    p.folder = folder;
+    p.name = "Senza titolo";
+    p.folder = PluginHost::dataFolder().getChildFile ("Lavoro").getChildFile ("Nuovo " + Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
+    p.untitled = true;
     p.sampleRate = rates[jlimit (0, 3, rateBox.getSelectedItemIndex())];
     p.bits = bitsList[jlimit (0, 2, bitsBox.getSelectedItemIndex())];
     p.mode = (Mode) jlimit (0, 2, modeBox.getSelectedId() - 1);
     p.homeMode = p.mode;
     if (p.mode == Mode::Rehearsal)
-        for (int k = 0; k < outsBox.getSelectedId(); ++k) p.outputs.push_back ({ k * 2, true, 0.0f });
+    {
+        const int id = outsBox.getSelectedId();
+        if (id == 502) { p.outputs.push_back ({ 0, false, 0.0f }); p.outputs.push_back ({ 1, false, 0.0f }); }
+        else if (id == 501) p.outputs.push_back ({ 0, false, 0.0f });
+        else if (id >= 1 && id < 500) for (int k = 0; k < id; ++k) p.outputs.push_back ({ k * 2, true, 0.0f });
+    }
     if (p.mode == Mode::Bridge) p.masterMode = 2;
     const int nt = (int) tracksSl.getValue();
     for (int i = 0; i < nt; ++i)
@@ -204,11 +221,7 @@ void StartScreen::create()
         p.setupTrackForMode (t, i);   // ingresso corrispondente, se esiste
         p.tracks.push_back (t);
     }
-    if (! p.save())
-    {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PalcoDaw Lite", "Impossibile creare il progetto in quella cartella.");
-        return;
-    }
+    p.folder.createDirectory();
     showNewPanel (false);
     if (onCreate) onCreate (p);
 }
@@ -227,9 +240,8 @@ void StartScreen::resized()
 {
     auto r = getLocalBounds().reduced (30, 20);
     title.setBounds (r.removeFromTop (48));
-    auto sub = r.removeFromTop (26);
-    credit.setBounds (sub.removeFromRight (320));
-    subtitle.setBounds (sub);
+    subtitle.setBounds (r.removeFromTop (26));
+    footer.setBounds (getLocalBounds().removeFromBottom (24).reduced (16, 2));
     r.removeFromTop (16);
     auto left = r.removeFromLeft (jmin (320, r.getWidth() / 3));
     for (auto* b : { &bNew, &bOpen, &bAudio, &bInfo })
@@ -243,7 +255,7 @@ void StartScreen::resized()
     recentList.setBounds (r.withTrimmedBottom (6));
 
     // pannello nuovo progetto, centrato
-    auto p = getLocalBounds().withTrimmedTop (100).withSizeKeepingCentre (jmin (720, getWidth() - 40), jmin (560, getHeight() - 120));
+    auto p = getLocalBounds().withTrimmedTop (100).withSizeKeepingCentre (jmin (720, getWidth() - 40), jmin (520, getHeight() - 120));
     newPanel.setBounds (p);
     auto q = newPanel.getLocalBounds().reduced (20);
     nTitle.setBounds (q.removeFromTop (34));
@@ -254,14 +266,6 @@ void StartScreen::resized()
         c.setBounds (rr.reduced (0, 4));
         q.removeFromTop (4);
     };
-    row (lName, nameEd);
-    {
-        auto rr = q.removeFromTop (40);
-        lFolder.setBounds (rr.removeFromLeft (120));
-        bFolder.setBounds (rr.removeFromRight (200).reduced (0, 4));
-        folderPath.setBounds (rr);
-        q.removeFromTop (4);
-    }
     row (lMode, modeBox);
     {
         auto rr = q.removeFromTop (36);

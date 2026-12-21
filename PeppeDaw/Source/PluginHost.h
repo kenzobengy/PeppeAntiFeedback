@@ -36,6 +36,8 @@ public:
     static int applyParams (juce::AudioProcessor& p, const juce::String& snapshot);
 
     static juce::File dataFolder();
+    bool isScanning() const { return busy.load(); }
 
 private:
+    std::atomic<bool> busy { false };
 };

@@ -1,4 +1,4 @@
-; Installer Windows di Peppe AntiFeedback (Inno Setup)
+﻿; Installer Windows di Peppe AntiFeedback (Inno Setup)
 #ifndef PafVer
   #define PafVer "0"
 #endif
@@ -12,6 +12,9 @@ AppName=Peppe AntiFeedback
 AppVersion={#PafVer}
 AppVerName=Peppe AntiFeedback V{#PafVer}
 AppPublisher=Giuseppe Madonia
+AppCopyright=© 2026 Giuseppe Madonia
+VersionInfoCopyright=© 2026 Giuseppe Madonia
+SetupIconFile=Resources\icona.ico
 DefaultDirName={autopf}\PeppeAntiFeedback
 DisableProgramGroupPage=yes
 DisableDirPage=yes

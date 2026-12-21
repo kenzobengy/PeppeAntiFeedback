@@ -96,6 +96,13 @@ bool PluginHost::findByName (const String& name, PluginDescription& out) const
 
 int PluginHost::scan (std::function<void (double, String)> progress, std::function<bool()> shouldStop)
 {
+    // una ricerca alla volta (quella silenziosa all'avvio e quella del pulsante Plugin)
+    while (busy.exchange (true))
+    {
+        if (shouldStop()) return 0;
+        Thread::sleep (100);
+    }
+    struct Release { std::atomic<bool>& b; ~Release() { b = false; } } release { busy };
     const auto exe = File::getSpecialLocation (File::currentExecutableFile);
     const auto tmp = dataFolder().getChildFile ("scan_result.xml");
     int added = 0;

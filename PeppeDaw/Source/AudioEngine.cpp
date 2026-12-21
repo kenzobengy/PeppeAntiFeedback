@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "Diag.h"
 #include <cmath>
 #include <map>
 
@@ -172,7 +173,17 @@ void AudioEngine::saveProject()
 {
     if (project == nullptr) return;
     capturePluginStates();
-    project->save();
+    if (project->save()) Diag::log ("Progetto salvato: " + project->projectFile().getFullPathName());
+    else Diag::error ("Salvataggio non riuscito: " + project->projectFile().getFullPathName());
+}
+
+File AudioEngine::backupFile() { return PluginHost::dataFolder().getChildFile ("Backup").getChildFile ("lavoro_non_salvato.pdaw"); }
+
+bool AudioEngine::backupProject()
+{
+    if (project == nullptr) return false;
+    capturePluginStates();
+    return project->saveTo (backupFile(), true);
 }
 
 //==============================================================================
@@ -196,14 +207,16 @@ bool AudioEngine::loadSlot (int track, int slot, String& error)
     if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
     auto inst = plugins.create (ps.activeId(), ps.activeState(), curRate, curBlock, error);
-    if (inst == nullptr) return false;
+    if (inst == nullptr) { Diag::error ("Plugin non caricato: " + ps.activeName() + "  (" + error + ")"); return false; }
     std::unique_ptr<AudioProcessor> old;
     {
         const SpinLock::ScopedLockType sl (chains[(size_t) track]->lock);
         old = std::move (chains[(size_t) track]->slot[(size_t) slot]);
         chains[(size_t) track]->slot[(size_t) slot] = std::move (inst);
         chains[(size_t) track]->bypass[(size_t) slot] = ps.bypass;
+        chains[(size_t) track]->mix[(size_t) slot] = ps.bypass ? 0.0f : 1.0f;
     }
+    Diag::debug ("Plugin caricato: " + ps.activeName() + " (traccia " + String (track + 1) + ", slot " + String (slot + 1) + ")");
     return true;
 }
 
@@ -226,7 +239,9 @@ bool AudioEngine::setPlugin (int track, int slot, const PluginSlot& s, String& e
         old = std::move (chains[(size_t) track]->slot[(size_t) slot]);
         chains[(size_t) track]->slot[(size_t) slot] = std::move (inst);
         chains[(size_t) track]->bypass[(size_t) slot] = false;
+        chains[(size_t) track]->mix[(size_t) slot] = 1.0f;
     }
+    Diag::log ("Plugin inserito: " + s.activeName() + " (traccia " + String (track + 1) + ", slot " + String (slot + 1) + ")");
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
     ps = s;
     ps.bypass = false;
@@ -248,6 +263,7 @@ void AudioEngine::movePlugin (int track, int from, int to)
     {
         const SpinLock::ScopedLockType sl (c.lock);
         std::swap (c.slot[(size_t) from], c.slot[(size_t) to]);
+        std::swap (c.mix[(size_t) from], c.mix[(size_t) to]);
         const bool b = c.bypass[(size_t) from];
         c.bypass[(size_t) from] = c.bypass[(size_t) to].load();
         c.bypass[(size_t) to] = b;
@@ -554,6 +570,21 @@ void AudioEngine::applyProjectRate()
     deviceManager.setAudioDeviceSetup (setup, true);
 }
 
+int AudioEngine::getXRuns() const
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        const int x = d->getXRunCount();
+        return x < 0 ? -1 : jmax (0, x - xrunBase);
+    }
+    return -1;
+}
+
+void AudioEngine::resetXRuns()
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice()) xrunBase = jmax (0, d->getXRunCount());
+}
+
 String AudioEngine::deviceDescription() const
 {
     if (auto* d = deviceManager.getCurrentAudioDevice())
@@ -688,6 +719,7 @@ bool AudioEngine::record()
         recs.push_back (std::move (r));
     }
     if (recs.empty()) return false;
+    Diag::log ("Registrazione avviata: " + String ((int) recs.size()) + " tracce");
     const auto countSamples = (int64) std::llround (project->countInBeats() * project->samplesPerBeat());
     {
         const ScopedLock sl (lock);
@@ -757,6 +789,7 @@ void AudioEngine::stop()
         }
     }
     if (done.empty() || project == nullptr) return;
+    Diag::log ("Registrazione fermata");
     bool added = false;
     for (auto& d : done)
     {
@@ -787,7 +820,7 @@ void AudioEngine::stop()
             if (d.fxFile.isNotEmpty()) project->folder.getChildFile (d.fxFile).deleteFile();
         }
     }
-    if (added) { saveProject(); rebuild(); }
+    if (added) { project->dirty = true; backupProject(); rebuild(); newRecordings = true; }
 }
 
 //==============================================================================
@@ -830,8 +863,9 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
 {
     curRate = d->getCurrentSampleRate();
     curBlock = jmax (16, d->getCurrentBufferSizeSamples());
+    xrunBase = jmax (0, d->getXRunCount());
     const int size = jmax (4096, curBlock * 2);
-    for (auto* b : { &trackBuf, &masterBuf, &listenBuf, &clipBuf, &tmpBuf }) b->setSize (2, size, false, false, true);
+    for (auto* b : { &trackBuf, &masterBuf, &listenBuf, &clipBuf, &tmpBuf, &dryBuf }) b->setSize (2, size, false, false, true);
     clickBuf.setSize (1, size, false, false, true);
     pluginBuf.setSize (32, size, false, false, true);
     for (auto& b : fxIn) b.setSize (2, size, false, false, true);
@@ -936,7 +970,13 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         if (eqPos == s) ch.eq.process (l, r, n);
         if (s == 4) break;
         auto* p = ch.slot[(size_t) s].get();
-        if (p == nullptr || ch.bypass[(size_t) s].load()) continue;
+        if (p == nullptr) continue;
+        // bypass con dissolvenza di 10 ms: niente clic anche suonando
+        float& mx = ch.mix[(size_t) s];
+        const float target = ch.bypass[(size_t) s].load() ? 0.0f : 1.0f;
+        if (mx == 0.0f && target == 0.0f) continue;
+        const bool fading = mx != target;
+        if (fading) { dryBuf.copyFrom (0, 0, l, n); dryBuf.copyFrom (1, 0, r, n); }
         const int chs = jlimit (1, pluginBuf.getNumChannels(), jmax (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()));
         const bool monoPlug = jmax (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()) == 1;
         if (monoPlug)
@@ -955,6 +995,18 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         }
         FloatVectorOperations::copy (l, pluginBuf.getReadPointer (0), n);
         FloatVectorOperations::copy (r, pluginBuf.getReadPointer (chs > 1 ? 1 : 0), n);
+        if (fading)
+        {
+            const float step = 1.0f / (0.01f * (float) curRate);
+            const float* dl = dryBuf.getReadPointer (0);
+            const float* dr = dryBuf.getReadPointer (1);
+            for (int i = 0; i < n; ++i)
+            {
+                mx = target > mx ? jmin (target, mx + step) : jmax (target, mx - step);
+                l[i] = dl[i] + (l[i] - dl[i]) * mx;
+                r[i] = dr[i] + (r[i] - dr[i]) * mx;
+            }
+        }
     }
 }
 

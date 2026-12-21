@@ -507,7 +507,6 @@ void ExportPanel::doExport()
     if (! o.stems && ! o.mix) return;
 
     engine.stop();
-    engine.saveProject();
     auto* job = new ExportJob (engine, project, o);
     job->onDone = [] (bool ok, String msg, File f) {
         AlertWindow::showMessageBoxAsync (ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon, "Esporta", msg);
