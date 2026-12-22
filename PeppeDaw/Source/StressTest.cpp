@@ -315,7 +315,8 @@ StressPanel::StressPanel (StressTest& t) : test (t)
         auto* aw = new AlertWindow ("Segnali finti", String::fromUTF8 ("Durante la prova i microfoni non passano e tutte le uscite sono mute.\nNon farla durante un live."), MessageBoxIconType::WarningIcon, this);
         aw->addButton ("Avvia", 1);
         aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
-        aw->enterModalState (true, ModalCallbackFunction::create ([sp = SafePointer<StressPanel> (this), go] (int r) { if (r == 1 && sp != nullptr) go (true); }), true);
+        Component::SafePointer<StressPanel> sp (this);       // fuori dalla cattura: MSVC non accetta "this" nelle lambda annidate
+        aw->enterModalState (true, ModalCallbackFunction::create ([sp, go] (int r) { if (r == 1 && sp != nullptr) go (true); }), true);
     };
     bFolder.onClick = [] { StressTest::folder().createDirectory(); StressTest::folder().startAsProcess(); };
     help.setText (String::fromUTF8 ("Accendi i plugin e i canali che useresti dal vivo, poi avvia. PalcoDaw si pu\xc3\xb2 usare normalmente durante la prova."), dontSendNotification);
