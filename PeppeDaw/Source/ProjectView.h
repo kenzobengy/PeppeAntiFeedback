@@ -7,6 +7,7 @@
 #include "AudioEngine.h"
 #include "Mixer.h"
 #include "AudioImporter.h"
+#include "StressTest.h"
 
 // Vista del progetto: barre di comando + timeline + mixer (quattro modi di vista)
 class ProjectView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener,
@@ -37,6 +38,7 @@ public:
     void remoteFlushEngine();
     void remoteFlushUi();
     void setRemoteStatus (bool on, int clients);
+    void showStress();
     std::function<void (juce::File)> onOpenFile;
 
     // MixerHost
@@ -183,6 +185,9 @@ private:
     void updateWindowTitles();
     bool wasForeground = false;
     juce::TextButton bWindows { "Finestre" };
+    std::unique_ptr<StressTest> stress;          // prova di tenuta (Bridge)
+    std::unique_ptr<juce::DialogWindow> stressWindow;
+    juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };
     juce::TextButton bMore { juce::String::fromUTF8 ("Altro \xe2\x96\xbe") };
 

@@ -1068,7 +1068,9 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         for (auto* c : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo, &bSnap }) addAndMakeVisible (*c);
     else addAndMakeVisible (bDelClip);
     if (project.mode == Mode::Studio) addAndMakeVisible (gridBox);
-    if (project.mode == Mode::Bridge) { addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
+    bStress.setTooltip ("Controlla se questo computer regge un live: CPU, audio saltato, calore, batteria");
+    bStress.onClick = [this] { showStress(); };
+    if (project.mode == Mode::Bridge) { addAndMakeVisible (bStress); addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
     if (project.homeMode != Mode::Studio) addAndMakeVisible (bStudio);
     addChildComponent (banner);
     modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: In N -> plugin -> Out N verso il mixer. M e S valgono per riascolto e soundcheck."
@@ -1188,6 +1190,8 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
 
 ProjectView::~ProjectView()
 {
+    stressWindow.reset();
+    stress.reset();
     stopTimer();
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
     engine.setSoundcheck (false);
@@ -2125,6 +2129,25 @@ void ProjectView::remoteSyncEqWindows()
         if (auto* ed = dynamic_cast<EqEditor*> (w->getContentComponent())) ed->refreshFromModel();
 }
 
+void ProjectView::showStress()
+{
+    if (stress == nullptr)
+    {
+        stress = std::make_unique<StressTest> (engine);
+        DialogWindow::LaunchOptions o;
+        o.content.setOwned (new StressPanel (*stress));
+        o.dialogTitle = "Prova di tenuta";
+        o.dialogBackgroundColour = col::panel;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.componentToCentreAround = this;
+        stressWindow.reset (o.create());       // non blocca il resto: durante la prova si lavora
+    }
+    stressWindow->setVisible (true);
+    stressWindow->toFront (true);
+}
+
 void ProjectView::setRemoteStatus (bool on, int clients)
 {
     bRemote.setButtonText (on && clients > 0 ? "Telecomando " + String (clients) : String ("Telecomando"));
@@ -2512,6 +2535,12 @@ void ProjectView::timerCallback()
     }
     if (noteTicks > 0 && --noteTicks == 0) note.setVisible (false);
     if (Process::isForegroundProcess() != wasForeground) keepWindowsOnTop();
+    if (stress != nullptr && cpuTicks == 0)
+    {
+        const bool run = stress->isRunning();
+        bStress.setButtonText (run ? "Prova in corso" : "Prova di tenuta");
+        bStress.setColour (TextButton::buttonColourId, run ? col::green.darker (0.35f) : col::panel.brighter (0.08f));
+    }
     // indicatore CPU, due volte al secondo
     if (++cpuTicks >= 15)
     {
@@ -2619,7 +2648,7 @@ void ProjectView::resized()
                        { &bDelClip, 80, 0 }, { &bUndo, 80, 0 }, { &bRedo, 80, 0 }, { &bSnap, 124, 0 }, { &gridBox, 140, 5 }, { &bNoSolo, 150, 0 } }, 0);
     else if (project.mode == Mode::Bridge)
         place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bSoundcheck, 130, 0 }, { &soundcheckBox, 270, 5 },
-                       { &recModeBox, 250, 5 }, { &bNoSolo, 150, 0 } }, 0);
+                       { &recModeBox, 250, 5 }, { &bNoSolo, 150, 0 }, { &bStress, 136, 0 } }, 0);
     else
         place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bNoSolo, 150, 0 } }, 160);
     row4.removeFromLeft (8);

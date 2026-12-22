@@ -16,6 +16,13 @@ public:
     int numClients() const { return server.numClients(); }
     juce::String pin() const;
     void newPin();
+
+    // Wi-Fi da dare agli ospiti (primo codice QR)
+    juce::String wifiName, wifiPassword;
+    bool wifiRemember = false;
+    void loadWifi();
+    void saveWifi();
+    juce::String wifiCode() const;
     juce::String url (const juce::String& address, bool withPin) const;
     void showPanel (juce::Component* around);
     std::function<void()> onChanged;             // acceso/spento, telecomandi collegati
@@ -27,6 +34,7 @@ private:
     void message (int client, const juce::var& v);
     juce::StringArray favourites (const juce::String& plugin) const;
 
+    std::unique_ptr<KeepAwake> awake;
     RemoteServer server;
     juce::Component::SafePointer<ProjectView> view;
     juce::String lastState;

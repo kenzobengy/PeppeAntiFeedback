@@ -61,6 +61,36 @@ public:
         auto drop = StringArray::fromTokens (env ("PALCO_DROP"), ";", "");
         if (drop.size() == 3)
             Timer::callAfterDelay (2500, [this, drop] { if (view) { StringArray f { drop[0] }; if (view->isInterestedInFileDrag (f)) view->filesDropped (f, drop[1].getIntValue(), drop[2].getIntValue()); } });
+        // scheda audio finta a tempo reale (PALCO_FAKEAUDIO = secondi dopo cui creare un rallentamento)
+        if (getenv ("PALCO_FAKEAUDIO") != nullptr)
+        {
+            struct Fake : Thread
+            {
+                Fake (AudioEngine& e, int s) : Thread ("scheda finta"), engine (e), slowAt (s) {}
+                ~Fake() override { stopThread (2000); }
+                void run() override
+                {
+                    AudioBuffer<float> in (8, 256), o (6, 256);
+                    double next = Time::getMillisecondCounterHiRes();
+                    const double t0 = next;
+                    while (! threadShouldExit())
+                    {
+                        engine.audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), 8, o.getArrayOfWritePointers(), 6, 256, {});
+                        loudest = jmax (loudest, o.getMagnitude (0, 256));
+                        if (slowAt > 0 && Time::getMillisecondCounterHiRes() - t0 > slowAt * 1000.0) { Thread::sleep (60); next += 60; slowAt = 0; }
+                        next += 256000.0 / 48000.0;
+                        const double w = next - Time::getMillisecondCounterHiRes();
+                        if (w > 0) Thread::sleep (jmax (1, (int) w));
+                    }
+                }
+                AudioEngine& engine; int slowAt; float loudest = 0;
+            };
+            static std::unique_ptr<Fake> f;
+            f = std::make_unique<Fake> (engine, env ("PALCO_FAKEAUDIO").getIntValue());
+            f->startThread (Thread::Priority::highest);
+        }
+        if (act == "stress") Timer::callAfterDelay (2200, [this] { if (view) view->showStress(); });
+        if (act == "report") Timer::callAfterDelay (2200, [this] { createReport(); });
         if (act == "remote")
             Timer::callAfterDelay (2200, [this] {
                 engine.settings().setValue ("telecomando_pin", "123456");
@@ -201,7 +231,19 @@ public:
     {
         Array<File> extra;
         extra.add (PluginHost::dataFolder().getChildFile ("plugins.xml"));
-        extra.add (engine.settings().getFile());
+        // le impostazioni vanno nel rapporto senza PIN e password del Wi-Fi
+        {
+            StringArray keep;
+            for (auto& l : StringArray::fromLines (engine.settings().getFile().loadFileAsString()))
+                if (! l.contains ("telecomando_pin") && ! l.contains ("telecomando_wifi")) keep.add (l);
+            auto f = PluginHost::dataFolder().getChildFile ("impostazioni_per_rapporto.txt");
+            f.replaceWithText (keep.joinIntoString ("\n"));
+            extra.add (f);
+        }
+        // ultime prove di tenuta
+        auto tests = StressTest::folder().findChildFiles (File::findFiles, false, "Prova *");
+        tests.sort();
+        for (int i = jmax (0, tests.size() - 6); i < tests.size(); ++i) extra.add (tests[i]);
         if (project) { engine.backupProject(); extra.add (AudioEngine::backupFile()); }
         String info;
         info << "PalcoDaw Lite " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDescription() << "\n"

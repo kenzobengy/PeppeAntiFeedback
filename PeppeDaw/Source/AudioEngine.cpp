@@ -548,7 +548,7 @@ MidiOutput* AudioEngine::midiOutput (int index)
 
 int AudioEngine::getMidiActivity (int track) const
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     return track >= 0 && track < (int) rt.size() ? rt[(size_t) track]->midiActivity.load() : 0;
 }
 
@@ -643,19 +643,19 @@ StringArray AudioEngine::getOutputNames() const
 
 bool AudioEngine::getClip (int track) const
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     return track >= 0 && track < (int) rt.size() && rt[(size_t) track]->clip.load();
 }
 
 void AudioEngine::resetClip (int track)
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     if (track >= 0 && track < (int) rt.size()) rt[(size_t) track]->clip = false;
 }
 
 int AudioEngine::copyRecPeaks (int track, int from, std::vector<float>& dst) const
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     if (track < 0 || track >= (int) rt.size()) return 0;
     auto& tr = *rt[(size_t) track];
     const int n = jmin (tr.recPeakCount.load(), (int) tr.recPeaks.size());
@@ -665,13 +665,13 @@ int AudioEngine::copyRecPeaks (int track, int from, std::vector<float>& dst) con
 
 float AudioEngine::getInputLevel (int track) const
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     return track >= 0 && track < (int) rt.size() ? rt[(size_t) track]->level.load() : 0.0f;
 }
 
 float AudioEngine::getOutputLevel (int track) const
 {
-    const ScopedLock sl (lock);
+    // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
     return track >= 0 && track < (int) rt.size() ? rt[(size_t) track]->outLevel.load() : 0.0f;
 }
 
@@ -912,6 +912,8 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
     const int size = jmax (4096, curBlock * 2);
     for (auto* b : { &trackBuf, &masterBuf, &listenBuf, &clipBuf, &tmpBuf, &dryBuf }) b->setSize (2, size, false, false, true);
     clickBuf.setSize (1, size, false, false, true);
+    fakeBuf.setSize (2, size, false, false, true);
+    stats.last = 0;
     pluginBuf.setSize (128, size, false, false, true);
     for (auto& b : fxIn) b.setSize (2, size, false, false, true);
     trackMidi.ensureSize (4096);
@@ -924,6 +926,26 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
         const SpinLock::ScopedLockType sl (c->lock);
         for (auto& p : c->slot)
             if (p != nullptr) { p->releaseResources(); p->setRateAndBufferSizeDetails (curRate, curBlock); p->prepareToPlay (curRate, curBlock); }
+    }
+}
+
+// segnale finto simile a voce e strumenti: tono che scivola, rumore e pause
+void AudioEngine::fillFake (int n)
+{
+    auto* a = fakeBuf.getWritePointer (0);
+    auto* b = fakeBuf.getWritePointer (1);
+    for (int i = 0; i < n; ++i)
+    {
+        if (++fakePos >= (int) (curRate * 4.0)) fakePos = 0;
+        const float t = (float) fakePos / (float) (curRate * 4.0);
+        const float env = t < 0.8f ? 1.0f - t : 0.0f;
+        fakePhase += (float) ((120.0 + 900.0 * t) / curRate);
+        if (fakePhase >= 1.0f) fakePhase -= 1.0f;
+        fakeSeed = fakeSeed * 1664525u + 1013904223u;
+        const float noise = (float) (int) fakeSeed * (1.0f / 2147483648.0f);
+        const float tri = 4.0f * std::abs (fakePhase - 0.5f) - 1.0f;
+        a[i] = env * (0.25f * tri + 0.06f * noise);
+        b[i] = env * (0.2f * tri - 0.08f * noise);
     }
 }
 
@@ -1039,7 +1061,10 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         {
             const ScopedLock pl (p->getCallbackLock());
             Diag::audioSpot() = ch.spot[(size_t) s];
+            const bool timed = stats.on.load (std::memory_order_relaxed);
+            const int64 t0 = timed ? Time::getHighResolutionTicks() : 0;
             if (! p->isSuspended()) p->processBlock (view, midi);
+            if (timed) ch.ticks[(size_t) s] += Time::getHighResolutionTicks() - t0;
             Diag::audioSpot() = nullptr;
         }
         FloatVectorOperations::copy (l, pluginBuf.getReadPointer (0), n);
@@ -1380,15 +1405,51 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
     for (int c = 0; c < maxOutChannels; ++c) chanLevel[(size_t) c] = jmax (chanPeak[(size_t) c], chanLevel[(size_t) c].load() * 0.85f);
 }
 
+// misura quanto ci mette ogni blocco rispetto al tempo a disposizione (prova di tenuta)
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut,
-                                                    int n, const AudioIODeviceCallbackContext&)
+                                                    int n, const AudioIODeviceCallbackContext& ctx)
+{
+    if (! stats.on.load (std::memory_order_relaxed)) { processDevice (in, numIn, out, numOut, n, ctx); return; }
+    const int64 t0 = Time::getHighResolutionTicks();
+    processDevice (in, numIn, out, numOut, n, ctx);
+    const int64 t1 = Time::getHighResolutionTicks();
+    const double freq = (double) Time::getHighResolutionTicksPerSecond();
+    const double block = (double) n / jmax (1.0, curRate), used = (double) (t1 - t0) / freq;
+    const float load = (float) (used / block);
+    ++stats.blocks;
+    stats.usedUs += (int64) (used * 1.0e6);
+    stats.spanUs += (int64) (block * 1.0e6);
+    if (load > stats.maxLoad.load()) stats.maxLoad = load;
+    if (load > 1.0f) ++stats.over;
+    if (stats.last != 0)
+    {
+        const double gap = (double) (t0 - stats.last) / freq;
+        if (gap > block * 3.0 && gap > 0.004) ++stats.late;
+    }
+    stats.last = t0;
+}
+
+void AudioEngine::processDevice (const float* const* in, int numIn, float* const* out, int numOut,
+                                 int n, const AudioIODeviceCallbackContext&)
 {
     inCallback = true;
     for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) FloatVectorOperations::clear (out[c], n);
     if (exporting.load() || project == nullptr || n > trackBuf.getNumSamples()) { inCallback = false; return; }
 
-    const ScopedTryLock sl (lock);
-    if (! sl.isLocked()) { inCallback = false; return; }
+    // se in questo istante si sta spostando un fader si aspetta un attimo (al massimo un quinto del blocco)
+    // invece di lasciare un buco di silenzio
+    bool got = lock.tryEnter();
+    if (! got)
+    {
+        const int64 limit = Time::getHighResolutionTicks() + (int64) (0.2 * n / jmax (1.0, curRate) * (double) Time::getHighResolutionTicksPerSecond());
+        while (! (got = lock.tryEnter()) && Time::getHighResolutionTicks() < limit) {}
+    }
+    if (! got) { ++stats.skipped; inCallback = false; return; }
+    struct Unlock { CriticalSection& c; ~Unlock() { c.exit(); } } unlock { lock };
+
+    // prova di tenuta senza mixer: segnali finti su tutti gli ingressi, uscite mute
+    const bool fake = fakeSignals.load();
+    if (fake) fillFake (n);
 
     // MIDI arrivato durante il blocco, una volta sola per tutti i dispositivi
     const ScopedTryLock ml (midiLock);
@@ -1423,15 +1484,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
             if (pos < project->loopEnd) len = (int) jmin ((int64) len, project->loopEnd - pos);
         }
 
-        const float* inSeg[256];
+        const float* inSeg[256] {};
         float* outSeg[256];
-        const int ni = jmin (numIn, 256), no = jmin (numOut, 256);
-        for (int c = 0; c < ni; ++c) inSeg[c] = in[c] != nullptr ? in[c] + done : nullptr;
+        const int ni = fake ? 64 : jmin (numIn, 256), no = jmin (numOut, 256);
+        for (int c = 0; c < ni; ++c) inSeg[c] = fake ? fakeBuf.getReadPointer (c & 1) + done : in[c] != nullptr ? in[c] + done : nullptr;
         for (int c = 0; c < no; ++c) outSeg[c] = out[c] != nullptr ? out[c] + done : nullptr;
 
         renderTracks (inSeg, ni, outSeg, no, len, done, pos, play, rec, false, masterBuf, listenBuf);
 
-        if (masterToSecond) second.push (masterBuf.getReadPointer (0), masterBuf.getReadPointer (1), len);
+        if (masterToSecond) { if (! fake) second.push (masterBuf.getReadPointer (0), masterBuf.getReadPointer (1), len); }
         else if (mode == Mode::Studio)
         {
             outPair (masterPair, masterBuf.getReadPointer (0), masterBuf.getReadPointer (1), done, len);
@@ -1441,7 +1502,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
         if (mode == Mode::Bridge && play)
         {
             if (project->listenOnOtherDevice && second.isOpen())
-                second.push (listenBuf.getReadPointer (0), listenBuf.getReadPointer (1), len);
+                { if (! fake) second.push (listenBuf.getReadPointer (0), listenBuf.getReadPointer (1), len); }
             else
                 outPair (project->listenOut, listenBuf.getReadPointer (0), listenBuf.getReadPointer (1), done, len);
         }
@@ -1457,7 +1518,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
             const int metroPair = project->metroOut >= 0 ? project->metroOut
                                 : mode == Mode::Studio ? masterPair : mode == Mode::Bridge ? project->listenOut : 0;
             if ((mode == Mode::Bridge || masterToSecond) && project->metroOut < 0 && project->listenOnOtherDevice && second.isOpen())
-                second.push (c0, c0, len);
+                { if (! fake) second.push (c0, c0, len); }
             else
                 outPair (metroPair, c0, c0, done, len);
         }
@@ -1479,6 +1540,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
         }
         done += len;
     }
+
+    if (fake)
+        for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) FloatVectorOperations::clear (out[c], n);
 
     // dissolvenza generale (cambio di modello)
     const float target = fadeTarget.load();

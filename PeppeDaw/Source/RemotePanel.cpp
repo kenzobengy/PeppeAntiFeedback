@@ -7,6 +7,7 @@ using namespace juce;
 
 RemoteManager::RemoteManager (AudioEngine& e) : engine (e)
 {
+    loadWifi();
     server.page = String::fromUTF8 (BinaryData::telecomando_html, BinaryData::telecomando_htmlSize).replace ("%VERSIONE%", DAW_VERSION_TEXT);
     server.onMessage = [this] (int c, const var& v) { message (c, v); };
     server.onClient = [this] (int c, bool on) {
@@ -20,7 +21,6 @@ RemoteManager::~RemoteManager()
 {
     if (window != nullptr) delete window.getComponent();
     server.stop();
-    Desktop::getInstance().setScreenSaverEnabled (true);
 }
 
 void RemoteManager::setView (ProjectView* v)
@@ -48,6 +48,40 @@ void RemoteManager::newPin()
     server.setPin (pin());
 }
 
+void RemoteManager::loadWifi()
+{
+    auto& s = engine.settings();
+    wifiName = s.getValue ("telecomando_wifi_nome");
+    wifiPassword = s.getValue ("telecomando_wifi_password");
+    wifiRemember = wifiPassword.isNotEmpty();
+}
+
+void RemoteManager::saveWifi()
+{
+    auto& s = engine.settings();
+    s.setValue ("telecomando_wifi_nome", wifiName);
+    // la password resta sul computer solo se lo chiede l'utente
+    if (wifiRemember) s.setValue ("telecomando_wifi_password", wifiPassword);
+    else s.removeValue ("telecomando_wifi_password");
+    s.saveIfNeeded();
+}
+
+String RemoteManager::wifiCode() const
+{
+    auto esc = [] (const String& t) {
+        String r;
+        for (auto p = t.getCharPointer(); ! p.isEmpty();)
+        {
+            const auto c = p.getAndAdvance();
+            if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') r << '\\';
+            r << String::charToString (c);
+        }
+        return r;
+    };
+    return "WIFI:T:" + String (wifiPassword.isEmpty() ? "nopass" : "WPA") + ";S:" + esc (wifiName) + ";"
+           + (wifiPassword.isEmpty() ? String() : "P:" + esc (wifiPassword) + ";") + ";";
+}
+
 String RemoteManager::url (const String& address, bool withPin) const
 {
     return "http://" + address + ":" + String (server.getPort()) + (withPin ? "/#" + pin() : String());
@@ -61,13 +95,13 @@ bool RemoteManager::setOn (bool on, String& error)
     {
         stopTimer();
         server.stop();
-        Desktop::getInstance().setScreenSaverEnabled (true);
+        awake.reset();
         if (onChanged) onChanged();
         return true;
     }
     if (! server.start (8765, pin(), error)) return false;
     // il computer resta da solo sul tavolo: non deve addormentarsi mentre lo comandi da lontano
-    Desktop::getInstance().setScreenSaverEnabled (false);
+    if (awake == nullptr) awake = std::make_unique<KeepAwake>();
     startTimer (80);
     if (onChanged) onChanged();
     return true;
@@ -160,7 +194,18 @@ public:
         bPin.setTooltip ("Cambia il PIN e scollega i telecomandi collegati");
         bCopy.onClick = [this] { SystemClipboard::copyTextToClipboard (manager.url (address(), false)); };
         net.onChange = [this] { manager.engine.settings().setValue ("telecomando_rete", address()); sync(); };
-        for (auto* l : { &lNet, &lUrl, &lPin, &lStatus, &lHelp }) addAndMakeVisible (*l);
+        for (auto* l : { &lNet, &lUrl, &lPin, &lStatus, &lHelp, &l1, &l2 }) addAndMakeVisible (*l);
+        l1.setText ("1. Collegati al Wi-Fi", dontSendNotification);
+        l2.setText ("2. Apri il telecomando", dontSendNotification);
+        for (auto* l : { &l1, &l2 }) { l->setFont (FontOptions (16.0f, Font::bold)); l->setJustificationType (Justification::centred); }
+        bWifi.onClick = [this] {
+            if (manager.wifiName.isEmpty()) { editWifi(); return; }
+            showWifi = ! showWifi;
+            sync();
+        };
+        bWifiEdit.onClick = [this] { editWifi(); };
+        addAndMakeVisible (bWifi);
+        addAndMakeVisible (bWifiEdit);
         lNet.setText ("Rete:", dontSendNotification);
         lUrl.setFont (FontOptions (21.0f, Font::bold));
         lUrl.setColour (Label::textColourId, col::accent);
@@ -172,7 +217,7 @@ public:
         for (auto* c : { (Component*) &bOn, (Component*) &bPin, (Component*) &bCopy, (Component*) &net }) addAndMakeVisible (*c);
         fillNet();
         sync();
-        setSize (640, 470);
+        setSize (700, 600);
         startTimer (700);
     }
 
@@ -197,12 +242,18 @@ public:
         bOn.setToggleState (on, dontSendNotification);
         bOn.setButtonText (on ? "TELECOMANDO ACCESO" : "Accendi il telecomando");
         for (auto* c : { (Component*) &lUrl, (Component*) &lPin, (Component*) &bPin, (Component*) &bCopy }) c->setVisible (on && hasNet);
-        qr = Image();
+        const bool hasWifi = manager.wifiName.isNotEmpty();
+        for (auto* c : { (Component*) &l1, (Component*) &l2, (Component*) &bWifi }) c->setVisible (on && hasNet);
+        bWifiEdit.setVisible (on && hasNet && hasWifi);
+        bWifi.setButtonText (! hasWifi ? "Aggiungi il Wi-Fi..." : showWifi ? "Nascondi" : "Mostra il codice Wi-Fi");
+        bWifi.setTooltip ("Per chi non conosce la password: inquadra il codice e si collega");
+        qr = qrWifi = Image();
+        if (on && hasNet && hasWifi && showWifi) qrWifi = makeQr (manager.wifiCode());
         if (on && hasNet)
         {
             lUrl.setText (manager.url (address(), false), dontSendNotification);
             lPin.setText ("PIN  " + manager.pin().substring (0, 3) + " " + manager.pin().substring (3), dontSendNotification);
-            makeQr (manager.url (address(), true));
+            qr = makeQr (manager.url (address(), true));
         }
         updateStatus();
         repaint();
@@ -222,7 +273,7 @@ public:
         else
         {
             s = "In attesa del tablet...";
-            h = String::fromUTF8 ("Inquadra il codice col tablet, oppure scrivi l'indirizzo nel browser e poi il PIN.\n\n"
+            h = String::fromUTF8 ("Inquadra il codice 2 col tablet (prima l'1 se non \xc3\xa8 ancora sul Wi-Fi), oppure scrivi l'indirizzo nel browser e poi il PIN.\n\n"
                                   "Non si collega?\n"
                                   "- Tablet e computer devono essere sulla stessa rete Wi-Fi (non quella \"ospiti\").\n"
                                   "- Se ci sono pi\xc3\xb9 reti, prova a sceglierne un'altra qui sopra.\n"
@@ -234,45 +285,92 @@ public:
         lHelp.setText (h, dontSendNotification);
     }
 
-    void makeQr (const String& text)
+    static Image makeQr (const String& text)
     {
         const auto q = qrcodegen::QrCode::encodeText (text.toRawUTF8(), qrcodegen::QrCode::Ecc::MEDIUM);
         const int n = q.getSize(), border = 4, k = 6;
-        qr = Image (Image::RGB, (n + 2 * border) * k, (n + 2 * border) * k, false);
-        Graphics g (qr);
+        Image im (Image::RGB, (n + 2 * border) * k, (n + 2 * border) * k, false);
+        Graphics g (im);
         g.fillAll (Colours::white);
         g.setColour (Colours::black);
         for (int y = 0; y < n; ++y)
             for (int x = 0; x < n; ++x)
                 if (q.getModule (x, y)) g.fillRect ((x + border) * k, (y + border) * k, k, k);
+        return im;
+    }
+
+    void editWifi()
+    {
+        auto* aw = new AlertWindow ("Wi-Fi per i tablet", String::fromUTF8 ("Scrivi nome e password della rete, come sono sul router.\n"
+                                    "Il codice QR contiene la password: chi si collega potr\xc3\xa0 ritrovarla sul suo dispositivo."), MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor ("n", manager.wifiName, "Nome della rete (maiuscole e minuscole contano)");
+        aw->addTextEditor ("p", manager.wifiPassword, "Password (vuota = rete aperta)", true);
+        aw->addComboBox ("r", { "Non ricordare la password", "Ricorda la password su questo computer" });
+        aw->getComboBoxComponent ("r")->setSelectedItemIndex (manager.wifiRemember ? 1 : 0);
+        aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([sp = SafePointer<RemotePanel> (this), aw] (int res) {
+            if (res != 1 || sp == nullptr) return;
+            auto& m = sp->manager;
+            m.wifiName = aw->getTextEditorContents ("n").trim();
+            m.wifiPassword = aw->getTextEditorContents ("p");
+            m.wifiRemember = aw->getComboBoxComponent ("r")->getSelectedItemIndex() == 1;
+            m.saveWifi();
+            sp->showWifi = m.wifiName.isNotEmpty();
+            sp->sync();
+        }), true);
     }
 
     void paint (Graphics& g) override
     {
         g.fillAll (col::panel);
-        if (qr.isValid()) g.drawImage (qr, qrArea.toFloat(), RectanglePlacement::centred);
-        else { g.setColour (col::bg); g.fillRoundedRectangle (qrArea.toFloat(), 6.0f); }
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto& im = i == 0 ? qrWifi : qr;
+            const auto area = i == 0 ? wifiArea : qrArea;
+            if (im.isValid()) { g.drawImage (im, area.toFloat(), RectanglePlacement::centred); continue; }
+            g.setColour (col::bg);
+            g.fillRoundedRectangle (area.toFloat(), 6.0f);
+            if (i == 0 && manager.isOn())
+            {
+                g.setColour (col::dim);
+                g.setFont (FontOptions (14.0f));
+                g.drawFittedText (manager.wifiName.isEmpty() ? String ("Facoltativo: serve a chi non conosce la password del Wi-Fi") : "Rete: " + manager.wifiName + "\n\nCodice nascosto",
+                                  area.reduced (16), Justification::centred, 6);
+            }
+        }
     }
 
     void resized() override
     {
         auto r = getLocalBounds().reduced (16);
         bOn.setBounds (r.removeFromTop (44));
-        r.removeFromTop (12);
-        auto top = r.removeFromTop (220);
-        qrArea = top.removeFromLeft (220);
-        top.removeFromLeft (16);
-        auto a = top.removeFromTop (30);
-        lNet.setBounds (a.removeFromLeft (50));
-        net.setBounds (a);
-        top.removeFromTop (10);
-        lUrl.setBounds (top.removeFromTop (32));
-        bCopy.setBounds (top.removeFromTop (30).removeFromLeft (150));
-        top.removeFromTop (12);
-        lPin.setBounds (top.removeFromTop (32));
-        bPin.setBounds (top.removeFromTop (30).removeFromLeft (150));
         r.removeFromTop (8);
-        lStatus.setBounds (r.removeFromTop (26));
+        auto a = r.removeFromTop (30);
+        lNet.setBounds (a.removeFromLeft (50));
+        net.setBounds (a.removeFromLeft (260));
+        r.removeFromTop (8);
+        auto codes = r.removeFromTop (290);
+        auto left = codes.removeFromLeft (codes.getWidth() / 2).reduced (6, 0), right = codes.reduced (6, 0);
+        l1.setBounds (left.removeFromTop (24));
+        l2.setBounds (right.removeFromTop (24));
+        wifiArea = left.removeFromTop (210).withSizeKeepingCentre (210, 210);
+        qrArea = right.removeFromTop (210).withSizeKeepingCentre (210, 210);
+        left.removeFromTop (8);
+        auto w = left.removeFromTop (32);
+        bWifiEdit.setBounds (w.removeFromRight (110));
+        w.removeFromRight (6);
+        bWifi.setBounds (w);
+        right.removeFromTop (4);
+        lUrl.setBounds (right.removeFromTop (28));
+        lUrl.setJustificationType (Justification::centred);
+        r.removeFromTop (2);
+        auto p = r.removeFromTop (32);
+        lPin.setBounds (p.removeFromLeft (180));
+        bPin.setBounds (p.removeFromLeft (120).reduced (2, 1));
+        bCopy.setBounds (p.removeFromRight (150).reduced (2, 1));
+        r.removeFromTop (6);
+        lStatus.setBounds (r.removeFromTop (24));
         lHelp.setBounds (r);
     }
 
@@ -284,12 +382,13 @@ private:
         if (before != shown) sync(); else updateStatus();
     }
     RemoteManager& manager;
-    TextButton bOn, bPin { "Nuovo PIN" }, bCopy { "Copia indirizzo" };
+    TextButton bOn, bPin { "Nuovo PIN" }, bCopy { "Copia indirizzo" }, bWifi, bWifiEdit { "Modifica..." };
     ComboBox net;
-    Label lNet, lUrl, lPin, lStatus, lHelp;
+    Label lNet, lUrl, lPin, lStatus, lHelp, l1, l2;
+    bool showWifi = false;
     StringArray shown { "-" };
-    Image qr;
-    Rectangle<int> qrArea;
+    Image qr, qrWifi;
+    Rectangle<int> qrArea, wifiArea;
 };
 
 void RemoteManager::showPanel (Component* around)

@@ -18,6 +18,7 @@ struct Chain
     std::atomic<int> eqPos { 0 };
     std::atomic<bool> allNotesOff { false };
     juce::SpinLock lock;
+    std::array<std::atomic<juce::int64>, 4> ticks {};       // tempo speso da ogni plugin (prova di tenuta)
     std::array<const char*, 4> spot { nullptr, nullptr, nullptr, nullptr };   // nome per la diagnostica
 };
 
@@ -138,6 +139,22 @@ public:
     void endExport();
     void renderOffline (juce::int64 pos, int n, juce::AudioBuffer<float>& master);
 
+    // prova di tenuta: contatori scritti dal thread audio e letti (e azzerati) dalla finestra
+    struct Stats
+    {
+        std::atomic<bool> on { false };
+        std::atomic<juce::int64> usedUs { 0 }, spanUs { 0 };
+        std::atomic<int> blocks { 0 }, over { 0 }, skipped { 0 }, late { 0 };
+        std::atomic<float> maxLoad { 0.0f };
+        juce::int64 last = 0;
+    };
+    Stats stats;
+    void setFakeSignals (bool b) { fakeSignals = b; }
+    juce::int64 takePluginTicks (int track, int slot)
+    {
+        return track < (int) chains.size() ? chains[(size_t) track]->ticks[(size_t) slot].exchange (0) : 0;
+    }
+
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override;
@@ -150,6 +167,8 @@ public:
                               double sampleRate, double bpm, int sigNum, int sigDen);
 
 private:
+    void processDevice (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext&);
+    void fillFake (int n);
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
 
     struct ClipRt
@@ -225,6 +244,11 @@ private:
     juce::int64 recordStart = 0;
     juce::AudioBuffer<float> trackBuf { 2, 4096 }, masterBuf { 2, 4096 }, listenBuf { 2, 4096 }, clickBuf { 1, 4096 },
                              clipBuf { 2, 4096 }, tmpBuf { 2, 4096 }, dryBuf { 2, 4096 }, pluginBuf { 32, 4096 };
+    std::atomic<bool> fakeSignals { false };
+    juce::AudioBuffer<float> fakeBuf { 2, 4096 };
+    int fakePos = 0;
+    float fakePhase = 0.0f;
+    juce::uint32 fakeSeed = 1;
     int xrunBase = 0;
     bool midiValid = false;
     std::vector<juce::AudioBuffer<float>> fxIn;               // ingressi degli effetti condivisi

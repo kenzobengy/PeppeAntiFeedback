@@ -37,7 +37,7 @@ target_sources(PalcoDawLite PRIVATE
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp
     Source/Exporter.cpp Source/AlsWriter.cpp Source/Templates.cpp Source/EqEditor.cpp
     Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
-    Source/RemoteServer.cpp Source/RemoteControl.cpp Source/RemotePanel.cpp ThirdParty/qrcodegen/qrcodegen.cpp
+    Source/RemoteServer.cpp Source/RemoteControl.cpp Source/RemotePanel.cpp Source/StressTest.cpp Source/SystemProbe.cpp ThirdParty/qrcodegen/qrcodegen.cpp
     ${SHINE_SOURCES})
 
 set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
@@ -54,6 +54,10 @@ if(WIN32 AND DEFINED ASIO_SDK_DIR AND EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h"
     message(STATUS "ASIO abilitato: ${ASIO_SDK_DIR}")
     target_include_directories(PalcoDawLite PRIVATE "${ASIO_SDK_DIR}/common")
     target_compile_definitions(PalcoDawLite PRIVATE JUCE_ASIO=1)
+endif()
+
+if(APPLE)
+    target_link_libraries(PalcoDawLite PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()
 
 target_link_libraries(PalcoDawLite PRIVATE
