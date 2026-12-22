@@ -39,6 +39,9 @@ public:
     void remoteFlushUi();
     void setRemoteStatus (bool on, int clients);
     void showStress();
+    void fixRate();
+    void applyGraphicsSpeed();
+    void mouseUp (const juce::MouseEvent&) override;
     std::function<void (juce::File)> onOpenFile;
 
     // MixerHost
@@ -145,6 +148,7 @@ private:
                      bTemplates { "Modelli" }, bInfo { "Info" };
     juce::Label nameLabel, status;
     juce::TextButton cpuBtn;
+    int uiHz = 30;
     int cpuTicks = 0, lastXruns = 0;
     // riga 2: trasporto e tempo
     juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" }, bLoop { "LOOP" }, bLoopMenu { "..." };

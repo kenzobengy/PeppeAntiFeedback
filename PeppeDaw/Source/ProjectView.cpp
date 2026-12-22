@@ -1,4 +1,5 @@
 #include "ProjectView.h"
+#include "ResourceCheck.h"
 #include "Exporter.h"
 #include "EqEditor.h"
 #include "Templates.h"
@@ -819,6 +820,7 @@ public:
         setContentOwned (new Wrapper (ed, File::createLegalFileName (key), o.engine.settings()), true);
         setResizable (false, false);
         setTopLeftPosition (owner.getScreenX() + 80 + 30 * slot, owner.getScreenY() + 120 + 30 * slot);
+        keepOnScreen (*this);
         setVisible (true);
         Diag::debug ("Finestra plugin aperta: " + title);
     }
@@ -874,6 +876,7 @@ public:
         addKeyListener (&owner);
         centreAroundComponent (&o, getWidth(), getHeight());
         setTopLeftPosition (getX() + 30 * (t % 6), getY() + 30 * (t % 6));
+        keepOnScreen (*this);
         setVisible (true);
         toFront (true);
     }
@@ -937,6 +940,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     nameLabel.setFont (FontOptions (16.0f, Font::bold));
     status.setFont (FontOptions (14.0f));
     status.setJustificationType (Justification::centredRight);
+    status.addMouseListener (this, false);         // tocco: sistema la frequenza diversa
     timeLabel.setFont (FontOptions (Font::getDefaultMonospacedFontName(), 22.0f, Font::bold));
     timeLabel.setJustificationType (Justification::centred);
     timeLabel.setColour (Label::backgroundColourId, col::bg);
@@ -1185,7 +1189,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     deviceChanged();
     setViewMode (project.viewMode);
     noFocusOnButtons (*this);
-    startTimerHz (30);
+    applyGraphicsSpeed();
 }
 
 ProjectView::~ProjectView()
@@ -1313,7 +1317,7 @@ void ProjectView::deviceChanged()
     {
         status.setColour (Label::textColourId, col::red);
         status.setText ("La scheda lavora a " + String (engine.deviceRate() / 1000.0, 1) + " kHz, il progetto a "
-                        + String (project.sampleRate / 1000.0, 1) + " kHz: cambiala in Audio. Play e Rec bloccati.",
+                        + String (project.sampleRate / 1000.0, 1) + " kHz. Play e Rec bloccati: tocca qui per sistemare.",
                         dontSendNotification);
     }
     else if (project.mode != Mode::Studio && engine.deviceBlock() > 256)
@@ -1876,7 +1880,7 @@ void ProjectView::showNote (const String& text)
     note.setText (text, dontSendNotification);
     note.setVisible (true);
     note.toFront (false);
-    noteTicks = 30 * 7;
+    noteTicks = uiHz * 7;
 }
 
 //==============================================================================
@@ -2129,13 +2133,69 @@ void ProjectView::remoteSyncEqWindows()
         if (auto* ed = dynamic_cast<EqEditor*> (w->getContentComponent())) ed->refreshFromModel();
 }
 
+void ProjectView::applyGraphicsSpeed()
+{
+    uiHz = lightGraphics (engine.settings()) ? 14 : 30;
+    startTimerHz (uiHz);
+}
+
+void ProjectView::mouseUp (const MouseEvent& e)
+{
+    if (e.eventComponent == &status && engine.deviceRate() > 0.0 && ! engine.rateMatches()) fixRate();
+}
+
+// scheda e progetto a frequenze diverse: spiega e propone le due strade
+void ProjectView::fixRate()
+{
+    const double card = engine.deviceRate(), proj = project.sampleRate;
+    if (card <= 0.0) { if (onAudioSettings) onAudioSettings(); return; }
+    auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) > 0.0 ? 1 : 0).replaceCharacter ('.', ',') + " kHz"; };
+    bool empty = ! engine.isRecording() && ! engine.isCounting();
+    for (auto& t : project.tracks) if (! t.clips.empty()) empty = false;
+    String msg;
+    msg << "La scheda audio lavora a " << khz (card) << ", il progetto a " << khz (proj) << String::fromUTF8 (".\nPer suonare devono essere uguali.\n\n");
+    if (empty) msg << String::fromUTF8 ("Il progetto non ha registrazioni: si pu\xc3\xb2 cambiare senza problemi.");
+    else msg << String::fromUTF8 ("Il progetto contiene gi\xc3\xa0 registrazioni a ") << khz (proj) << String::fromUTF8 (": va cambiata la scheda (con un mixer digitale, controlla anche la frequenza impostata sul mixer).");
+    auto* aw = new AlertWindow ("Frequenze diverse", msg, MessageBoxIconType::WarningIcon, this);
+    if (empty) aw->addButton ("Porta il progetto a " + khz (card), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Prova a cambiare la scheda", 2);
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    Component::SafePointer<ProjectView> sp (this);
+    aw->enterModalState (true, ModalCallbackFunction::create ([sp, card, khz] (int res) {
+        if (res == 0 || sp == nullptr) return;
+        auto& v = *sp;
+        if (res == 1)
+        {
+            v.engine.stop();
+            const double k = card / v.project.sampleRate;
+            v.project.sampleRate = card;
+            v.project.loopStart = (int64) std::llround ((double) v.project.loopStart * k);
+            v.project.loopEnd = (int64) std::llround ((double) v.project.loopEnd * k);
+            for (auto& m : v.project.markers) m.pos = (int64) std::llround ((double) m.pos * k);
+            v.engine.setPosition (0);
+            v.engine.rebuild();
+            v.engine.updateTrackFlags();
+            v.markDirty();
+        }
+        else v.engine.applyProjectRate();
+        v.deviceChanged();
+        v.updateTransportButtons();
+        v.repaint();
+        if (! v.engine.rateMatches())
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Frequenza",
+                "La scheda non accetta " + khz (v.project.sampleRate) + String::fromUTF8 (".\nScegli un'altra scheda o un'altra frequenza in Audio."), "OK", sp.getComponent());
+    }), true);
+}
+
 void ProjectView::showStress()
 {
     if (stress == nullptr)
     {
         stress = std::make_unique<StressTest> (engine);
         DialogWindow::LaunchOptions o;
-        o.content.setOwned (new StressPanel (*stress));
+        auto* sp = new StressPanel (*stress);
+        sp->onRateMismatch = [this] { fixRate(); };
+        o.content.setOwned (sp);
         o.dialogTitle = "Prova di tenuta";
         o.dialogBackgroundColour = col::panel;
         o.escapeKeyTriggersCloseButton = true;
@@ -2144,6 +2204,7 @@ void ProjectView::showStress()
         o.componentToCentreAround = this;
         stressWindow.reset (o.create());       // non blocca il resto: durante la prova si lavora
     }
+    keepOnScreen (*stressWindow);
     stressWindow->setVisible (true);
     stressWindow->toFront (true);
 }
@@ -2184,7 +2245,17 @@ void ProjectView::windowsMenu()
     m.addSeparator();
     m.addItem (1, "Porta davanti tutte", n > 0);
     m.addItem (2, "Chiudi tutte", n > 0);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bWindows), [this] (int r) {
+    m.addSeparator();
+    const bool light = lightGraphics (engine.settings());
+    m.addItem (3, "Grafica leggera (per computer lenti)", true, light);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bWindows), [this, light] (int r) {
+        if (r == 3)
+        {
+            engine.settings().setValue ("grafica_leggera", light ? 0 : 1);
+            engine.settings().saveIfNeeded();
+            applyGraphicsSpeed();
+            mixer->applyGraphicsSpeed();
+        }
         if (r == 1) { for (auto* w : pluginWindows) w->toFront (false); for (auto* w : eqWindows) w->toFront (false); }
         if (r == 2) { pluginWindows.clear(); eqWindows.clear(); }
         if (r >= 2000 && r - 2000 < eqWindows.size()) eqWindows[r - 2000]->toFront (true);
@@ -2528,7 +2599,7 @@ void ProjectView::timerCallback()
 
     // backup silenzioso ogni 2 secondi circa se ci sono modifiche (il progetto salvato non si tocca)
     if (engine.takeNewRecordings()) { markDirty(); refreshTracks(); }
-    if (project.dirty && ++autosaveTicks > 60 && ! engine.isRecording())
+    if (project.dirty && ++autosaveTicks > 2 * uiHz && ! engine.isRecording())
     {
         autosaveTicks = 0;
         engine.backupProject();
@@ -2542,7 +2613,7 @@ void ProjectView::timerCallback()
         bStress.setColour (TextButton::buttonColourId, run ? col::green.darker (0.35f) : col::panel.brighter (0.08f));
     }
     // indicatore CPU, due volte al secondo
-    if (++cpuTicks >= 15)
+    if (++cpuTicks >= uiHz / 2)
     {
         cpuTicks = 0;
         const double cpu = engine.getCpuLoad() * 100.0;

@@ -1,8 +1,10 @@
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
-#include <juce_dsp/juce_dsp.h>
+#include "FastSpectrum.h"
 #include <vector>
 #include <array>
+#include <atomic>
+#include <memory>
 
 // Origine di un notch fisso nel profilo
 enum class NotchSource { Auto = 0, Manuale = 1, Live = 2 };
@@ -86,7 +88,10 @@ public:
     static constexpr int learnRecurrentCount = 3;
 
     Engine();
+    ~Engine();
     void prepare (double sampleRate);
+    // true = analisi subito, nello stesso giro (esportazioni, prove); false = analisi in un thread a parte
+    void setOffline (bool b) { offline.store (b); }
     void reset();
     void process (float* data, int numSamples);
 
@@ -138,9 +143,35 @@ private:
         bool seen = false;
     };
 
+    struct Cand { float bin = 0, mag = 0; };
+    static constexpr int maxCands = 5;
+
+    void setup (double sampleRate);
     void updateCoeffs (RtNotch& n);
     void runFrame();
     void detect();
+    int  findCandidates (const std::vector<float>& mag, float sensitivity, Cand* out) const;
+    void track (const Cand* cands, int count, float confirmMs);
+    void updateSpectrum (const std::vector<float>& mag);
+    bool spectrumWanted() const;
+    void spectrumOf (const std::vector<float>& ring, unsigned end, FastSpectrum& fs, std::vector<float>& mag) const;
+
+    // --- analisi dal vivo in un thread a parte: il percorso audio consegna i blocchi e riceve i candidati
+    class Worker;
+    std::unique_ptr<Worker> worker;
+    void startWorker();
+    void stopWorker();
+    void workerLoop (juce::Thread& t);
+    void takeResults();
+    static constexpr int ringSize = 1 << 15, queueSize = 16;
+    struct Frame  { unsigned end = 0; int epoch = 0; float sens = 50.0f; bool detect = false, quiet = false; };
+    struct Result { int epoch = 0, count = 0; std::array<Cand, maxCands> c; };
+    std::array<Frame, queueSize> frames;
+    std::array<Result, queueSize> results;
+    std::atomic<unsigned> frameIn { 0 }, frameOut { 0 }, resIn { 0 }, resOut { 0 };
+    std::atomic<int> epoch { 0 };
+    std::atomic<bool> offline { false };
+    mutable std::atomic<juce::uint32> lastView { 0 };
     void onDetection (float freq);
     void liveTrigger (float freq);
     void calTrigger (float freq);
@@ -159,9 +190,11 @@ private:
     double sr = 48000.0;
     double sampleCount = 0;
     int fftOrder = 12, fftSize = 4096, hop = 512;
-    std::unique_ptr<juce::dsp::FFT> fft;
-    std::vector<float> window, fifo, noiseFifo, fftData, magDb;
-    int fifoPos = 0, hopCounter = 0;
+    FastSpectrum fft, workerFft;                       // uno per thread
+    std::vector<float> ring, noiseRing, magDb, workerMag;
+    unsigned ringPos = 0;
+    int hopCounter = 0, quietHops = 0;
+    float hopEnergy = 0.0f;
 
     std::array<RtNotch, maxNotches> notches;
     std::array<Tracker, 16> trackers;

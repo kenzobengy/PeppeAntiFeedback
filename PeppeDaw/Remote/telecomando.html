@@ -320,7 +320,7 @@ function slider(name,key,get,to,from,txt,set,cls){
 
 // ---- EQ (stesse formule del motore di PalcoDaw)
 let eqI=0,eqN="",eqS=2,eqR=[],eqKey="";
-const TY=["Taglia bassi","Campana","Taglia alti"],BC=["#2fa8e0","#3ccf6e","#ff9f1c","#b07cff","#ff6f91"];
+const TY=["Taglia bassi","Campana","Taglia alti","Scaffale bassi","Scaffale alti"],BC=["#2fa8e0","#3ccf6e","#ff9f1c","#b07cff","#ff6f91"];
 function pk(sr,f,q,g){const A=Math.pow(10,g/40),w=2*Math.PI*f/sr,al=Math.sin(w)/(2*q),c=Math.cos(w),a=1+al/A;return[(1+al*A)/a,-2*c/a,(1-al*A)/a,-2*c/a,(1-al/A)/a]}
 function pass(sr,f,q,hi){const w=2*Math.PI*f/sr,al=Math.sin(w)/(2*q),c=Math.cos(w),a=1+al,s=hi?1+c:1-c;return[s/2/a,(hi?-s:s)/a,s/2/a,-2*c/a,(1-al)/a]}
 function shelf(sr,f,g,hi){const A=Math.pow(10,g/40),w=2*Math.PI*f/sr,c=Math.cos(w),al=Math.sin(w)/2*Math.SQRT2,s=2*Math.sqrt(A)*al,k=hi?-1:1;
@@ -329,7 +329,7 @@ function mag(h,f,sr){const w=2*Math.PI*f/sr,c1=Math.cos(w),s1=Math.sin(w),c2=Mat
   const nr=h[0]+h[1]*c1+h[2]*c2,ni=h[1]*s1+h[2]*s2,dr=1+h[3]*c1+h[4]*c2,di=h[3]*s1+h[4]*s2;return 10*Math.log10(Math.max(1e-18,(nr*nr+ni*ni)/(dr*dr+di*di)))}
 function design(e,sr){const d=[],ny=sr*.49;
   if(e.st===1){if(Math.abs(e.lo)>.05)d.push(shelf(sr,120,e.lo,false));if(Math.abs(e.mi)>.05)d.push(pk(sr,Math.min(e.mf,ny),.8,e.mi));if(Math.abs(e.hi)>.05)d.push(shelf(sr,Math.min(8000,ny),e.hi,true));return d}
-  e.b.forEach(b=>{if(!b[0])return;const f=clamp(b[2],10,ny);if(b[1]===1){if(Math.abs(b[3])>.05)d.push(pk(sr,f,Math.max(.1,b[4]),b[3]));return}
+  e.b.forEach(b=>{if(!b[0])return;const f=clamp(b[2],10,ny);if(b[1]===1){if(Math.abs(b[3])>.05)d.push(pk(sr,f,Math.max(.1,b[4]),b[3]));return}if(b[1]>2){if(Math.abs(b[3])>.05)d.push(shelf(sr,f,b[3],b[1]===4));return}
     const o=clamp(b[5]/6,2,8);for(let k=0;k<o/2;k++)d.push(pass(sr,f,1/(2*Math.cos(Math.PI*(2*k+1)/(2*o))),b[1]===0))});return d}
 const eK=(f,b)=>"e"+eqI+f+(b===undefined?"":b);
 function eqNow(){const e=S.tr[eqI].eq;return{on:cur(eK("on"),e.on),st:e.st,pos:e.pos,lo:cur(eK("lo"),e.lo),mi:cur(eK("mi"),e.mi),hi:cur(eK("hi"),e.hi),mf:cur(eK("mf"),e.mf),
@@ -339,13 +339,14 @@ const eqPush=(k,o)=>push(k,{c:"eq",i:eqI,n:eqN,...o});
 const fTo=f=>Math.log(f/20)/Math.log(1000),fFr=p=>20*Math.pow(1000,p),hz=f=>f>=1000?(f/1000).toFixed(f>=10000?1:2)+" kHz":Math.round(f)+" Hz";
 function openEq(i){eqI=i;eqN=S.tr[i].n;eqKey="";const b=S.tr[i].eq.b,o=b.findIndex(x=>x[0]);eqS=o<0?2:o;$("pEq").classList.add("v");eqDraw()}
 function eqDraw(){
-  const e=eqNow();$("eqT").textContent="EQ \u00B7 "+eqN;onBtn($("eqOn"),e.on);$("eqSt").textContent=e.st?"Passa al GRAFICO":"Passa alle MANOPOLE";
+  const e=eqNow();$("eqT").textContent="EQ \u00B7 "+eqN;onBtn($("eqOn"),e.on);$("eqSt").textContent=e.st?"Avanzato":"Semplice";
   const key=[eqI,e.st,e.pos,eqS,e.b.map(b=>b[0]+"_"+b[1]+"_"+b[5])].join();
   if(key!==eqKey){eqKey=key;eqCtl(e)}else eqR.forEach(r=>r.sy());
   eqGraph(e);
 }
 $("eqOn").onclick=()=>{const v=!eqNow().on;hold(eK("on"),v);eqSend({on:v});eqDraw()};
-$("eqSt").onclick=()=>eqSend({st:S.tr[eqI].eq.st?0:1});
+$("eqSt").onclick=()=>{const e=S.tr[eqI].eq;if(e.st)return eqSend({st:0});
+  if(e.sim)eqSend({st:1});else if(confirm("Questa curva ha regolazioni che i tre pomelli non possono fare.\n\nSe continui viene semplificata e il suono cambia un po'."))eqSend({st:1,si:true})};
 function eqCtl(e){
   const C=$("eqC");endDrags();C.textContent="";eqR=[];
   const sl=(nm,k,b,to,fr,tx)=>{const key=eK(k,b),g=()=>{const q=S.tr[eqI].eq;return b===undefined?q[k]:q.b[b][k==="f"?2:k==="g"?3:4]};
@@ -360,10 +361,10 @@ function eqCtl(e){
     const b=e.b[eqS],i=eqS,row=el("div","chips"),on=el("button");onBtn(on,b[0]);on.textContent="Punto "+(i+1)+(b[0]?" ON":" OFF");
     on.onclick=()=>{const v=!eqNow().b[i][0];hold(eK("bon",i),v);eqSend({b:i,bon:v});eqDraw()};row.append(on);
     const se=el("select");TY.forEach((t,k)=>{const o=el("option","",t);o.value=k;se.append(o)});se.value=b[1];se.onchange=()=>eqSend({b:i,ty:+se.value});row.append(se);
-    if(b[1]!==1){const s2=el("select");[12,24,36,48].forEach(k=>{const o=el("option","",k+" dB/ottava");o.value=k;s2.append(o)});s2.value=b[5];s2.onchange=()=>eqSend({b:i,sl:+s2.value});row.append(s2)}
+    if(b[1]===0||b[1]===2){const s2=el("select");[12,24,36,48].forEach(k=>{const o=el("option","",k+" dB/ottava");o.value=k;s2.append(o)});s2.value=b[5];s2.onchange=()=>eqSend({b:i,sl:+s2.value});row.append(s2)}
     C.append(row);
     sl("Frequenza","f",i,fTo,p=>Math.round(fFr(p)*10)/10,hz);
-    if(b[1]===1){sl("Guadagno","g",i,v=>(v+24)/48,p=>r1(p*48-24),v=>db(v));sl("Larghezza (Q)","q",i,v=>1-Math.log(v/.1)/Math.log(180),p=>Math.round(.1*Math.pow(180,1-p)*100)/100,v=>"Q "+v.toFixed(2))}
+    if(b[1]===1||b[1]>2){sl("Guadagno","g",i,v=>(v+24)/48,p=>r1(p*48-24),v=>db(v));if(b[1]===1)sl("Larghezza (Q)","q",i,v=>1-Math.log(v/.1)/Math.log(180),p=>Math.round(.1*Math.pow(180,1-p)*100)/100,v=>"Q "+v.toFixed(2))}
   }
   const pr=el("div","chips"),ps=el("select");["Prima del plugin 1","Dopo il plugin 1","Dopo il plugin 2","Dopo il plugin 3","Dopo il plugin 4"].forEach((t,k)=>{const o=el("option","","EQ: "+t);o.value=k;ps.append(o)});
   ps.value=e.pos;ps.onchange=()=>eqSend({pos:+ps.value});pr.append(ps);C.append(pr);
@@ -378,15 +379,15 @@ function eqGraph(e){
   c.textAlign="left";[-12,0,12].forEach(d=>{c.fillStyle=d?"#ffffff14":"#ffffff33";c.fillRect(0,Y(d),w,1);c.fillStyle="#9aa3ad";c.fillText((d>0?"+":"")+d,4,Y(d)-3)});
   const ds=design(e,S.sr);c.beginPath();for(let x=0;x<=w;x+=2){let d=0;const f=fFr(x/w);ds.forEach(s=>d+=mag(s,f,S.sr));const y=Y(clamp(d,-30,30));x?c.lineTo(x,y):c.moveTo(x,y)}
   c.strokeStyle=e.on?"#2fa8e0":"#6b7480";c.lineWidth=2.5;c.stroke();
-  if(e.st===0)e.b.forEach((b,i)=>{if(!b[0])return;const x=X(b[2]),y=Y(b[1]===1?b[3]:0);c.beginPath();c.arc(x,y,i===eqS?17:14,0,7);c.fillStyle=BC[i];c.fill();if(i===eqS){c.strokeStyle="#fff";c.lineWidth=2;c.stroke()}
+  if(e.st===0)e.b.forEach((b,i)=>{if(!b[0])return;const x=X(b[2]),y=Y(b[1]===1||b[1]>2?b[3]:0);c.beginPath();c.arc(x,y,i===eqS?17:14,0,7);c.fillStyle=BC[i];c.fill();if(i===eqS){c.strokeStyle="#fff";c.lineWidth=2;c.stroke()}
     c.fillStyle="#10131a";c.font="700 14px system-ui";c.textAlign="center";c.fillText(i+1,x,y+5)});
 }
 {let id=null,ox=0,oy=0,b=0;
  const at=ev=>{const r=cv.getBoundingClientRect();return[ev.clientX-r.left,ev.clientY-r.top]};
  cv.addEventListener("pointerdown",ev=>{const e=eqNow();if(id!==null||e.st||!ok)return;const[x,y]=at(ev);let best=44,k=-1;
-   e.b.forEach((q,i)=>{if(!q[0])return;const px=fTo(q[2])*G.w,py=G.h/2-(q[1]===1?q[3]:0)/24*G.h/2,d=Math.hypot(px-x,py-y);if(d<best){best=d;k=i;ox=px-x;oy=py-y}});
+   e.b.forEach((q,i)=>{if(!q[0])return;const px=fTo(q[2])*G.w,py=G.h/2-(q[1]===1||q[1]>2?q[3]:0)/24*G.h/2,d=Math.hypot(px-x,py-y);if(d<best){best=d;k=i;ox=px-x;oy=py-y}});
    if(k<0)return;b=k;if(eqS!==k){eqS=k;eqDraw()}id=ev.pointerId;cv.setPointerCapture(id)});
- cv.addEventListener("pointermove",ev=>{if(ev.pointerId!==id)return;const[x,y]=at(ev),f=Math.round(fFr(clamp((x+ox)/G.w,0,1))*10)/10,bell=S.tr[eqI].eq.b[b][1]===1,g=Math.round(clamp((G.h/2-y-oy)/(G.h/2)*24,-24,24)*10)/10;
+ cv.addEventListener("pointermove",ev=>{if(ev.pointerId!==id)return;const[x,y]=at(ev),f=Math.round(fFr(clamp((x+ox)/G.w,0,1))*10)/10,bell=S.tr[eqI].eq.b[b][1]%2===1||S.tr[eqI].eq.b[b][1]>2,g=Math.round(clamp((G.h/2-y-oy)/(G.h/2)*24,-24,24)*10)/10;
    hold(eK("f",b),f);const o={b:b,f:f};if(bell){hold(eK("g",b),g);o.g=g}eqPush(eK("xy",b),o);eqR.forEach(r=>r.sy());eqGraph(eqNow())});
  ["pointerup","pointercancel"].forEach(n=>cv.addEventListener(n,ev=>{if(ev.pointerId===id)id=null}))}
 addEventListener("resize",()=>{if(S&&$("pEq").classList.contains("v"))eqDraw()});

@@ -561,6 +561,9 @@ bool AudioEngine::openSecondOutput (String& error)
 //==============================================================================
 double AudioEngine::deviceRate() const
 {
+   #if PALCO_SHOTS
+    if (auto* r = getenv ("PALCO_RATE")) return String (r).getDoubleValue();      // prove: scheda finta
+   #endif
     if (auto* d = deviceManager.getCurrentAudioDevice()) return d->getCurrentSampleRate();
     return 0.0;
 }

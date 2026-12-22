@@ -19,6 +19,7 @@ class StressTest : private juce::Timer
 public:
     explicit StressTest (AudioEngine&);
     ~StressTest() override;
+    bool wrongRate() const { return engine.deviceRate() > 0.0 && ! engine.rateMatches(); }
 
     struct Second { float avg = 0, peak = 0; int lost = 0, late = 0; bool stopped = false; };
     struct Summary
@@ -72,6 +73,7 @@ private:
 class StressPanel : public juce::Component, private juce::Timer
 {
 public:
+    std::function<void()> onRateMismatch;      // scheda e progetto a frequenze diverse
     explicit StressPanel (StressTest&);
     ~StressPanel() override;
     void paint (juce::Graphics&) override;

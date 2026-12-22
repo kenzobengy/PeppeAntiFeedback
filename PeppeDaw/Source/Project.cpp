@@ -86,7 +86,7 @@ static void eqFromVar (const var& v, EqSettings& e)
             auto& bo = bands->getReference (i);
             auto& b = e.bands[(size_t) i];
             b.on = (bool) bo.getProperty ("on", false);
-            b.type = jlimit (0, 2, (int) bo.getProperty ("tipo", 1));
+            b.type = jlimit (0, 4, (int) bo.getProperty ("tipo", 1));
             b.freq = jlimit (20.0f, 20000.0f, (float) bo.getProperty ("freq", 1000.0));
             b.gainDb = jlimit (-24.0f, 24.0f, (float) bo.getProperty ("db", 0.0));
             b.q = jlimit (0.1f, 18.0f, (float) bo.getProperty ("q", 1.0));

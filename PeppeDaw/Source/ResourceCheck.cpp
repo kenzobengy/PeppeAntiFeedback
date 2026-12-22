@@ -3,7 +3,19 @@
 
 using namespace juce;
 
-ResourceSuggestion runResourceCheck()
+bool slowComputer()
+{
+    const int mhz = SystemStats::getCpuSpeedInMegahertz();
+    return SystemStats::getNumCpus() <= 4 && mhz > 0 && mhz <= 1700;
+}
+
+bool lightGraphics (PropertiesFile& st)
+{
+    const int v = st.getIntValue ("grafica_leggera", -1);
+    return v >= 0 ? v == 1 : slowComputer();
+}
+
+ResourceSuggestion runResourceCheck (double cardRate)
 {
     ResourceSuggestion r;
     r.cores = jmax (1, SystemStats::getNumCpus());
@@ -45,10 +57,14 @@ ResourceSuggestion runResourceCheck()
 
     if (r.tracks <= 4)      { r.sampleRate = 44100.0; r.bits = 16; }
     else                    { r.sampleRate = 48000.0; r.bits = 24; }
+    // la frequenza migliore e quella a cui la scheda sta gia lavorando
+    const bool fromCard = cardRate == 44100.0 || cardRate == 48000.0 || cardRate == 88200.0 || cardRate == 96000.0;
+    if (fromCard) r.sampleRate = cardRate;
 
     r.description = "Processori: " + String (r.cores)
                   + (r.ramMB > 0 ? "   Memoria: " + String (r.ramMB / 1024.0, 1) + " GB" : String())
                   + "\nConsigliato: " + String (r.tracks) + " tracce, "
-                  + String (r.sampleRate / 1000.0, r.sampleRate == 44100.0 ? 1 : 0) + " kHz / " + String (r.bits) + " bit";
+                  + String (r.sampleRate / 1000.0, std::fmod (r.sampleRate, 1000.0) > 0.0 ? 1 : 0) + " kHz"
+                  + (fromCard ? " (come la scheda audio)" : "") + " / " + String (r.bits) + " bit";
     return r;
 }

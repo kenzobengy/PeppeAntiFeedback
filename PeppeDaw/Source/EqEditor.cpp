@@ -2,7 +2,7 @@
 
 using namespace juce;
 
-static const char* typeNames[] = { "Passa-alto", "Campana", "Passa-basso" };
+static const char* typeNames[] = { "Passa-alto", "Campana", "Passa-basso", "Scaffale bassi", "Scaffale alti" };
 
 static String num (float v, int dec) { return String (v, dec).replaceCharacter ('.', ','); }
 static float parse (const String& s) { return s.replaceCharacter (',', '.').retainCharacters ("0123456789.-").getFloatValue(); }
@@ -11,15 +11,8 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
 {
     enabled.onClick = [this] { eq.enabled = enabled.getToggleState(); changed (false); };
     addAndMakeVisible (enabled);
-    for (auto* b : { &bGraphic, &bKnobs })
-    {
-        b->setRadioGroupId (800);
-        b->setClickingTogglesState (true);
-        b->setColour (TextButton::buttonOnColourId, col::accent);
-        addAndMakeVisible (*b);
-    }
-    bGraphic.onClick = [this] { if (bGraphic.getToggleState()) { eq.style = 0; changed(); resized(); } };
-    bKnobs.onClick = [this] { if (bKnobs.getToggleState()) { eq.style = 1; changed(); resized(); } };
+    bSwitch.onClick = [this] { switchStyle(); };
+    addAndMakeVisible (bSwitch);
 
     lPos.setText ("Posizione", dontSendNotification);
     addAndMakeVisible (lPos);
@@ -55,7 +48,7 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
         auto& r = rows[(size_t) i];
         r.on.setButtonText (String (i + 1));
         r.on.onClick = [this, i] { eq.bands[(size_t) i].on = rows[(size_t) i].on.getToggleState(); changed(); };
-        r.type.addItemList ({ typeNames[0], typeNames[1], typeNames[2] }, 1);
+        r.type.addItemList ({ typeNames[0], typeNames[1], typeNames[2], typeNames[3], typeNames[4] }, 1);
         r.type.onChange = [this, i] { eq.bands[(size_t) i].type = rows[(size_t) i].type.getSelectedId() - 1; changed(); };
         r.slope.addItemList ({ "12 dB/ott", "24 dB/ott", "36 dB/ott", "48 dB/ott" }, 1);
         r.slope.onChange = [this, i] { eq.bands[(size_t) i].slope = rows[(size_t) i].slope.getSelectedId() * 12; changed(); };
@@ -95,11 +88,50 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
     midFreqEd.setInputRestrictions (6, "0123456789");
     midFreqEd.setJustification (Justification::centred);
     midFreqEd.onReturnKey = midFreqEd.onFocusLost = [this] { eq.midFreq = jlimit (200.0f, 5000.0f, parse (midFreqEd.getText())); changed(); };
+    midFreqSl.setSliderStyle (Slider::LinearHorizontal);
+    midFreqSl.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+    midFreqSl.setNormalisableRange ({ 200.0, 5000.0,
+                                      [] (double lo, double hi, double p) { return lo * std::pow (hi / lo, p); },
+                                      [] (double lo, double hi, double v) { return std::log (v / lo) / std::log (hi / lo); },
+                                      [] (double lo, double hi, double v) { return jlimit (lo, hi, std::round (v / 10.0) * 10.0); } });
+    midFreqSl.setDoubleClickReturnValue (true, 1000.0);
+    midFreqSl.onValueChange = [this] { eq.midFreq = (float) midFreqSl.getValue(); midFreqEd.setText (String ((int) eq.midFreq), false); changed (false); };
+    addAndMakeVisible (midFreqSl);
     addAndMakeVisible (lMidFreq);
     addAndMakeVisible (midFreqEd);
 
     syncFields();
     setSize (760, 560);
+}
+
+void EqEditor::switchStyle()
+{
+    const std::array<float, 4> knobs { eq.lowDb, eq.midDb, eq.highDb, eq.midFreq };
+    if (eq.style == 1)
+    {
+        if (hasSaved && knobs == savedKnobs) { eq.bands = savedBands; eq.style = 0; }
+        else eqswitch::toPoints (eq);
+        hasSaved = false;
+        selBand = -1;
+        changed(); resized(); repaint();
+        return;
+    }
+    auto go = [] (EqEditor& ed) {
+        ed.savedBands = ed.eq.bands;
+        eqswitch::toKnobs (ed.eq, ed.sr);
+        ed.savedKnobs = { ed.eq.lowDb, ed.eq.midDb, ed.eq.highDb, ed.eq.midFreq };
+        ed.hasSaved = true;
+        ed.changed(); ed.resized(); ed.repaint();
+    };
+    if (eqswitch::isSimple (eq)) { go (*this); return; }
+    auto* aw = new AlertWindow ("Torna al semplice", String::fromUTF8 ("Questa curva ha regolazioni che i tre pomelli non possono fare.\n"
+                                "Verr\xc3\xa0 semplificata e il suono cambier\xc3\xa0 un po'.\n\n"
+                                "Se poi non ti piace, premi \"Avanzato...\" prima di toccare i pomelli e chiudere questa finestra: ritrovi la curva di adesso."),
+                                MessageBoxIconType::QuestionIcon, this);
+    aw->addButton ("Semplifica", 1);
+    aw->addButton ("Resta nell'avanzato", 0, KeyPress (KeyPress::escapeKey));
+    Component::SafePointer<EqEditor> sp (this);
+    aw->enterModalState (true, ModalCallbackFunction::create ([sp, go] (int res) { if (res == 1 && sp != nullptr) go (*sp); }), true);
 }
 
 void EqEditor::changed (bool refreshFields)
@@ -112,8 +144,8 @@ void EqEditor::changed (bool refreshFields)
 void EqEditor::syncFields()
 {
     enabled.setToggleState (eq.enabled, dontSendNotification);
-    bGraphic.setToggleState (eq.style == 0, dontSendNotification);
-    bKnobs.setToggleState (eq.style == 1, dontSendNotification);
+    bSwitch.setButtonText (eq.style == 1 ? "Avanzato..." : "Torna al semplice");
+    bSwitch.setTooltip (eq.style == 1 ? "Grafico con 5 punti: parte dai valori dei tre pomelli, il suono non cambia" : "Tre pomelli: Bassi, Medi, Alti");
     position.setSelectedId (eq.position + 1, dontSendNotification);
     for (int i = 0; i < 5; ++i)
     {
@@ -125,9 +157,9 @@ void EqEditor::syncFields()
         r.freq.setText (String ((int) std::round (b.freq)), false);
         r.gain.setText (num (b.gainDb, 1), false);
         r.q.setText (num (b.q, 2), false);
-        r.gain.setEnabled (b.type == 1);
+        r.gain.setEnabled (b.hasGain());
         r.q.setEnabled (b.type == 1);
-        r.slope.setEnabled (b.type != 1);
+        r.slope.setEnabled (b.isCut());
     }
     low.setValue (eq.lowDb, dontSendNotification);
     mid.setValue (eq.midDb, dontSendNotification);
@@ -136,6 +168,7 @@ void EqEditor::syncFields()
     midEd.setText (num (eq.midDb, 1), false);
     highEd.setText (num (eq.highDb, 1), false);
     midFreqEd.setText (String ((int) eq.midFreq), false);
+    midFreqSl.setValue (eq.midFreq, dontSendNotification);
 
     const bool graphic = eq.style == 0;
     for (auto& r : rows)
@@ -144,7 +177,7 @@ void EqEditor::syncFields()
     for (auto* l : { &hOn, &hType, &hFreq, &hGain, &hQ, &hSlope }) l->setVisible (graphic);
     help.setVisible (graphic);
     for (auto* c : { (Component*) &low, (Component*) &mid, (Component*) &high, (Component*) &lowEd, (Component*) &midEd, (Component*) &highEd,
-                     (Component*) &lLow, (Component*) &lMid, (Component*) &lHigh, (Component*) &lMidFreq, (Component*) &midFreqEd })
+                     (Component*) &lLow, (Component*) &lMid, (Component*) &lHigh, (Component*) &lMidFreq, (Component*) &midFreqEd, (Component*) &midFreqSl })
         c->setVisible (! graphic);
 }
 
@@ -162,7 +195,7 @@ float EqEditor::dbForY (float y) const { return ((float) graph.getCentreY() - y)
 Point<float> EqEditor::pointFor (int i) const
 {
     auto& b = eq.bands[(size_t) i];
-    return { xForFreq (b.freq), yForDb (b.type == 1 ? b.gainDb : 0.0f) };
+    return { xForFreq (b.freq), yForDb (b.hasGain() ? b.gainDb : 0.0f) };
 }
 
 // larghezza della campana in ottave <-> Q
@@ -286,7 +319,7 @@ void EqEditor::mouseDrag (const MouseEvent& e)
         return;
     }
     b.freq = jlimit (20.0f, 20000.0f, freqForX (e.position.x));
-    if (b.type == 1) b.gainDb = jlimit (-24.0f, 24.0f, std::round (dbForY (e.position.y) * 10.0f) / 10.0f);
+    if (b.hasGain()) b.gainDb = jlimit (-24.0f, 24.0f, std::round (dbForY (e.position.y) * 10.0f) / 10.0f);
     changed();
 }
 
@@ -325,8 +358,7 @@ void EqEditor::resized()
     auto r = getLocalBounds().reduced (12);
     auto top = r.removeFromTop (34);
     enabled.setBounds (top.removeFromLeft (120));
-    bGraphic.setBounds (top.removeFromLeft (110).reduced (2));
-    bKnobs.setBounds (top.removeFromLeft (110).reduced (2));
+    bSwitch.setBounds (top.removeFromLeft (190).reduced (2));
     top.removeFromLeft (16);
     lPos.setBounds (top.removeFromLeft (70));
     position.setBounds (top.removeFromLeft (190).reduced (0, 3));
@@ -366,7 +398,8 @@ void EqEditor::resized()
             ks[k]->setBounds (c);
         }
         auto fr = r.removeFromTop (34);
-        lMidFreq.setBounds (fr.removeFromLeft (fr.getWidth() / 2));
-        midFreqEd.setBounds (fr.removeFromLeft (100).reduced (0, 2));
+        lMidFreq.setBounds (fr.removeFromLeft (180));
+        midFreqEd.setBounds (fr.removeFromRight (90).reduced (0, 2));
+        midFreqSl.setBounds (fr.reduced (8, 0));
     }
 }

@@ -56,7 +56,9 @@ struct PluginSlot
 struct EqBand
 {
     bool on = false;
-    int type = 1;                // 0 passa-alto, 1 campana, 2 passa-basso
+    int type = 1;                // 0 passa-alto, 1 campana, 2 passa-basso, 3 scaffale bassi, 4 scaffale alti
+    bool hasGain() const { return type == 1 || type >= 3; }
+    bool isCut() const   { return type == 0 || type == 2; }
     float freq = 1000.0f, gainDb = 0.0f, q = 1.0f;
     int slope = 12;              // passa-alto/passa-basso: 12, 24, 36, 48 dB/ottava
 };
@@ -64,7 +66,7 @@ struct EqBand
 struct EqSettings
 {
     bool enabled = false;
-    int style = 0;               // 0 grafico a punti, 1 a manopole
+    int style = 1;               // 0 avanzato (grafico a punti), 1 semplice (tre pomelli): i nuovi partono da qui
     int position = 0;            // posto nella catena: 0 = prima del plugin 1 ... 4 = dopo il plugin 4
     std::array<EqBand, 5> bands;
     float lowDb = 0.0f, midDb = 0.0f, highDb = 0.0f, midFreq = 1000.0f;

@@ -15,6 +15,16 @@ namespace col
     static const juce::Colour green    (0xff3ccf6e);
 }
 
+// finestra dentro lo schermo, con la barra del titolo sempre raggiungibile
+inline void keepOnScreen (juce::Component& w)
+{
+    auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (w.getScreenBounds());
+    if (d == nullptr) return;
+    const auto area = d->userArea.withTrimmedTop (32);
+    w.setTopLeftPosition (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - w.getWidth()), w.getX()),
+                          juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - w.getHeight()), w.getY()));
+}
+
 class DawLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -45,6 +55,30 @@ public:
         setColour (TextEditor::outlineColourId, col::panel.brighter (0.3f));
         setColour (ScrollBar::thumbColourId, col::dim.withAlpha (0.6f));
         setColour (DocumentWindow::textColourId, col::text);
+    }
+    // avvisi: icona piccola a lato, cosi non copre il testo
+    void drawAlertBox (juce::Graphics& g, juce::AlertWindow& a, const juce::Rectangle<int>&, juce::TextLayout& text) override
+    {
+        using namespace juce;
+        auto b = a.getLocalBounds();
+        g.fillAll (a.findColour (AlertWindow::backgroundColourId));
+        g.setColour (a.findColour (AlertWindow::outlineColourId));
+        g.drawRect (b, 1);
+        int left = 1;
+        if (a.getAlertType() != MessageBoxIconType::NoIcon)
+        {
+            const bool warn = a.getAlertType() == MessageBoxIconType::WarningIcon;
+            Rectangle<float> r (18.0f, 24.0f, 46.0f, 46.0f);
+            g.setColour (warn ? col::orange : col::accent);
+            if (warn) { Path t; t.addTriangle (r.getCentreX(), r.getY(), r.getRight(), r.getBottom(), r.getX(), r.getBottom()); g.fillPath (t.createPathWithRoundedCorners (5.0f)); }
+            else g.fillEllipse (r);
+            g.setColour (Colours::black);
+            g.setFont (FontOptions (30.0f, Font::bold));
+            g.drawText (warn ? "!" : a.getAlertType() == MessageBoxIconType::InfoIcon ? "i" : "?", warn ? r.withTrimmedTop (9.0f) : r, Justification::centred);
+            left += 80;
+        }
+        g.setColour (a.findColour (AlertWindow::textColourId));
+        text.draw (g, Rectangle<int> (left, 30, b.getWidth() - 2, b.getHeight() - getAlertWindowButtonHeight() - 20).toFloat());
     }
     juce::Font getTextButtonFont (juce::TextButton&, int h) override
     { return juce::Font (juce::FontOptions (juce::jmin (17.0f, (float) h * 0.45f), juce::Font::bold)); }

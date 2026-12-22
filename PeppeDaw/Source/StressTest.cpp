@@ -306,6 +306,7 @@ StressPanel::StressPanel (StressTest& t) : test (t)
     source.setSelectedId (1, dontSendNotification);
     bGo.onClick = [this] {
         if (test.isRunning()) { test.stop(); return; }
+        if (test.wrongRate() && onRateMismatch) { onRateMismatch(); return; }
         const int len = length.getSelectedId() == 1 ? 0 : length.getSelectedId();
         auto go = [this, len] (bool fake) {
             const auto err = test.start (len, fake);

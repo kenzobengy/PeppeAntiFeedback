@@ -1,5 +1,5 @@
 #pragma once
-#include <juce_core/juce_core.h>
+#include <juce_data_structures/juce_data_structures.h>
 
 // Controllo veloce del computer per proporre un progetto adatto
 struct ResourceSuggestion
@@ -13,4 +13,8 @@ struct ResourceSuggestion
     juce::String description;
 };
 
-ResourceSuggestion runResourceCheck();
+ResourceSuggestion runResourceCheck (double cardRate = 0.0);     // cardRate: frequenza della scheda accesa (0 = non nota)
+
+// meno ridisegni al secondo sui computer lenti (si puo cambiare dal menu Finestre)
+bool lightGraphics (juce::PropertiesFile&);
+bool slowComputer();

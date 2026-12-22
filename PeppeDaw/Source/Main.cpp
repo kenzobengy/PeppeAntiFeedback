@@ -20,6 +20,7 @@ public:
         start.onOpen = [this] (File f) { openFile (f); };
         start.onAudioSettings = [this] { showAudioSettings(); };
         start.getOutputNames = [this] { return engine.getOutputNames(); };
+        start.getCardRate = [this] { return engine.deviceRate(); };
         start.onReport = [this] { createReport(); };
         start.isDebug = [] { return Diag::isDebug(); };
         start.setDebug = [] (bool b) { Diag::setDebug (b); };
@@ -177,15 +178,15 @@ public:
     void checkRecovery()
     {
         auto backup = AudioEngine::backupFile();
-        auto afterRestore = [] {
+        auto afterRestore = [this] {
             if (! Diag::previousSessionCrashed()) return;
             auto* aw = new AlertWindow ("Diagnostica", String::fromUTF8 ("L'ultima volta il programma non si \xc3\xa8 chiuso correttamente.\nCreare il rapporto per l'assistenza?"),
                                         MessageBoxIconType::QuestionIcon, nullptr);
             aw->addButton (String::fromUTF8 ("S\xc3\xac, crea il rapporto"), 1);
             aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
-            aw->enterModalState (true, ModalCallbackFunction::create ([] (int r) {
+            aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
                 if (r != 1) return;
-                auto z = Diag::createReport ({}, "Rapporto dopo una chiusura non corretta");
+                auto z = Diag::createReport (reportFiles(), "Rapporto dopo una chiusura non corretta");
                 AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Rapporto", z.existsAsFile() ? "Rapporto creato sul desktop:\n" + z.getFileName() + "\n\nMandalo in chat." : String ("Rapporto non creato."));
                 if (z.existsAsFile()) z.revealToUser();
             }), true);
@@ -227,7 +228,8 @@ public:
             if (d.getFullPathName() != keep) d.deleteRecursively();
     }
 
-    void createReport()
+    // impostazioni, elenco dei plugin e ultime prove di tenuta: vanno in ogni rapporto
+    Array<File> reportFiles()
     {
         Array<File> extra;
         extra.add (PluginHost::dataFolder().getChildFile ("plugins.xml"));
@@ -244,6 +246,12 @@ public:
         auto tests = StressTest::folder().findChildFiles (File::findFiles, false, "Prova *");
         tests.sort();
         for (int i = jmax (0, tests.size() - 6); i < tests.size(); ++i) extra.add (tests[i]);
+        return extra;
+    }
+
+    void createReport()
+    {
+        auto extra = reportFiles();
         if (project) { engine.backupProject(); extra.add (AudioEngine::backupFile()); }
         String info;
         info << "PalcoDaw Lite " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDescription() << "\n"
@@ -421,9 +429,16 @@ public:
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
-            setResizeLimits (900, 600, 4000, 3000);
-            centreWithSize (getWidth(), getHeight());
+            // sempre dentro lo schermo: se e piccolo (tablet) parte ingrandita
+            Rectangle<int> area (0, 0, 1280, 800);
+            if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea;
+            area.removeFromTop (32);                                   // barra del titolo
+            setResizeLimits (jmin (900, area.getWidth()), jmin (600, area.getHeight()), 8000, 6000);
+            const bool small = area.getWidth() < getWidth() + 120 || area.getHeight() < getHeight() + 60;
+            const int w = jmin (getWidth(), area.getWidth() - 40), h = jmin (getHeight(), area.getHeight() - 30);
+            setBounds (Rectangle<int> (w, h).withCentre (area.getCentre()));
             setVisible (true);
+            if (small) setFullScreen (true);
         }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
         // tornando sulla finestra (es. dopo aver installato un plugin) controlla le novita

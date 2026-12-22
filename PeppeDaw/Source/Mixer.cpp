@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "ResourceCheck.h"
 #include "PluginChooser.h"
 
 using namespace juce;
@@ -464,7 +465,7 @@ public:
             auto& row = *rows[d];
             if (it < 0)
             {
-                row.text = String ("EQ ") + (t.eq.style == 0 ? "grafico" : "manopole");
+                row.text = t.eq.style == 0 ? "EQ avanzato" : "EQ";
                 row.fill = t.eq.enabled ? col::green.withAlpha (0.35f) : col::bg;
                 row.ink = t.eq.enabled ? col::text : col::dim;
                 row.showPower = true;
@@ -1112,7 +1113,7 @@ public:
         viewport.setViewedComponent (&holder, false);
         viewport.setScrollBarsShown (false, true);
         addAndMakeVisible (viewport);
-        startTimerHz (20);
+        startTimerHz (lightGraphics (m.engine.settings()) ? 12 : 20);
     }
 
     void rebuild()
@@ -1739,7 +1740,7 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
         addAndMakeVisible (bPages);
     }
     refresh();
-    startTimerHz (20);
+    startTimerHz (lightGraphics (engine.settings()) ? 12 : 20);
 }
 
 MixerPanel::~MixerPanel() { stopTimer(); }
@@ -1833,6 +1834,8 @@ void MixerPanel::syncOutputs()
     if (outputView != nullptr && outputView->isVisible()) outputView->rebuild();
     if (matrixView != nullptr && matrixView->isVisible()) matrixView->rebuild();
 }
+
+void MixerPanel::applyGraphicsSpeed() { startTimerHz (lightGraphics (engine.settings()) ? 12 : 20); }
 
 void MixerPanel::timerCallback()
 {

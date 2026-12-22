@@ -17,6 +17,7 @@ public:
     std::function<void (juce::File)> onOpen;
     std::function<void()> onAudioSettings, onReport;
     std::function<juce::StringArray()> getOutputNames;
+    std::function<double()> getCardRate;
     std::function<bool()> isDebug;
     std::function<void (bool)> setDebug;
     void fillOutputs();

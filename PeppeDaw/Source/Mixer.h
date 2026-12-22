@@ -71,6 +71,7 @@ private:
 class MixerPanel : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
+    void applyGraphicsSpeed();
     MixerPanel (AudioEngine&, Project&, MixerHost&);
     ~MixerPanel() override;
     void refresh();            // tracce aggiunte/tolte, uscite cambiate

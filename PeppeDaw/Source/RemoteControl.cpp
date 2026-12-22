@@ -1,5 +1,6 @@
 // Telecomando: cosa vede e cosa puo fare un tablet collegato (funzioni di ProjectView)
 #include "ProjectView.h"
+#include "Eq.h"
 #include "EqEditor.h"
 #include "Diag.h"
 
@@ -55,6 +56,7 @@ String ProjectView::remoteState()
         auto* e = new DynamicObject();
         e->setProperty ("on", t.eq.enabled);
         e->setProperty ("st", t.eq.style);
+        e->setProperty ("sim", eqswitch::isSimple (t.eq));      // i tre pomelli bastano?
         e->setProperty ("pos", t.eq.position);
         Array<var> bands;
         for (auto& b : t.eq.bands) bands.add (Array<var> { b.on, b.type, rnd (b.freq, 10.0), rnd (b.gainDb), rnd (b.q, 1000.0), b.slope });
@@ -203,7 +205,12 @@ String ProjectView::remoteCommand (const var& v)
     {
         auto& e = t.eq;
         if (v.hasProperty ("on")) e.enabled = (bool) v["on"];
-        e.style = (int) num (v, "st", 0, 1, e.style);
+        if (const int st = (int) num (v, "st", 0, 1, e.style); st != e.style)
+        {
+            if (st == 0) eqswitch::toPoints (e);
+            else if (eqswitch::isSimple (e) || (bool) v["si"]) eqswitch::toKnobs (e, project.sampleRate);   // "si" = ha confermato la semplificazione
+            else return {};
+        }
         e.position = (int) num (v, "pos", 0, 4, e.position);
         e.lowDb = (float) num (v, "lo", -18, 18, e.lowDb);
         e.midDb = (float) num (v, "mi", -18, 18, e.midDb);
@@ -213,7 +220,7 @@ String ProjectView::remoteCommand (const var& v)
         {
             auto& b = e.bands[(size_t) (int) v["b"]];
             if (v.hasProperty ("bon")) b.on = (bool) v["bon"];
-            b.type = (int) num (v, "ty", 0, 2, b.type);
+            b.type = (int) num (v, "ty", 0, 4, b.type);
             b.freq = (float) num (v, "f", 20, 20000, b.freq);
             b.gainDb = (float) num (v, "g", -24, 24, b.gainDb);
             b.q = (float) num (v, "q", 0.1, 18, b.q);

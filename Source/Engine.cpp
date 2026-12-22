@@ -7,35 +7,59 @@ using Lock = juce::SpinLock::ScopedLockType;
 static inline float dbToGain (float db) { return std::pow (10.0f, db / 20.0f); }
 static const float semitoneRatio = std::pow (2.0f, 1.0f / 12.0f);
 
-Engine::Engine() { prepare (48000.0); }
+class Engine::Worker : public juce::Thread
+{
+public:
+    explicit Worker (Engine& e) : juce::Thread ("Analisi anti-Larsen"), owner (e) {}
+    void run() override { owner.workerLoop (*this); }
+    Engine& owner;
+};
+
+Engine::Engine() { setup (48000.0); }
+Engine::~Engine() { stopWorker(); }
+
+void Engine::stopWorker()
+{
+    if (worker != nullptr) { worker->stopThread (4000); worker.reset(); }
+}
+
+void Engine::startWorker()
+{
+    worker = std::make_unique<Worker> (*this);
+    if (! worker->startThread (juce::Thread::Priority::high)) worker.reset();   // senza thread si analizza come prima
+}
+
+void Engine::prepare (double sampleRate)
+{
+    stopWorker();
+    setup (sampleRate);
+    startWorker();
+}
 
 float Engine::specPointFreq (int i)
 {
     return 30.0f * std::pow (20000.0f / 30.0f, (float) i / (float) (specPoints - 1));
 }
 
-void Engine::prepare (double sampleRate)
+void Engine::setup (double sampleRate)
 {
     Lock l (lock);
     sr = sampleRate > 0 ? sampleRate : 48000.0;
     if (sr > 60000.0) { fftOrder = 13; hop = 1024; }
     else              { fftOrder = 12; hop = 512; }
     fftSize = 1 << fftOrder;
-    fft = std::make_unique<juce::dsp::FFT> (fftOrder);
-
-    window.resize ((size_t) fftSize);
-    for (int i = 0; i < fftSize; ++i)
-        window[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) i / (float) fftSize);
-
-    fifo.assign ((size_t) fftSize, 0.0f);
-    noiseFifo.assign ((size_t) fftSize, 0.0f);
-    fftData.assign ((size_t) fftSize * 2, 0.0f);
+    fft.prepare (fftOrder);
+    workerFft.prepare (fftOrder);
+    ring.assign ((size_t) ringSize, 0.0f);
+    noiseRing.assign ((size_t) ringSize, 0.0f);
     magDb.assign ((size_t) fftSize / 2 + 1, -120.0f);
+    workerMag = magDb;
     accX.assign (magDb.size(), 0.0);
     accY.assign (magDb.size(), 0.0);
     accN.assign (magDb.size(), 0.0);
     accYmax.assign (magDb.size(), 0.0);
-    fifoPos = hopCounter = 0;
+    ringPos = 0; hopCounter = 0; hopEnergy = 0.0f; quietHops = 0;
+    frameIn = frameOut = resIn = resOut = 0u; ++epoch;
 
     rmsCoeff = std::exp (-1.0f / (0.3f * (float) sr));
     limRelease = std::exp (-1.0f / (0.1f * (float) sr));
@@ -63,7 +87,7 @@ void Engine::reset()
 {
     Lock l (lock);
     for (auto& nt : notches) { nt.z1 = nt.z2 = 0; }
-    std::fill (fifo.begin(), fifo.end(), 0.0f);
+    std::fill (ring.begin(), ring.end(), 0.0f); ++epoch;
 }
 
 float Engine::nextPink()
@@ -127,6 +151,7 @@ void Engine::updateCoeffs (RtNotch& n)
 void Engine::process (float* data, int numSamples)
 {
     Lock l (lock);
+    takeResults();
     const bool calibrating = mode != EngineMode::Live;
     const float ceil = dbToGain (cal.ceilingDb);
     const float testAmp = dbToGain (cal.testLevelDb);
@@ -218,9 +243,10 @@ void Engine::process (float* data, int numSamples)
             }
 
             *p = y;
-            fifo[(size_t) fifoPos] = x;
-            noiseFifo[(size_t) fifoPos] = gen;
-            if (++fifoPos >= fftSize) fifoPos = 0;
+            ring[ringPos] = x;
+            if (calibrating) noiseRing[ringPos] = gen;
+            ringPos = (ringPos + 1u) & (unsigned) (ringSize - 1);
+            hopEnergy += x * x;
             sampleCount += 1.0;
             if (++hopCounter >= hop) runFrame();
         }
@@ -228,45 +254,47 @@ void Engine::process (float* data, int numSamples)
     }
 }
 
+// livello sotto il quale nessun picco puo superare la soglia piu bassa (-70 dB):
+// il modulo di un bin con finestra di Hann non supera mai 2,45 volte il valore efficace
+static constexpr float quietRmsSq = 1.6e-8f;            // circa -78 dB
+
 void Engine::runFrame()
 {
     hopCounter = 0;
+    quietHops = hopEnergy < quietRmsSq * (float) hop ? std::min (quietHops + 1, 1000) : 0;
+    hopEnergy = 0.0f;
     inputDb = 10.0f * std::log10 (rmsSq + 1e-12f);
-    // solo profilo e grafico spento: nessuna analisi necessaria
-    if (mode == EngineMode::Live && (! live.enabled || ! live.liveDetect) && ! spectrumOn.load()) return;
+
+    if (mode == EngineMode::Live)
+    {
+        const bool det = live.enabled && live.liveDetect;
+        const bool quiet = quietHops > fftSize / hop;    // tutta la finestra e in silenzio
+        const bool view = spectrumWanted();
+        if (! det && ! view) return;
+
+        if (worker != nullptr && ! offline.load())
+        {
+            const unsigned in = frameIn.load (std::memory_order_relaxed);
+            if (in - frameOut.load (std::memory_order_acquire) < (unsigned) queueSize)
+            {
+                frames[in % queueSize] = { ringPos, epoch.load(), live.sensitivity, det, quiet };
+                frameIn.store (in + 1u, std::memory_order_release);
+                worker->notify();
+            }
+            return;
+        }
+        if (quiet && ! view) { track (nullptr, 0, live.confirmMs); return; }
+        spectrumOf (ring, ringPos, fft, magDb);
+        if (view) updateSpectrum (magDb);
+        if (det) detect();
+        return;
+    }
+
+    spectrumOf (ring, ringPos, fft, magDb);
     const int nb = (int) magDb.size();
     const float norm = 4.0f / (float) fftSize;
-
-    auto doFft = [this] (const std::vector<float>& src)
-    {
-        for (int i = 0; i < fftSize; ++i)
-            fftData[(size_t) i] = src[(size_t) ((fifoPos + i) % fftSize)] * window[(size_t) i];
-        std::fill (fftData.begin() + fftSize, fftData.end(), 0.0f);
-        fft->performFrequencyOnlyForwardTransform (fftData.data(), true);
-    };
-
-    doFft (fifo);
-    for (int k = 0; k < nb; ++k)
-        magDb[(size_t) k] = 20.0f * std::log10 (fftData[(size_t) k] * norm + 1e-9f);
-
-    inputDb = 10.0f * std::log10 (rmsSq + 1e-12f);
     const double t = now();
-
-    if (spectrumOn.load())
-    {
-        juce::SpinLock::ScopedTryLockType sl (specLock);
-        if (sl.isLocked())
-        {
-            for (int i = 0; i < specPoints; ++i)
-            {
-                int b0 = specBinEdges[(size_t) i], b1 = std::max (b0 + 1, specBinEdges[(size_t) i + 1]);
-                float m = -120.0f;
-                for (int b = b0; b < b1 && b < nb; ++b) m = std::max (m, magDb[(size_t) b]);
-                spec[(size_t) i] = std::max (m, spec[(size_t) i] - 1.5f);
-            }
-            specFresh = true;
-        }
-    }
+    if (spectrumOn.load()) updateSpectrum (magDb);
 
     if (mode == EngineMode::CalAuto)
     {
@@ -292,8 +320,8 @@ void Engine::runFrame()
                     accY[(size_t) k] += p;
                     accYmax[(size_t) k] = std::max (accYmax[(size_t) k], p);
                 }
-                doFft (noiseFifo);
-                for (int k = 0; k < nb; ++k) { double m = fftData[(size_t) k] * norm; accX[(size_t) k] += m * m + 1e-18; }
+                const auto& pw = fft.power (noiseRing.data(), (unsigned) (ringSize - 1), ringPos - (unsigned) fftSize);
+                for (int k = 0; k < nb; ++k) accX[(size_t) k] += (double) pw[(size_t) k] * norm * norm + 1e-18;
                 ++accFramesXY;
             }
             if (el > (sweep ? sweepSec + sweepTail : 8.0))
@@ -332,10 +360,76 @@ void Engine::runFrame()
             marginDb = levelMax - levelFirstDetect;
             if (t - timeLastDetect > 8.0 && inputDb >= levelLastDetect + 4.0f) ready = true;
         }
-        return;
     }
+}
 
-    if (live.enabled && live.liveDetect) detect();
+bool Engine::spectrumWanted() const
+{
+    // il grafico si calcola solo se qualcuno lo sta guardando
+    return spectrumOn.load() && juce::Time::getMillisecondCounter() - lastView.load() < 1000u && lastView.load() != 0u;
+}
+
+void Engine::spectrumOf (const std::vector<float>& r, unsigned end, FastSpectrum& fs, std::vector<float>& mag) const
+{
+    const float norm = 4.0f / (float) fftSize;
+    FastSpectrum::toDb (fs.power (r.data(), (unsigned) (ringSize - 1), end - (unsigned) fftSize), norm * norm, mag);
+}
+
+void Engine::updateSpectrum (const std::vector<float>& mag)
+{
+    juce::SpinLock::ScopedTryLockType sl (specLock);
+    if (! sl.isLocked()) return;
+    const int nb = (int) mag.size();
+    for (int i = 0; i < specPoints; ++i)
+    {
+        int b0 = specBinEdges[(size_t) i], b1 = std::max (b0 + 1, specBinEdges[(size_t) i + 1]);
+        float m = -120.0f;
+        for (int b = b0; b < b1 && b < nb; ++b) m = std::max (m, mag[(size_t) b]);
+        spec[(size_t) i] = std::max (m, spec[(size_t) i] - 1.5f);
+    }
+    specFresh = true;
+}
+
+void Engine::workerLoop (juce::Thread& t)
+{
+    while (! t.threadShouldExit())
+    {
+        const unsigned out = frameOut.load (std::memory_order_relaxed);
+        if (frameIn.load (std::memory_order_acquire) == out) { t.wait (200); continue; }
+        const Frame f = frames[out % queueSize];
+        Result r;
+        r.epoch = f.epoch;
+        const bool view = spectrumWanted();
+        if (! f.quiet || view)
+        {
+            spectrumOf (ring, f.end, workerFft, workerMag);
+            if (view) updateSpectrum (workerMag);
+            if (f.detect) r.count = findCandidates (workerMag, f.sens, r.c.data());
+        }
+        frameOut.store (out + 1u, std::memory_order_release);
+        if (! f.detect) continue;
+        const unsigned in = resIn.load (std::memory_order_relaxed);
+        if (in - resOut.load (std::memory_order_acquire) < (unsigned) queueSize)
+        {
+            results[in % queueSize] = r;
+            resIn.store (in + 1u, std::memory_order_release);
+        }
+    }
+}
+
+// percorso audio: applica i candidati pronti (pochi confronti, nessuna attesa)
+void Engine::takeResults()
+{
+    unsigned out = resOut.load (std::memory_order_relaxed);
+    const unsigned in = resIn.load (std::memory_order_acquire);
+    while (out != in)
+    {
+        const Result& r = results[out % queueSize];
+        if (r.epoch == epoch.load() && mode == EngineMode::Live && live.enabled && live.liveDetect)
+            track (r.c.data(), r.count, live.confirmMs);
+        ++out;
+    }
+    resOut.store (out, std::memory_order_release);
 }
 
 void Engine::startMeasure (AutoPhase p, double t)
@@ -383,8 +477,8 @@ void Engine::finishNoiseAnalysis()
     }
     const float r = std::pow (2.0f, 1.0f / 6.0f);
 
-    struct Cand { float bin, h, excess; };
-    std::vector<Cand> cands;
+    struct Peak { float bin, h, excess; };
+    std::vector<Peak> cands;
     for (int k = kmin + 1; k < kmax; ++k)
     {
         if (! valid[(size_t) k] || ! valid[(size_t) k - 1] || ! valid[(size_t) k + 1]) continue;
@@ -401,7 +495,7 @@ void Engine::finishNoiseAnalysis()
             cands.push_back ({ (float) k + p, b, H[(size_t) k] - env });
         }
     }
-    std::sort (cands.begin(), cands.end(), [] (const Cand& a, const Cand& b) { return a.h > b.h; });
+    std::sort (cands.begin(), cands.end(), [] (const Peak& a, const Peak& b) { return a.h > b.h; });
 
     const int allowed = std::max (1, cal.notchLimit / 2);
     for (auto& c : cands)
@@ -422,37 +516,41 @@ void Engine::finishNoiseAnalysis()
 void Engine::detect()
 {
     const bool liveMode = mode == EngineMode::Live;
-    const float s = liveMode ? live.sensitivity : 65.0f;
-    const float confirmMs = liveMode ? live.confirmMs : 150.0f;
+    Cand c[maxCands];
+    const int n = findCandidates (magDb, liveMode ? live.sensitivity : 65.0f, c);
+    track (c, n, liveMode ? live.confirmMs : 150.0f);
+}
+
+int Engine::findCandidates (const std::vector<float>& mag, float s, Cand* out) const
+{
     const float papr = 30.0f - 0.15f * s;
     const float absTh = -50.0f - 0.2f * s;
 
-    const int nb = (int) magDb.size();
+    const int nb = (int) mag.size();
     const float binHz = (float) sr / (float) fftSize;
     const int kmin = std::max (8, (int) (60.0f / binHz));
     const int kmax = std::min (nb - 8, (int) (std::min (16000.0f, (float) sr * 0.45f) / binHz));
 
     double sum = 0;
-    for (int k = kmin; k <= kmax; ++k) sum += magDb[(size_t) k];
+    for (int k = kmin; k <= kmax; ++k) sum += mag[(size_t) k];
     const float mean = (float) (sum / (kmax - kmin + 1));
 
     auto around = [&] (float bin) {
         int c = (int) std::round (bin);
         float m = -200.0f;
-        for (int b = c - 2; b <= c + 2; ++b) if (b > 0 && b < nb) m = std::max (m, magDb[(size_t) b]);
+        for (int b = c - 2; b <= c + 2; ++b) if (b > 0 && b < nb) m = std::max (m, mag[(size_t) b]);
         return m;
     };
 
-    struct Cand { float bin, mag; };
-    std::vector<Cand> cands;
+    int count = 0;                                       // i piu forti, in ordine
     for (int k = kmin; k <= kmax; ++k)
     {
-        const float m = magDb[(size_t) k];
+        const float m = mag[(size_t) k];
         if (m < absTh || m - mean < papr) continue;
-        if (m <= magDb[(size_t) k - 1] || m < magDb[(size_t) k + 1]) continue;
+        if (m <= mag[(size_t) k - 1] || m < mag[(size_t) k + 1]) continue;
 
         float side = -200.0f;
-        for (int d = 4; d <= 6; ++d) side = std::max ({ side, magDb[(size_t) (k - d)], magDb[(size_t) (k + d)] });
+        for (int d = 4; d <= 6; ++d) side = std::max ({ side, mag[(size_t) (k - d)], mag[(size_t) (k + d)] });
         if (m - side < 10.0f) continue;
 
         bool musical = false;
@@ -475,25 +573,35 @@ void Engine::detect()
             for (int j = lo; j <= hi && others < 2; ++j)
             {
                 if (std::abs (j - k) <= 3) continue;
-                const float mj = magDb[(size_t) j];
-                if (mj > magDb[(size_t) j - 1] && mj >= magDb[(size_t) j + 1]
+                const float mj = mag[(size_t) j];
+                if (mj > mag[(size_t) j - 1] && mj >= mag[(size_t) j + 1]
                     && mj > m - 12.0f && mj - mean > papr * 0.5f) ++others;
             }
             musical = others >= 2;
         }
         if (musical) continue;
 
-        float a = magDb[(size_t) k - 1], b = m, c = magDb[(size_t) k + 1];
+        float a = mag[(size_t) k - 1], b = m, c = mag[(size_t) k + 1];
         float den = a - 2 * b + c;
         float p = std::abs (den) > 1e-6f ? 0.5f * (a - c) / den : 0.0f;
-        cands.push_back ({ (float) k + p, m });
+        int at = count;
+        while (at > 0 && out[at - 1].mag < m) --at;
+        if (at >= maxCands) continue;
+        for (int j = std::min (count, maxCands - 1); j > at; --j) out[j] = out[j - 1];
+        out[at] = { (float) k + p, m };
+        count = std::min (count + 1, maxCands);
     }
-    std::sort (cands.begin(), cands.end(), [] (const Cand& x, const Cand& y) { return x.mag > y.mag; });
-    if (cands.size() > 5) cands.resize (5);
+    return count;
+}
+
+void Engine::track (const Cand* cands, int count, float confirmMs)
+{
+    const float binHz = (float) sr / (float) fftSize;
 
     for (auto& t : trackers) t.seen = false;
-    for (auto& c : cands)
+    for (int ci = 0; ci < count; ++ci)
     {
+        const Cand& c = cands[ci];
         Tracker* tr = nullptr;
         for (auto& t : trackers) if (t.active && std::abs (t.bin - c.bin) <= 1.5f) { tr = &t; break; }
         if (tr != nullptr)
@@ -732,6 +840,7 @@ std::vector<std::pair<float,float>> Engine::getDynamicNotches() const
 void Engine::startManual()
 {
     Lock l (lock);
+    ++epoch;
     for (auto& n : notches) { if (n.used && ! n.fixed) n.used = false; n.extraTarget = 0.0f; }
     for (auto& t : trackers) t.active = false;
     mode = EngineMode::CalManual; phase = AutoPhase::Idle;
@@ -743,6 +852,7 @@ void Engine::startManual()
 void Engine::startAuto()
 {
     Lock l (lock);
+    ++epoch;
     for (auto& n : notches) { if (n.used && ! n.fixed) n.used = false; n.extraTarget = 0.0f; }
     for (auto& t : trackers) t.active = false;
     mode = EngineMode::CalAuto; phase = AutoPhase::Silence; phaseStart = now();
@@ -755,6 +865,7 @@ void Engine::startAuto()
 void Engine::stopCalibration()
 {
     Lock l (lock);
+    ++epoch;
     mode = EngineMode::Live; phase = AutoPhase::Idle; rampGainDb = 0.0f;
 }
 
@@ -780,6 +891,7 @@ EngineStatus Engine::getStatus() const
 
 bool Engine::getSpectrum (std::array<float, specPoints>& out) const
 {
+    lastView.store (juce::jmax (1u, juce::Time::getMillisecondCounter()));
     Lock l (specLock);
     out = spec;
     return true;

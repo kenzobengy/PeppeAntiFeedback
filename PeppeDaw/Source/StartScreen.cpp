@@ -115,7 +115,7 @@ StartScreen::StartScreen()
     };
     bUseSuggested.onClick = [this] {
         tracksSl.setValue (suggestion.tracks, dontSendNotification);
-        rateBox.setSelectedItemIndex (suggestion.sampleRate == 44100.0 ? 0 : 1, dontSendNotification);
+        for (int i = 0; i < 4; ++i) if (std::abs (rates[i] - suggestion.sampleRate) < 1.0) rateBox.setSelectedItemIndex (i, dontSendNotification);
         bitsBox.setSelectedItemIndex (suggestion.bits == 16 ? 0 : 1, dontSendNotification);
     };
     bCancel.onClick = [this] { showNewPanel (false); };
@@ -188,7 +188,7 @@ void StartScreen::showNewPanel (bool show)
     fillOutputs();
     resInfo.setText ("Controllo del computer in corso...", dontSendNotification);
     repaint();
-    suggestion = runResourceCheck();
+    suggestion = runResourceCheck (getCardRate ? getCardRate() : 0.0);
     resInfo.setText (suggestion.description, dontSendNotification);
     bUseSuggested.onClick();
     resized();

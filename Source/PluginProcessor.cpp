@@ -121,6 +121,7 @@ void PafProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     cp.maxRampDb   = apvts.getRawParameterValue (ids::maxramp)->load();
     cp.testSignal  = (int) apvts.getRawParameterValue (ids::testsignal)->load();
     engine.setCalParams (cp);
+    engine.setOffline (isNonRealtime());
     engine.setSpectrumEnabled (apvts.getRawParameterValue (ids::spectrum)->load() > 0.5f);
 
     const bool micMuted = apvts.getRawParameterValue (ids::micmute)->load() > 0.5f;
