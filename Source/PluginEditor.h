@@ -8,6 +8,17 @@ class PafLookAndFeel : public juce::LookAndFeel_V4
 public:
     PafLookAndFeel();
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return juce::Font (juce::FontOptions (juce::jmin (18.0f, h * 0.45f), juce::Font::bold)); }
+    // barra dei menu (solo programma aperto da solo)
+    bool touch = false;
+    juce::Font getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) override { return juce::Font (juce::FontOptions (touch ? 18.0f : 15.5f)); }
+    int getMenuBarItemWidth (juce::MenuBarComponent& b, int i, const juce::String& t) override
+    { return juce::GlyphArrangement::getStringWidthInt (getMenuBarFont (b, i, t), t) + (touch ? 36 : 24); }
+    void drawMenuBarBackground (juce::Graphics& g, int w, int h, bool, juce::MenuBarComponent&) override;
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
+    {
+        LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
+        if (touch && ! isSeparator) idealHeight = juce::jmax (idealHeight, 38);
+    }
     juce::Font getLabelFont (juce::Label& l) override { return l.getFont(); }
 };
 
@@ -36,7 +47,7 @@ private:
     float level = -100.0f;
 };
 
-class PafEditor : public juce::AudioProcessorEditor, private juce::Timer
+class PafEditor : public juce::AudioProcessorEditor, public juce::MenuBarModel, private juce::Timer
 {
 public:
     explicit PafEditor (PafProcessor&);
@@ -80,6 +91,15 @@ private:
     void info (const juce::String& msg);
     void reviewLearned();
     juce::String selectedProfile() const;
+
+    // programma aperto da solo: scheda audio, profili e rapporto nella barra dei menu. Dentro un altro programma non c'e
+    bool standalone = false;
+    std::unique_ptr<juce::MenuBarComponent> menuBar;     // Windows: dentro la finestra (sul Mac sta in alto nello schermo)
+    juce::StringArray getMenuBarNames() override;
+    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+    void menuItemSelected (int, int) override {}         // ogni voce ha la sua azione
+    void hideOptionsButton();
+    int barHeight() const { return menuBar == nullptr ? 0 : lnf.touch ? 36 : 27; }
 
     PafProcessor& proc;
     PafLookAndFeel lnf;

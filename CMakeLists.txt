@@ -43,7 +43,7 @@ juce_add_plugin(PeppeAntiFeedback
     FORMATS ${PAF_FORMATS})
 
 target_sources(PeppeAntiFeedback PRIVATE
-    Source/Engine.cpp Source/Profile.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+    Source/Engine.cpp Source/Profile.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Touch.cpp)
 
 target_compile_definitions(PeppeAntiFeedback PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0

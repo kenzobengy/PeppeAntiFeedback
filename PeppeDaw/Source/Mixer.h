@@ -97,6 +97,8 @@ public:
     void copyChainItem (int fromTrack, int fromDisp, int toTrack, int toDisp);
     void choosePlugin (int track, int slot);
     void addEffect();
+    void fillPages (juce::PopupMenu& m);     // voci delle pagine: pulsante "Pagine..." e menu Traccia
+    void pagePicked (int r);
 
     AudioEngine& engine;
     Project& project;

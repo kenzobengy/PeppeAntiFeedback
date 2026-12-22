@@ -8,6 +8,7 @@
 #include "Mixer.h"
 #include "AudioImporter.h"
 #include "StressTest.h"
+#include "Buttons.h"
 
 // Vista del progetto: barre di comando + timeline + mixer (quattro modi di vista)
 class ProjectView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener,
@@ -47,6 +48,11 @@ public:
     void applyGraphicsSpeed();
     void mouseUp (const juce::MouseEvent&) override;
     std::function<void (juce::File)> onOpenFile;
+
+    // barra dei menu: riempie le voci di un menu ("File", "Modifica", "Traccia", "Audio", "Vista", "Aiuto")
+    void fillMenu (const juce::String& name, juce::PopupMenu& m);
+    // voci in comune con il menu iniziale, che non dipendono dal progetto
+    static juce::String shortcut (const char* key, bool shift = false);
 
     // MixerHost
     void modelChanged() override;
@@ -123,7 +129,6 @@ private:
     void updateScrollBar();
     void updateTransportButtons();
     void deleteSelectedTrack();
-    void addTrackMenu();
     void addTrack (bool midi, bool stereo);
     void addMarker();
     void zoom (double factor);
@@ -135,13 +140,22 @@ private:
     void toggleRecord();
     void togglePlay();
     void toggleLoop();
+    void setShowBars (bool on);
+    void openFolder();
+    void undoClips (bool again);                     // Ctrl/Cmd+Z: solo le registrazioni, mai plugin, EQ o volumi
+    void keepNewClips();                             // le registrazioni appena fatte restano anche annullando modifiche di prima
+    void rememberFiles();
+    std::set<juce::String> knownFiles;
+    void trackPicked (int track, int r);
+    bool busy() const { return engine.isRecording() || engine.isCounting(); }
     void loopMenu();
     void setSoundcheck (bool on);
     void applySoundcheck (bool on);
     juce::String remoteTouched();
     void remoteSyncEqWindows();
     bool remoteEngineStale = false, remoteUiStale = false;
-    void templatesMenu();
+    void fillTemplates (juce::PopupMenu& m, const juce::Array<juce::File>& files);
+    void templatePicked (int r, const juce::Array<juce::File>& files);
     void saveAs();
     void collectAll();
     void showInfo();
@@ -149,32 +163,24 @@ private:
     void clearSolos();
     void noFocusOnButtons (juce::Component& c);
 
-    // riga 1
-    juce::TextButton bHome { "Menu" }, bSave { "Salva" }, bSaveAs { "Salva con nome" }, bCollect { "Raccogli tutto" },
-                     bFolder { "Cartella" }, bAudio { "Audio" }, bPlugins { "Plugin" }, bExport { "Esporta" },
-                     bTemplates { "Modelli" }, bInfo { "Info" };
+    // riga 1: Salva, trasporto, tempo e metronomo (gli altri comandi sono nella barra dei menu)
+    juce::TextButton bSave { "Salva" };
     juce::Label nameLabel, status;
     juce::TextButton cpuBtn;
     int uiHz = 30;
     int cpuTicks = 0, lastXruns = 0;
-    // riga 2: trasporto e tempo
     juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" }, bLoop { "LOOP" }, bLoopMenu { "..." };
-    juce::Label timeLabel, lBpm, lSig;
+    juce::Label timeLabel, lBpm;
     juce::TextEditor bpmEd, sigEd;
-    juce::TextButton bClick { "Metronomo" }, bClickRec { "Click in REC" }, bBars { "Battute" };
-    juce::ComboBox countBox;
-    // riga 3: viste e tracce
-    juce::TextButton bViews[4];
-    juce::TextButton bZoomOut { "Zoom -" }, bZoomIn { "Zoom +" }, bAddTrack { "+ Traccia" },
-                     bDelTrack { "Elimina traccia" }, bAddMarker { "+ Marker" };
-    // riga 4: strumenti della modalita
-    juce::TextButton bCut { "Taglia" }, bCopy { "Copia" }, bPaste { "Incolla" }, bSplit { "Dividi" }, bDelClip { "Elimina" },
-                     bUndo { "Annulla" }, bRedo { "Ripeti" }, bSoundcheck { "SOUNDCHECK" }, bNoSolo { "Togli tutti i Solo" },
-                     bStudio { "Passa a Studio" };
+    MetroButton metroBtn;
+    // riga 2: vista e strumenti della modalita
+    juce::TextButton bViews[2];
+    LensButton bZoomOut { false }, bZoomIn { true };
+    juce::TextButton bSplit { "Dividi" }, bUndo { "Annulla" }, bRedo { "Ripeti" }, bSoundcheck { "SOUNDCHECK" },
+                     bNoSolo { "Togli tutti i Solo" }, bStudio { "Passa a Studio" };
     juce::TextButton bSnap { "Blocca griglia" };
-    juce::ComboBox gridBox;
-    juce::ComboBox recModeBox, soundcheckBox;
-    juce::Label modeHint, banner;
+    juce::Label banner;
+    int topH = 100;                                  // altezza delle due righe
 
     juce::Component timelineArea;
     std::unique_ptr<Ruler> ruler;
@@ -191,16 +197,13 @@ private:
     juce::OwnedArray<PluginWindow> pluginWindows;
     juce::OwnedArray<EqWindow> eqWindows;
     void closeEqWindow (EqWindow* w);
-    void windowsMenu();
     void keepWindowsOnTop();
     void updateWindowTitles();
     bool wasForeground = false;
-    juce::TextButton bWindows { "Finestre" };
     std::unique_ptr<StressTest> stress;          // prova di tenuta (Bridge)
     std::unique_ptr<juce::DialogWindow> stressWindow;
     juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };
-    juce::TextButton bMore { juce::String::fromUTF8 ("Altro \xe2\x96\xbe") };
 
     struct ImportQueue { std::vector<juce::File> files; int track = -1; juce::int64 at = 0; bool eachNew = false; };
     void importFiles (std::vector<juce::File> files, int track, juce::int64 at);

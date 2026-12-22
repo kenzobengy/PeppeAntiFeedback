@@ -22,7 +22,7 @@ public:
     std::function<bool()> isDebug;
     std::function<void (bool)> setDebug;
     void fillOutputs();
-    void showNewPanelForShots() { showNewPanel (true); }
+    void startNewProject() { showNewPanel (true); }
 
 private:
     int getNumRows() override { return recent.size(); }

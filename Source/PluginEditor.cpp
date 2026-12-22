@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#include "Touch.h"
 #include "Diag.h"
 
 using namespace juce;
@@ -378,21 +381,121 @@ PafEditor::PafEditor (PafProcessor& p) : AudioProcessorEditor (&p), proc (p)
         });
     };
 
+    standalone = PluginHostType::getPluginLoadedAs() == AudioProcessor::wrapperType_Standalone;
+    if (standalone)
+    {
+        lnf.touch = touchScreen();
+       #if JUCE_MAC
+        MenuBarModel::setMacMainMenu (this);
+       #else
+        menuBar = std::make_unique<MenuBarComponent> (this);
+        addAndMakeVisible (*menuBar);
+       #endif
+        // questi comandi stanno nel menu Profilo, File e Aiuto
+        for (auto* b : { &bRename, &bDelete, &bImport, &bExport, &bMixerList, &bReport }) b->setVisible (false);
+    }
+
     tabBtns[0].setToggleState (true, dontSendNotification);
     showPage (0);
     refreshProfiles();
     refreshNotches();
 
     setResizable (true, true);
-    setResizeLimits (760, 560, 1800, 1200);
-    setSize (960, 680);
+    setResizeLimits (760, 560 + barHeight(), 1800, 1200);
+    setSize (960, 680 + barHeight());
     startTimerHz (15);
 }
 
 PafEditor::~PafEditor()
 {
     stopTimer();
+   #if JUCE_MAC
+    if (standalone) MenuBarModel::setMacMainMenu (nullptr);
+   #endif
+    menuBar.reset();
     setLookAndFeel (nullptr);
+}
+
+void PafLookAndFeel::drawMenuBarBackground (Graphics& g, int w, int h, bool, MenuBarComponent&)
+{
+    g.fillAll (col::panel);
+    g.setColour (Colours::white.withAlpha (0.12f));
+    g.fillRect (0, h - 1, w, 1);
+}
+
+// il pulsante "Options" della finestra ha dentro la scheda audio: ora e nel menu Audio
+void PafEditor::hideOptionsButton()
+{
+    if (auto* w = getTopLevelComponent())
+        for (auto* c : w->getChildren())
+            if (auto* b = dynamic_cast<TextButton*> (c))
+                if (b->getButtonText() == "Options" && b->isVisible()) b->setVisible (false);
+}
+
+StringArray PafEditor::getMenuBarNames() { return { "File", "Profilo", "Audio", "Vista", "Aiuto" }; }
+
+PopupMenu PafEditor::getMenuForIndex (int, const String& name)
+{
+    PopupMenu m;
+    Component::SafePointer<PafEditor> sp (this);
+    int next = 1;
+    auto add = [&next, sp] (PopupMenu& menu, const String& text, std::function<void (PafEditor&)> f, bool enabled = true, bool ticked = false) {
+        PopupMenu::Item i (text);
+        i.itemID = next++;
+        i.isEnabled = enabled;
+        i.isTicked = ticked;
+        i.action = [sp, f] { if (sp != nullptr) f (*sp.getComponent()); };
+        menu.addItem (std::move (i));
+    };
+    // i comandi sul profilo chiedono quale, cosi funzionano da qualunque pagina
+    const auto names = ProfileManager::list();
+    auto forProfile = [&] (const String& title, TextButton PafEditor::* button) {
+        PopupMenu s;
+        for (auto& n : names)
+            add (s, n, [n, button] (PafEditor& e) {
+                e.refreshProfiles();
+                const int row = e.profModel.items.indexOf (n);
+                if (row < 0) return;
+                e.profList.selectRow (row);
+                (e.*button).onClick();
+            }, true, n == proc.getProfileName());
+        m.addSubMenu (title, s, names.size() > 0);
+    };
+
+    if (name == "File")
+    {
+        add (m, "Importa profilo...", [] (PafEditor& e) { e.bImport.onClick(); });
+        forProfile ("Esporta profilo", &PafEditor::bExport);
+        m.addSeparator();
+        add (m, "Esci", [] (PafEditor&) { if (auto* a = JUCEApplicationBase::getInstance()) a->systemRequestedQuit(); });
+    }
+    else if (name == "Profilo")
+    {
+        add (m, "Nuovo...", [] (PafEditor& e) { e.bNew.onClick(); });
+        forProfile ("Carica", &PafEditor::bLoad);
+        add (m, "Salva", [] (PafEditor& e) { e.bSave.onClick(); });
+        forProfile ("Rinomina", &PafEditor::bRename);
+        forProfile ("Elimina", &PafEditor::bDelete);
+        m.addSeparator();
+        add (m, "Elenco inneschi", [] (PafEditor& e) { e.bMixerList.onClick(); });
+        add (m, "Inneschi memorizzati", [] (PafEditor& e) { e.reviewBtn.onClick(); }, reviewBtn.isEnabled());
+    }
+    else if (name == "Audio")
+    {
+        add (m, "Scheda audio...", [] (PafEditor&) { if (auto* h = StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog(); });
+    }
+    else if (name == "Vista")
+    {
+        add (m, "Spettro", [] (PafEditor& e) { e.specToggle.setToggleState (! e.specToggle.getToggleState(), sendNotification); e.resized(); }, true, specToggle.getToggleState());
+    }
+    else if (name == "Aiuto")
+    {
+        add (m, "Informazioni", [] (PafEditor& e) {
+            e.info (String ("Peppe AntiFeedback ") + PAF_VERSION_TEXT + String::fromUTF8 ("\n\xc2\xa9 2026 Giuseppe Madonia"));
+        });
+        add (m, "Crea rapporto per l'assistenza", [] (PafEditor& e) { e.bReport.onClick(); });
+    }
+    return m;
 }
 
 void PafEditor::showPage (int p)
@@ -572,6 +675,7 @@ void PafEditor::showMixerList()
 
 void PafEditor::timerCallback()
 {
+    if (standalone) hideOptionsButton();
     const auto st = proc.engine.getStatus();
     micBtn.setButtonText (micBtn.getToggleState() ? "MIC MUTO" : "MIC");
     meter.setLevel (st.inputDb);
@@ -665,12 +769,13 @@ void PafEditor::paint (Graphics& g)
 {
     g.fillAll (col::bg);
     g.setColour (col::panel);
-    g.fillRect (getLocalBounds().removeFromTop (110));
+    g.fillRect (getLocalBounds().removeFromTop (110 + barHeight()));
 }
 
 void PafEditor::resized()
 {
     auto r = getLocalBounds();
+    if (menuBar) menuBar->setBounds (r.removeFromTop (barHeight()));
     auto top = r.removeFromTop (110).reduced (10, 8);
 
     auto row1 = top.removeFromTop (44);
@@ -757,11 +862,11 @@ void PafEditor::resized()
         auto b = pages[2].getLocalBounds();
         auto left = b.removeFromLeft (b.getWidth() / 2).reduced (0, 0).withTrimmedRight (8);
         profTitle.setBounds (left.removeFromTop (26));
-        auto btns1 = left.removeFromBottom (48);
+        auto btns1 = left.removeFromBottom (standalone ? 0 : 48);      // da solo: una riga sola, il resto e nel menu
         auto btns2 = left.removeFromBottom (48);
         profList.setBounds (left.withTrimmedBottom (6));
-        const int bw1 = btns1.getWidth() / 4, bw2 = btns2.getWidth() / 3;
-        for (auto* bt : { &bNew, &bLoad, &bSave, &bRename }) bt->setBounds (btns2.removeFromLeft (bt == &bNew ? bw1 : bw1).reduced (3));
+        const int bw1 = btns1.getWidth() / (standalone ? 3 : 4), bw2 = btns2.getWidth() / 3;
+        for (auto* bt : { &bNew, &bLoad, &bSave, &bRename }) if (bt->isVisible()) bt->setBounds (btns2.removeFromLeft (bt == &bNew ? bw1 : bw1).reduced (3));
         for (auto* bt : { &bDelete, &bImport, &bExport }) bt->setBounds (btns1.removeFromLeft (bw2).reduced (3));
 
         auto right = b.withTrimmedLeft (8);
@@ -771,7 +876,7 @@ void PafEditor::resized()
         notchList.setBounds (right.withTrimmedBottom (6));
         notchDepth.setBounds (ds.reduced (2, 6));
         if (bReport.isVisible()) bReport.setBounds (rb.removeFromRight (rb.getWidth() / 3).reduced (3));
-        bMixerList.setBounds (rb.removeFromRight (rb.getWidth() / 2).reduced (3));
+        if (bMixerList.isVisible()) bMixerList.setBounds (rb.removeFromRight (rb.getWidth() / 2).reduced (3));
         bRemoveNotch.setBounds (rb.reduced (3));
     }
 }

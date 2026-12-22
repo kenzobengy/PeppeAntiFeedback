@@ -981,8 +981,9 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     timeLabel.setColour (Label::backgroundColourId, col::bg);
 
     lBpm.setText ("BPM", dontSendNotification);
-    lSig.setText ("Tempo", dontSendNotification);
-    for (auto* l : { &lBpm, &lSig }) { l->setFont (FontOptions (14.0f)); l->setJustificationType (Justification::centredRight); }
+    lBpm.setFont (FontOptions (14.0f));
+    lBpm.setJustificationType (Justification::centredRight);
+    sigEd.setTooltip ("Tempo (es. 4/4, 6/8)");
     bpmEd.setInputRestrictions (6, "0123456789.,");
     sigEd.setInputRestrictions (5, "0123456789/");
     for (auto* ed : { &bpmEd, &sigEd })
@@ -993,44 +994,27 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         ed->onFocusLost = [this] { applyTempoFields(); };
     }
 
-    countBox.addItem ("Conteggio: nessuno", 1);
-    countBox.addItem ("Conta 2", 2);
-    countBox.addItem ("Conta 4", 4);
-    countBox.addItem ("Conta 6", 6);
-    countBox.addItem ("Conta 8", 8);
-    countBox.addItem ("Conta 1 battuta", 101);
-    countBox.addItem ("Conta 2 battute", 102);
-    countBox.setSelectedId (project.countIn == 0 ? 1 : project.countIn, dontSendNotification);
-    countBox.onChange = [this] { project.countIn = countBox.getSelectedId() == 1 ? 0 : countBox.getSelectedId(); markDirty(); };
-
-    for (auto* b : { &bClick, &bClickRec, &bBars, &bLoop, &bSoundcheck, &bSnap })
+    for (auto* b : { &bLoop, &bSoundcheck, &bSnap })
     {
         b->setClickingTogglesState (true);
         b->setColour (TextButton::buttonOnColourId, col::accent);
     }
     bLoop.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
     bSoundcheck.setColour (TextButton::buttonOnColourId, col::red);
-    bClick.setToggleState (project.metroPlay, dontSendNotification);
-    bClickRec.setToggleState (project.metroRec, dontSendNotification);
-    bBars.setToggleState (project.showBars, dontSendNotification);
+    metroBtn.set (project.metroPlay, project.metroRec);
+    metroBtn.onState = [this] { project.metroPlay = metroBtn.play; project.metroRec = metroBtn.rec; markDirty(); };
     bLoop.setToggleState (project.loopOn, dontSendNotification);
-    bClick.setTooltip ("Metronomo durante la riproduzione");
-    bClickRec.setTooltip ("Metronomo durante la registrazione (spegnilo se registri senza click)");
     bLoop.setTooltip ("Ripete il tratto selezionato sul righello o tra due marker (tasto L)");
-    bClick.onClick = [this] { project.metroPlay = bClick.getToggleState(); markDirty(); };
-    bClickRec.onClick = [this] { project.metroRec = bClickRec.getToggleState(); markDirty(); };
-    bBars.onClick = [this] { project.showBars = bBars.getToggleState(); markDirty(); repaint(); };
     bLoop.onClick = [this] { toggleLoop(); };
     bLoopMenu.setTooltip ("Scegli il tratto del loop: selezione o tra due marker");
     bLoopMenu.onClick = [this] { loopMenu(); };
 
-    const char* viewNames[4] = { "TIMELINE", "MIXER", "AFFIANCATE", "MIXER SEPARATO" };
-    for (int i = 0; i < 4; ++i)
+    const char* viewNames[2] = { "TIMELINE", "MIXER" };
+    for (int i = 0; i < 2; ++i)
     {
         bViews[i].setButtonText (viewNames[i]);
-        bViews[i].setRadioGroupId (500);
         bViews[i].setClickingTogglesState (true);
-        bViews[i].onClick = [this, i] { if (bViews[i].getToggleState()) setViewMode (i); };
+        bViews[i].onClick = [this, i] { setViewMode (i); };
     }
 
     // griglia (Studio)
@@ -1038,25 +1022,10 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bSnap.setTooltip ("Blocca griglia: spostamenti, tagli e cursore si agganciano alla griglia. Tieni premuto Alt (Option sul Mac) per muoverti libero.");
     bSnap.onClick = [this] {
         project.gridSnap = bSnap.getToggleState();
-        if (project.gridSnap && ! project.showBars) { project.showBars = true; bBars.setToggleState (true, dontSendNotification); }
+        if (project.gridSnap) project.showBars = true;
         markDirty();
         repaint();
     };
-    gridBox.addItemList ({ "Griglia: battuta", "Griglia: 1/2", "Griglia: 1/4", "Griglia: 1/8", "Griglia: 1/16" }, 1);
-    gridBox.setSelectedId (project.gridDiv + 1, dontSendNotification);
-    gridBox.setTooltip (String::fromUTF8 ("Quanto \xc3\xa8 fitta la griglia"));
-    gridBox.onChange = [this] { project.gridDiv = gridBox.getSelectedId() - 1; markDirty(); repaint(); };
-
-    // riga 4: strumenti della modalita
-    recModeBox.addItem ("Registra: pulito (senza plugin)", 1);
-    recModeBox.addItem ("Registra: con i plugin", 2);
-    recModeBox.addItem ("Registra: entrambe le versioni", 3);
-    recModeBox.setSelectedId (project.recMode + 1, dontSendNotification);
-    recModeBox.onChange = [this] { project.recMode = recModeBox.getSelectedId() - 1; markDirty(); };
-    soundcheckBox.addItem ("Soundcheck: tracce non in Solo zitte", 1);
-    soundcheckBox.addItem ("Soundcheck: tracce non in Solo dal vivo", 2);
-    soundcheckBox.setSelectedId (project.soundcheckOthers + 1, dontSendNotification);
-    soundcheckBox.onChange = [this] { project.soundcheckOthers = soundcheckBox.getSelectedId() - 1; markDirty(); };
     bSoundcheck.setTooltip ("Soundcheck virtuale: al mixer arrivano le registrazioni, non i microfoni");
     bSoundcheck.onClick = [this] { setSoundcheck (bSoundcheck.getToggleState()); };
     bNoSolo.onClick = [this] { clearSolos(); };
@@ -1071,21 +1040,12 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         bStudio.setTooltip ("Passa alla modalita Studio per sistemare le registrazioni, e torna quando vuoi: le impostazioni della sala restano");
     }
     bStudio.onClick = [this] { switchStudio(); };
-    bCut.onClick = [this] { copySelection (true); };
-    bCopy.onClick = [this] { copySelection (false); };
-    bPaste.onClick = [this] { paste(); };
     bSplit.onClick = [this] { splitAtPlayhead(); };
-    bDelClip.onClick = [this] { deleteSelectedClips(); };
-    bUndo.onClick = [this] { undo(); };
-    bRedo.onClick = [this] { redo(); };
-    bCut.setTooltip ("Taglia le registrazioni selezionate (Ctrl/Cmd+X)");
-    bCopy.setTooltip ("Copia (Ctrl/Cmd+C)");
-    bPaste.setTooltip ("Incolla al cursore sulla traccia selezionata (Ctrl/Cmd+V)");
+    bUndo.onClick = [this] { undoClips (false); };
+    bRedo.onClick = [this] { undoClips (true); };
     bSplit.setTooltip ("Divide al cursore le registrazioni selezionate (Ctrl/Cmd+E)");
     bUndo.setTooltip ("Annulla (Ctrl/Cmd+Z)");
     bRedo.setTooltip ("Ripeti (Ctrl+Y o Cmd+Shift+Z)");
-    modeHint.setFont (FontOptions (13.0f));
-    modeHint.setColour (Label::textColourId, col::dim);
     banner.setText (String::fromUTF8 ("SOUNDCHECK VIRTUALE ATTIVO: al mixer arrivano le registrazioni, non i microfoni"), dontSendNotification);
     banner.setColour (Label::backgroundColourId, col::red);
     banner.setColour (Label::textColourId, Colours::white);
@@ -1093,62 +1053,27 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     banner.setJustificationType (Justification::centred);
     banner.setInterceptsMouseClicks (false, false);
 
-    for (auto* c : { (Component*) &bHome, (Component*) &bSave, (Component*) &bSaveAs, (Component*) &bCollect, (Component*) &bFolder,
-                     (Component*) &bAudio, (Component*) &bPlugins, (Component*) &bExport, (Component*) &bInfo,
-                     (Component*) &nameLabel, (Component*) &status, (Component*) &bStart, (Component*) &bPlay, (Component*) &bStop,
-                     (Component*) &bRec, (Component*) &bLoop, (Component*) &bLoopMenu, (Component*) &timeLabel, (Component*) &lBpm, (Component*) &bpmEd, (Component*) &lSig,
-                     (Component*) &sigEd, (Component*) &bClick, (Component*) &bClickRec, (Component*) &countBox, (Component*) &bBars,
-                     (Component*) &bViews[0], (Component*) &bViews[1], (Component*) &bViews[2], (Component*) &bViews[3],
-                     (Component*) &bZoomOut, (Component*) &bZoomIn, (Component*) &bAddTrack, (Component*) &bDelTrack,
-                     (Component*) &bAddMarker, (Component*) &bNoSolo, (Component*) &modeHint })
+    for (auto* c : { (Component*) &bSave, (Component*) &nameLabel, (Component*) &status, (Component*) &bStart, (Component*) &bPlay, (Component*) &bStop,
+                     (Component*) &bRec, (Component*) &bLoop, (Component*) &bLoopMenu, (Component*) &timeLabel, (Component*) &lBpm, (Component*) &bpmEd,
+                     (Component*) &sigEd, (Component*) &metroBtn, (Component*) &bViews[0], (Component*) &bViews[1],
+                     (Component*) &bZoomOut, (Component*) &bZoomIn, (Component*) &bNoSolo })
         addAndMakeVisible (c);
-    if (project.mode != Mode::Studio) addAndMakeVisible (bTemplates);
     if (project.mode == Mode::Studio)
-        for (auto* c : { &bCut, &bCopy, &bPaste, &bSplit, &bDelClip, &bUndo, &bRedo, &bSnap }) addAndMakeVisible (*c);
-    else addAndMakeVisible (bDelClip);
-    if (project.mode == Mode::Studio) addAndMakeVisible (gridBox);
-    bStress.setTooltip ("Controlla se questo computer regge un live: CPU, audio saltato, calore, batteria");
+        for (auto* c : { &bSplit, &bUndo, &bRedo, &bSnap }) addAndMakeVisible (*c);
+    // la prova di tenuta parte dal menu Audio: il pulsante compare solo mentre lavora
+    bStress.setTooltip ("Prova di tenuta in corso: clic per vederla");
+    bStress.setButtonText ("Prova in corso");
+    bStress.setColour (TextButton::buttonColourId, col::green.darker (0.35f));
     bStress.onClick = [this] { showStress(); };
-    if (project.mode == Mode::Bridge) { addAndMakeVisible (bStress); addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
+    addChildComponent (bStress);
+    if (project.mode == Mode::Bridge) addAndMakeVisible (bSoundcheck);
     if (project.homeMode != Mode::Studio) addAndMakeVisible (bStudio);
     addChildComponent (banner);
-    modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: il fader e il ritorno al mixer, la manopola il volume della registrazione. M e S valgono per riascolto e soundcheck."
-                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce, effetti condivisi (viola), uscite (arancio) e master (rosso) a destra."
-                      : "Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.",
-                      dontSendNotification);
 
     bPlay.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
     bRec.setColour (TextButton::buttonOnColourId, col::red);
 
-    bHome.onClick = [this] { engine.stop(); if (onHome) onHome(); };
-    bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
     bSave.onClick = [this] { saveCommand ([this] (File f) { if (f != File() && onOpenFile) onOpenFile (f); }); };
-    bSaveAs.onClick = [this] { saveAs(); };
-    bCollect.onClick = [this] { collectAll(); };
-    bCollect.setTooltip ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche chiavetta USB), per aprirlo su un altro computer");
-    bFolder.onClick = [this] {
-        if (project.untitled)
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Cartella",
-                String::fromUTF8 ("Il progetto non \xc3\xa8 ancora salvato: premi Salva per scegliere nome e cartella."));
-        else project.folder.revealToUser();
-    };
-    bFolder.setTooltip ("Apri la cartella del progetto: " + project.folder.getFullPathName());
-    bPlugins.onClick = [this] {
-        PopupMenu m;
-        const int bad = engine.plugins.known.getBlacklistedFiles().size();
-        m.addItem (1, "Cerca plugin nuovi");
-        m.addItem (2, "Ricerca completa (rifa l'elenco da capo)");
-        m.addItem (3, "Riprova i plugin esclusi (" + String (bad) + ")", bad > 0);
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPlugins), [this] (int r) {
-            if (r == 2) engine.plugins.known.clear();
-            if (r == 3) engine.plugins.known.clearBlacklistedFiles();
-            if (r > 0) scanPlugins();
-        });
-    };
-    bExport.onClick = [this] { showExport(); };
-    bTemplates.onClick = [this] { templatesMenu(); };
-    bTemplates.setTooltip ("Modelli: salva e richiama al volo plugin, EQ e volumi");
-    bInfo.onClick = [this] { showInfo(); };
     cpuBtn.setTooltip ("CPU usata dal motore audio. Picchi = volte in cui l'audio e arrivato in ritardo (clic). Clic qui per azzerare.");
     cpuBtn.onClick = [this] { engine.resetXRuns(); lastXruns = 0; Diag::log ("Picchi azzerati"); };
     addAndMakeVisible (cpuBtn);
@@ -1163,27 +1088,8 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bRec.onClick = [this] { toggleRecord(); };
     bZoomIn.onClick = [this] { zoom (1.5); };
     bZoomOut.onClick = [this] { zoom (1.0 / 1.5); };
-    bAddTrack.onClick = [this] { addTrackMenu(); };
-    bDelTrack.onClick = [this] { deleteSelectedTrack(); };
-    bAddMarker.onClick = [this] { addMarker(); };
-    bWindows.setTooltip ("Finestre dei plugin e degli EQ aperte, grafica leggera e aspetto (scuro, chiaro, sole)");
-    bWindows.onClick = [this] { windowsMenu(); };
-    bMore.setTooltip ("Altri comandi (sullo schermo piccolo non c'e posto per tutti)");
-    bMore.onClick = [this] {
-        PopupMenu m;
-        m.addItem (1, "Raccogli tutto", bCollect.isEnabled());
-        m.addItem (2, "Cartella del progetto");
-        if (project.mode != Mode::Studio) m.addItem (3, "Modelli...", bTemplates.isEnabled());
-        m.addItem (4, "Info");
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bMore), [this] (int r) {
-            if (r == 1 && bCollect.onClick) bCollect.onClick();
-            if (r == 2 && bFolder.onClick) bFolder.onClick();
-            if (r == 3) templatesMenu();
-            if (r == 4 && bInfo.onClick) bInfo.onClick();
-        });
-    };
-    addChildComponent (bMore);
-    addAndMakeVisible (bWindows);
+    bZoomIn.setTooltip ("Ingrandisci la timeline (" + shortcut ("+") + ")");
+    bZoomOut.setTooltip ("Riduci la timeline (" + shortcut ("-") + ")");
     bRemote.setTooltip ("Telecomando Wi-Fi: regola il mixer da un tablet o da un telefono");
     bRemote.onClick = [this] { if (onRemote) onRemote(); };
     addAndMakeVisible (bRemote);
@@ -1220,6 +1126,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bpmEd.setText (String (project.bpm, project.bpm == std::floor (project.bpm) ? 0 : 2), false);
     sigEd.setText (String (project.sigNum) + "/" + String (project.sigDen), false);
 
+    rememberFiles();
     refreshTracks();
     deviceChanged();
     setViewMode (project.viewMode);
@@ -1379,8 +1286,7 @@ void ProjectView::updateTransportButtons()
     bRec.setToggleState (rec, dontSendNotification);
     bPlay.setEnabled (ok && ! rec);
     bRec.setEnabled (ok);
-    for (auto* b : { &bHome, &bAudio, &bAddTrack, &bDelTrack, &bDelClip, &bExport, &bPlugins, &bSaveAs, &bCollect, &bTemplates, &bStudio })
-        b->setEnabled (! rec);
+    for (auto* b : { &bStudio, &bUndo, &bRedo, &bSplit }) b->setEnabled (! rec);
     for (auto& r : rows) { r->input.setEnabled (! rec); r->arm.setEnabled (! rec); }
 }
 
@@ -1681,8 +1587,13 @@ void ProjectView::trackMenu (int track, Component* target)
     }
     m.addSeparator();
     m.addItem (9, "Elimina traccia...", ! engine.isRecording());
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this, track] (int r) {
-        if (track >= (int) project.tracks.size()) return;
+    selTrack = track;
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this, track] (int r) { trackPicked (track, r); });
+}
+
+void ProjectView::trackPicked (int track, int r)
+{
+        if (track < 0 || track >= (int) project.tracks.size()) return;
         auto& tk = project.tracks[(size_t) track];
         if (r == 1)
         {
@@ -1704,6 +1615,7 @@ void ProjectView::trackMenu (int track, Component* target)
             closePluginEditors (to);
             eqWindows.clear();
             std::swap (project.tracks[(size_t) track], project.tracks[(size_t) to]);
+            undoStack.clear(); redoStack.clear();       // le fotografie delle clip sono in ordine di traccia
             engine.moveTrackChain (track, to);
             engine.rebuild();
             selTrack = to;
@@ -1721,18 +1633,6 @@ void ProjectView::trackMenu (int track, Component* target)
         else if (r >= 1000) setTracksColour (track, r >= 1100, r % 100);
         else if (r >= 100) { tk.page = r - 100; markDirty(); refreshTracks(); }
         else if (r == 9) { selTrack = track; deleteSelectedTrack(); }
-    });
-}
-
-void ProjectView::addTrackMenu()
-{
-    PopupMenu m;
-    m.addItem (1, "Traccia audio mono");
-    m.addItem (2, "Traccia audio stereo");
-    m.addItem (3, "Traccia MIDI (strumento)");
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bAddTrack), [this] (int r) {
-        if (r > 0) addTrack (r == 3, r == 2);
-    });
 }
 
 void ProjectView::addTrack (bool midi, bool stereo)
@@ -1812,6 +1712,33 @@ void ProjectView::pushUndo()
     redoStack.clear();
 }
 
+void ProjectView::undoClips (bool again)
+{
+    if (busy()) return;
+    // dal vivo solo da fermo: rimettere una clip durante il play cambierebbe quello che arriva al mixer
+    if (! isStudio() && (engine.isPlaying() || engine.isSoundcheck()))
+    {
+        showNote (String::fromUTF8 ("Annulla riguarda le registrazioni e funziona da fermo, senza PLAY e SOUNDCHECK"));
+        return;
+    }
+    if (again) redo(); else undo();
+}
+
+void ProjectView::rememberFiles()
+{
+    for (auto& t : project.tracks) for (auto& c : t.clips) knownFiles.insert (c.file);
+}
+
+void ProjectView::keepNewClips()
+{
+    for (size_t i = 0; i < project.tracks.size(); ++i)
+        for (auto& c : project.tracks[i].clips)
+            if (knownFiles.count (c.file) == 0)
+                for (auto* stack : { &undoStack, &redoStack })
+                    for (auto& s : *stack) if (i < s.size()) s[i].push_back (c);
+    rememberFiles();
+}
+
 void ProjectView::undo()
 {
     if (undoStack.empty() || engine.isRecording()) return;
@@ -1840,6 +1767,7 @@ void ProjectView::redo()
 
 void ProjectView::clipsEdited()
 {
+    rememberFiles();
     engine.rebuild();
     markDirty();
     updateScrollBar();
@@ -2356,38 +2284,208 @@ void ProjectView::updateWindowTitles()
         if (w->track < (int) project.tracks.size()) w->setName (project.tracks[(size_t) w->track].name + String::fromUTF8 (" \xc2\xb7 EQ"));
 }
 
-void ProjectView::windowsMenu()
+//==============================================================================
+// Barra dei menu. Ogni voce porta con se la sua azione: funziona uguale nella barra del Mac e nella finestra di Windows
+String ProjectView::shortcut (const char* key, bool shift)
 {
-    const int n = pluginWindows.size() + eqWindows.size();
-    PopupMenu m;
-    m.addSectionHeader ("Finestre aperte: " + String (n));
-    for (auto* w : pluginWindows) m.addItem (1000 + pluginWindows.indexOf (w), w->getName());
-    for (auto* w : eqWindows) m.addItem (2000 + eqWindows.indexOf (w), w->getName());
-    m.addSeparator();
-    m.addItem (1, "Porta davanti tutte", n > 0);
-    m.addItem (2, "Chiudi tutte", n > 0);
-    m.addSeparator();
-    const bool light = lightGraphics (engine.settings());
-    m.addItem (3, "Grafica leggera (per computer lenti)", true, light);
-    PopupMenu th;
-    const bool can = ! engine.isRecording() && ! engine.isCounting() && ! stressRunning();
-    const char* names[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
-    for (int i = 0; i < 3; ++i) th.addItem (10 + i, names[i], can, col::theme == i);
-    m.addSubMenu (can ? "Aspetto" : "Aspetto (non durante una registrazione o una prova)", th);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bWindows), [this, light] (int r) {
-        if (r >= 10 && r <= 12) { if (onTheme) onTheme (r - 10); return; }
-        if (r == 3)
+   #if JUCE_MAC
+    return String (shift ? "Cmd+Shift+" : "Cmd+") + key;
+   #else
+    return String (shift ? "Ctrl+Shift+" : "Ctrl+") + key;
+   #endif
+}
+
+// voci fatte coi numeri (colori, icone, pagine, modelli): l'azione riceve il numero scelto
+static void withActions (PopupMenu& m, std::function<void (int)> f)
+{
+    for (PopupMenu::MenuItemIterator it (m, true); it.next();)
+    {
+        auto& i = it.getItem();
+        if (i.itemID == 0 || i.isSeparator || i.isSectionHeader || i.subMenu != nullptr) continue;
+        const int id = i.itemID;
+        i.action = [f, id] { f (id); };
+    }
+}
+
+void ProjectView::setShowBars (bool on)
+{
+    project.showBars = on;
+    if (! on && project.gridSnap) { project.gridSnap = false; bSnap.setToggleState (false, dontSendNotification); }
+    markDirty();
+    repaint();
+}
+
+void ProjectView::openFolder()
+{
+    if (project.untitled)
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Cartella",
+            String::fromUTF8 ("Il progetto non \xc3\xa8 ancora salvato: premi Salva per scegliere nome e cartella."));
+    else project.folder.revealToUser();
+}
+
+void ProjectView::fillMenu (const String& name, PopupMenu& m)
+{
+    Component::SafePointer<ProjectView> sp (this);
+    int next = 1;
+    auto add = [&next, sp] (PopupMenu& menu, const String& text, std::function<void (ProjectView&)> f, bool enabled = true, bool ticked = false, const String& keys = {}) {
+        PopupMenu::Item i (text);
+        i.itemID = next++;
+        i.isEnabled = enabled;
+        i.isTicked = ticked;
+        i.shortcutKeyDescription = keys;
+        i.action = [sp, f] { if (sp != nullptr) f (*sp.getComponent()); };
+        menu.addItem (std::move (i));
+    };
+    const bool ok = ! busy(), studio = isStudio();
+
+    if (name == "File")
+    {
+        add (m, "Salva", [] (ProjectView& v) { v.bSave.onClick(); }, ok, false, shortcut ("S"));
+        add (m, "Salva con nome...", [] (ProjectView& v) { v.saveAs(); }, ok);
+        add (m, "Raccogli tutto...", [] (ProjectView& v) { v.collectAll(); }, ok);
+        add (m, "Cartella del progetto", [] (ProjectView& v) { v.openFolder(); });
+        m.addSeparator();
+        add (m, "Esporta...", [] (ProjectView& v) { v.showExport(); }, ok);
+        if (! studio)
         {
-            engine.settings().setValue ("grafica_leggera", light ? 0 : 1);
-            engine.settings().saveIfNeeded();
-            applyGraphicsSpeed();
-            mixer->applyGraphicsSpeed();
+            PopupMenu t;
+            const auto files = Templates::list (project.mode);
+            fillTemplates (t, files);
+            withActions (t, [sp, files] (int r) { if (sp != nullptr) sp.getComponent()->templatePicked (r, files); });
+            m.addSubMenu ("Modelli", t, ok);
         }
-        if (r == 1) { for (auto* w : pluginWindows) w->toFront (false); for (auto* w : eqWindows) w->toFront (false); }
-        if (r == 2) { pluginWindows.clear(); eqWindows.clear(); }
-        if (r >= 2000 && r - 2000 < eqWindows.size()) eqWindows[r - 2000]->toFront (true);
-        else if (r >= 1000 && r - 1000 < pluginWindows.size()) pluginWindows[r - 1000]->toFront (true);
-    });
+        m.addSeparator();
+        add (m, "Torna al menu iniziale", [] (ProjectView& v) { v.engine.stop(); if (v.onHome) v.onHome(); }, ok);
+    }
+    else if (name == "Modifica")
+    {
+        const bool still = ok && (studio || (! engine.isPlaying() && ! engine.isSoundcheck()));
+        const bool sel = ! selClips.empty() && ok;
+        add (m, studio ? "Annulla" : "Annulla (solo registrazioni)", [] (ProjectView& v) { v.undoClips (false); }, still && ! undoStack.empty(), false, shortcut ("Z"));
+        add (m, "Ripeti", [] (ProjectView& v) { v.undoClips (true); }, still && ! redoStack.empty(), false,
+            #if JUCE_MAC
+             shortcut ("Z", true));
+            #else
+             shortcut ("Y"));
+            #endif
+        m.addSeparator();
+        if (studio)
+        {
+            add (m, "Taglia", [] (ProjectView& v) { v.copySelection (true); }, sel, false, shortcut ("X"));
+            add (m, "Copia", [] (ProjectView& v) { v.copySelection (false); }, sel, false, shortcut ("C"));
+            add (m, "Incolla", [] (ProjectView& v) { v.paste(); }, ok && ! clipboard.empty(), false, shortcut ("V"));
+            add (m, "Dividi al cursore", [] (ProjectView& v) { v.splitAtPlayhead(); }, ok, false, shortcut ("E"));
+        }
+        add (m, studio ? "Elimina" : "Elimina registrazione...", [] (ProjectView& v) { v.deleteSelectedClips(); }, sel, false, "Canc");
+    }
+    else if (name == "Traccia")
+    {
+        add (m, "Nuova traccia audio", [] (ProjectView& v) { v.addTrack (false, false); }, ok);
+        add (m, "Nuova traccia stereo", [] (ProjectView& v) { v.addTrack (false, true); }, ok);
+        add (m, "Nuova traccia MIDI", [] (ProjectView& v) { v.addTrack (true, false); }, ok);
+        if (selTrack >= 0 && selTrack < (int) project.tracks.size())
+        {
+            // si lavora sulla traccia scelta: il nome si legge qui
+            auto& t = project.tracks[(size_t) selTrack];
+            const int track = selTrack;
+            auto picked = [sp, track] (int r) { if (sp != nullptr) sp.getComponent()->trackPicked (track, r); };
+            m.addSeparator();
+            m.addSectionHeader ("Traccia scelta: " + t.name);
+            if (! t.fx)
+            {
+                PopupMenu c, i;
+                look::addColourItems (c, 1000, t.colour);
+                withActions (c, picked);
+                m.addSubMenu ("Colore", c);
+                look::addIconItems (i, 1200, t);
+                withActions (i, picked);
+                m.addSubMenu ("Icona", i);
+            }
+            if (studio && ! t.midi && ! t.fx)
+                add (m, "Importa audio al cursore...", [track] (ProjectView& v) { v.chooseImport (track, v.engine.getPosition()); }, ok);
+            add (m, "Elimina traccia...", [track] (ProjectView& v) { v.selTrack = track; v.deleteSelectedTrack(); }, ok);
+        }
+        m.addSeparator();
+        if (! studio)
+        {
+            PopupMenu p;
+            mixer->fillPages (p);
+            withActions (p, [sp] (int r) { if (sp != nullptr) sp.getComponent()->mixer->pagePicked (r); });
+            m.addSubMenu ("Pagine", p);
+        }
+        add (m, "Nuovo marker al cursore", [] (ProjectView& v) { v.addMarker(); });
+    }
+    else if (name == "Audio")
+    {
+        add (m, "Scheda audio...", [] (ProjectView& v) { if (v.onAudioSettings) v.onAudioSettings(); }, ok);
+        m.addSeparator();
+        const int bad = engine.plugins.known.getBlacklistedFiles().size();
+        add (m, "Cerca plugin nuovi", [] (ProjectView& v) { v.scanPlugins(); }, ok);
+        add (m, "Ricerca completa dei plugin", [] (ProjectView& v) { v.engine.plugins.known.clear(); v.scanPlugins(); }, ok);
+        add (m, "Riprova i plugin esclusi (" + String (bad) + ")", [] (ProjectView& v) { v.engine.plugins.known.clearBlacklistedFiles(); v.scanPlugins(); }, ok && bad > 0);
+        m.addSeparator();
+        PopupMenu c;
+        const std::pair<int, const char*> counts[] = { { 0, "Nessuno" }, { 2, "Conta 2" }, { 4, "Conta 4" }, { 6, "Conta 6" }, { 8, "Conta 8" }, { 101, "Conta 1 battuta" }, { 102, "Conta 2 battute" } };
+        for (auto& p : counts)
+        {
+            const int n = p.first;
+            add (c, p.second, [n] (ProjectView& v) { v.project.countIn = n; v.markDirty(); }, ok, project.countIn == n);
+        }
+        m.addSubMenu ("Conteggio prima di registrare", c);
+        if (project.mode == Mode::Bridge)
+        {
+            m.addSeparator();
+            PopupMenu r, s;
+            const char* recs[] = { "Pulito (senza plugin)", "Con i plugin", "Entrambe le versioni" };
+            for (int i = 0; i < 3; ++i) add (r, recs[i], [i] (ProjectView& v) { v.project.recMode = i; v.markDirty(); }, ok, project.recMode == i);
+            m.addSubMenu ("Registra", r);
+            const char* sc[] = { "Zitte", "Dal vivo" };
+            for (int i = 0; i < 2; ++i) add (s, sc[i], [i] (ProjectView& v) { v.project.soundcheckOthers = i; v.markDirty(); }, true, project.soundcheckOthers == i);
+            m.addSubMenu ("Soundcheck: tracce non in Solo", s);
+            add (m, "Prova di tenuta...", [] (ProjectView& v) { v.showStress(); });
+        }
+    }
+    else if (name == "Vista")
+    {
+        const char* names[] = { "Timeline", "Mixer", "Affiancate", "Mixer separato" };
+        for (int i = 0; i < 4; ++i) add (m, names[i], [i] (ProjectView& v) { v.setViewMode (i); }, true, project.viewMode == i, i < 2 ? "Tab" : "");
+        m.addSeparator();
+        add (m, "Battute sul righello", [] (ProjectView& v) { v.setShowBars (! v.project.showBars); }, true, project.showBars);
+        if (studio)
+        {
+            PopupMenu g;
+            const char* div[] = { "Battuta", "1/2", "1/4", "1/8", "1/16" };
+            for (int i = 0; i < 5; ++i) add (g, div[i], [i] (ProjectView& v) { v.project.gridDiv = i; v.markDirty(); v.repaint(); }, true, project.gridDiv == i);
+            m.addSubMenu ("Griglia", g);
+        }
+        add (m, "Ingrandisci", [] (ProjectView& v) { v.zoom (1.5); }, true, false, shortcut ("+"));
+        add (m, "Riduci", [] (ProjectView& v) { v.zoom (1.0 / 1.5); }, true, false, shortcut ("-"));
+        m.addSeparator();
+        PopupMenu th;
+        const bool can = ok && ! stressRunning();
+        const char* themes[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
+        for (int i = 0; i < 3; ++i) add (th, themes[i], [i] (ProjectView& v) { if (v.onTheme) v.onTheme (i); }, can, col::theme == i);
+        m.addSubMenu (can ? "Aspetto" : "Aspetto (non durante una registrazione o una prova)", th);
+        add (m, "Grafica leggera (per computer lenti)", [] (ProjectView& v) {
+            v.engine.settings().setValue ("grafica_leggera", lightGraphics (v.engine.settings()) ? 0 : 1);
+            v.engine.settings().saveIfNeeded();
+            v.applyGraphicsSpeed();
+            v.mixer->applyGraphicsSpeed();
+        }, true, lightGraphics (engine.settings()));
+        PopupMenu w;
+        const int n = pluginWindows.size() + eqWindows.size();
+        for (auto* x : pluginWindows) { Component::SafePointer<Component> c (x); add (w, x->getName(), [c] (ProjectView&) { if (c != nullptr) c.getComponent()->toFront (true); }); }
+        for (auto* x : eqWindows) { Component::SafePointer<Component> c (x); add (w, x->getName(), [c] (ProjectView&) { if (c != nullptr) c.getComponent()->toFront (true); }); }
+        w.addSeparator();
+        add (w, "Porta davanti tutte", [] (ProjectView& v) { for (auto* x : v.pluginWindows) x->toFront (false); for (auto* x : v.eqWindows) x->toFront (false); }, n > 0);
+        add (w, "Chiudi tutte", [] (ProjectView& v) { v.pluginWindows.clear(); v.eqWindows.clear(); }, n > 0);
+        m.addSubMenu ("Finestre di plugin ed EQ aperte (" + String (n) + ")", w);
+    }
+    else if (name == "Aiuto")
+    {
+        add (m, "Informazioni", [] (ProjectView& v) { v.showInfo(); });
+        add (m, "Crea rapporto per l'assistenza", [] (ProjectView& v) { if (v.onReport) v.onReport(); });
+    }
 }
 
 void ProjectView::scanPlugins()
@@ -2452,12 +2550,10 @@ void ProjectView::showExport()
     o.launchAsync();
 }
 
-void ProjectView::templatesMenu()
+void ProjectView::fillTemplates (PopupMenu& m, const Array<File>& files)
 {
-    PopupMenu m;
     m.addSectionHeader ("Modelli " + Project::modeName (project.mode));
     m.addItem (1, "Salva le impostazioni attuali come modello...");
-    auto files = Templates::list (project.mode);
     m.addSeparator();
     for (int i = 0; i < files.size(); ++i)
     {
@@ -2470,7 +2566,10 @@ void ProjectView::templatesMenu()
         m.addSubMenu (files[i].getFileNameWithoutExtension(), sub);
     }
     if (files.isEmpty()) m.addItem (-1, "Nessun modello salvato", false);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (bTemplates.isVisible() ? (Component*) &bTemplates : (Component*) &bMore), [this, files] (int r) {
+}
+
+void ProjectView::templatePicked (int r, const Array<File>& files)
+{
         if (r == 1)
         {
             auto* aw = new AlertWindow ("Nuovo modello", "Nome del modello (es. Serata piano bar):", MessageBoxIconType::NoIcon, this);
@@ -2505,7 +2604,6 @@ void ProjectView::templatesMenu()
         markDirty();
         if ((int) project.tracks.size() != before || w == Templates::What::All) refreshTracks(); else modelChanged();
         status.setText (rep, dontSendNotification);
-    });
 }
 
 void ProjectView::saveCommand (std::function<void (File)> onSaved)
@@ -2621,7 +2719,10 @@ void ProjectView::showInfo()
       << "Cartella: " << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
       << String::fromUTF8 ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
       << "Formato: " << project.formatText() << "\n\n"
-      << "Tasti: Spazio play/stop, R registra/ferma, Canc elimina, Tab timeline/mixer, L loop\n\n"
+      << (project.mode == Mode::Bridge ? "Bridge Mixer: il fader e il ritorno al mixer, la manopola il volume della registrazione. M e S valgono per riascolto e soundcheck.\n\n"
+          : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce, effetti condivisi (viola), uscite (arancio) e master (rosso) a destra.\n\n"
+          : "Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.\n\n")
+      << "Tasti: Spazio play/stop, R registra/ferma, Canc elimina, Tab timeline/mixer, L loop,\n" << shortcut ("Z") << " annulla sulle clip, " << shortcut ("+") << " e " << shortcut ("-") << " zoom\n\n"
       << "Diagnostica: " << (Diag::isDebug() ? "modalita debug ACCESA" : "registro normale") << "\n"
       << "Registri in: " << Diag::folder().getFullPathName();
     auto* aw = new AlertWindow ("Informazioni", s, MessageBoxIconType::InfoIcon, this);
@@ -2644,7 +2745,7 @@ void ProjectView::setViewMode (int m)
         addChildComponent (*mixer);
     }
     project.viewMode = m;
-    for (int i = 0; i < 4; ++i) bViews[i].setToggleState (i == m, dontSendNotification);
+    for (int i = 0; i < 2; ++i) bViews[i].setToggleState (i == m, dontSendNotification);
     if (m == 3 && mixerWindow == nullptr)
     {
         removeChildComponent (mixer.get());
@@ -2680,11 +2781,12 @@ bool ProjectView::keyPressed (const KeyPress& k)
     if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey) { deleteSelectedClips(); return true; }
     if (code == KeyPress::homeKey) { bStart.onClick(); return true; }
     if (cmd && (code == 'S' || ch == 's')) { bSave.onClick(); return true; }
+    if (cmd && (code == '+' || code == '=' || ch == '+' || ch == '=' || code == KeyPress::numberPadAdd)) { zoom (1.5); return true; }
+    if (cmd && (code == '-' || ch == '-' || code == KeyPress::numberPadSubtract)) { zoom (1.0 / 1.5); return true; }
+    if (cmd && (code == 'Z' || ch == 'z')) { undoClips (mods.isShiftDown()); return true; }
+    if (cmd && (code == 'Y' || ch == 'y')) { undoClips (true); return true; }
     if (isStudio() && cmd)
     {
-        if ((code == 'Z' || ch == 'z') && mods.isShiftDown()) { redo(); return true; }
-        if (code == 'Z' || ch == 'z') { undo(); return true; }
-        if (code == 'Y' || ch == 'y') { redo(); return true; }
         if (code == 'X' || ch == 'x') { copySelection (true); return true; }
         if (code == 'C' || ch == 'c') { copySelection (false); return true; }
         if (code == 'V' || ch == 'v') { paste(); return true; }
@@ -2725,20 +2827,16 @@ void ProjectView::timerCallback()
     }
 
     // backup silenzioso ogni 2 secondi circa se ci sono modifiche (il progetto salvato non si tocca)
-    if (engine.takeNewRecordings()) { markDirty(); refreshTracks(); }
+    if (engine.takeNewRecordings()) { keepNewClips(); markDirty(); refreshTracks(); }
     if (project.dirty && ++autosaveTicks > 2 * uiHz && ! engine.isRecording())
     {
         autosaveTicks = 0;
         engine.backupProject();
     }
+    if (status.getTooltip() != status.getText()) status.setTooltip (status.getText());      // lo spazio e poco: il testo intero si legge fermandosi sopra
     if (noteTicks > 0 && --noteTicks == 0) note.setVisible (false);
     if (Process::isForegroundProcess() != wasForeground) keepWindowsOnTop();
-    if (stress != nullptr && cpuTicks == 0)
-    {
-        const bool run = stress->isRunning();
-        bStress.setButtonText (run ? "Prova in corso" : "Prova di tenuta");
-        bStress.setColour (TextButton::buttonColourId, run ? col::green.darker (0.35f) : col::lift (0.08f));
-    }
+    if (cpuTicks == 0 && bStress.isVisible() != stressRunning()) { bStress.setVisible (stressRunning()); resized(); }
     // indicatore CPU, due volte al secondo
     if (++cpuTicks >= uiHz / 2)
     {
@@ -2759,7 +2857,7 @@ void ProjectView::paint (Graphics& g)
 {
     g.fillAll (col::bg);
     g.setColour (col::panel);
-    g.fillRect (getLocalBounds().removeFromTop (206));
+    g.fillRect (getLocalBounds().removeFromTop (topH));
 }
 
 void ProjectView::layoutContent (Rectangle<int> area)
@@ -2795,11 +2893,13 @@ void ProjectView::layoutContent (Rectangle<int> area)
 void ProjectView::resized()
 {
     auto r = getLocalBounds();
-    // schermi piccoli (tablet): righe piu basse e pulsanti meno usati nel menu "Altro"
-    const bool compact = getHeight() < 860;
-    const bool narrow = getWidth() < 1250;
-    const int h1 = compact ? 36 : 44, h2 = compact ? 40 : 48, h3 = compact ? 36 : 44, h4 = compact ? 34 : 40, gap = compact ? 2 : 4;
-    auto top = r.removeFromTop (h1 + h2 + h3 + h4 + 3 * gap + 12).reduced (10, 6);
+    const bool compact = getHeight() < 860;          // schermi piccoli (tablet): righe piu basse
+    const int h1 = compact ? 40 : 46, h2 = compact ? 36 : 42, gap = 4;
+    const bool narrow = getWidth() < 1230;           // finestra stretta: nome e avvisi in una riga sottile, cosi PLAY, STOP e REC restano interi
+    const int thin = narrow ? 18 : 0;
+    topH = h1 + h2 + gap + 12 + thin;
+    auto top = r.removeFromTop (topH).reduced (10, 6);
+    auto info = top.removeFromTop (thin);
 
     // mette i pulsanti di una riga; se non c'e spazio li stringe tutti in proporzione
     struct Item { Component* c; int w; int dy; };
@@ -2812,46 +2912,26 @@ void ProjectView::resized()
             if (it.c->isVisible()) it.c->setBounds (row.removeFromLeft (roundToInt (it.w * k)).reduced (2, it.dy));
     };
 
-    for (auto* b : { &bCollect, &bFolder, &bInfo }) b->setVisible (! narrow);
-    if (narrow) bTemplates.setVisible (false);
-    else bTemplates.setVisible (project.mode != Mode::Studio);
-    bMore.setVisible (narrow);
-
     auto row1 = top.removeFromTop (h1);
-    cpuBtn.setBounds (row1.removeFromRight (narrow ? 110 : 150).reduced (2, 6));
-    place (row1, { { &bHome, 82, 0 }, { &bSave, 82, 0 }, { &bSaveAs, 124, 0 }, { &bCollect, 124, 0 }, { &bFolder, 82, 0 },
-                   { &bAudio, 82, 0 }, { &bPlugins, 82, 0 }, { &bExport, 82, 0 }, { &bTemplates, 86, 0 }, { &bInfo, 60, 0 },
-                   { &bMore, 82, 0 } }, 260);
+    cpuBtn.setBounds (row1.removeFromRight (narrow ? 88 : getWidth() < 1250 ? 104 : 150).reduced (2, 3));
+    place (row1, { { &bSave, 72, 0 }, { &bStart, 46, 0 }, { &bPlay, 72, 0 }, { &bStop, 72, 0 }, { &bRec, 66, 0 }, { &bLoop, 66, 0 }, { &bLoopMenu, 30, 0 },
+                   { &timeLabel, 176, 0 }, { &lBpm, 38, 0 }, { &bpmEd, 58, 4 }, { &sigEd, 54, 4 }, { &metroBtn, 66, 0 } }, narrow ? 0 : 330);
     row1.removeFromLeft (8);
-    nameLabel.setBounds (row1.removeFromLeft (jmin (460, row1.getWidth() / 2)));
+    if (narrow) row1 = info;
+    // nome del progetto e, accanto, gli avvisi della scheda audio
+    nameLabel.setBounds (row1.removeFromLeft (jmin (340, row1.getWidth() * 2 / 5)));
     status.setBounds (row1);
 
     top.removeFromTop (gap);
     auto row2 = top.removeFromTop (h2);
-    place (row2, { { &bStart, 48, 0 }, { &bPlay, 76, 0 }, { &bStop, 76, 0 }, { &bRec, 76, 0 }, { &bLoop, 66, 0 }, { &bLoopMenu, 30, 0 },
-                   { &timeLabel, 150, 0 }, { &lBpm, 34, 0 }, { &bpmEd, 60, 6 }, { &lSig, 44, 0 }, { &sigEd, 58, 6 },
-                   { &bClick, 96, 0 }, { &bClickRec, 106, 0 }, { &countBox, 150, 6 }, { &bBars, 76, 0 } });
-
-    top.removeFromTop (gap);
-    auto row3 = top.removeFromTop (h3);
-    bZoomIn.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
-    bZoomOut.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
-    place (row3, { { &bViews[0], 110, 0 }, { &bViews[1], 95, 0 }, { &bViews[2], 115, 0 }, { &bViews[3], 150, 0 },
-                   { &bAddMarker, 96, 0 }, { &bAddTrack, 96, 0 }, { &bDelTrack, 130, 0 }, { &bWindows, 100, 0 }, { &bRemote, 124, 0 } }, 8);
-
-    top.removeFromTop (gap);
-    auto row4 = top.removeFromTop (h4);
+    bZoomIn.setBounds (row2.removeFromRight (46).reduced (2, 0));
+    bZoomOut.setBounds (row2.removeFromRight (46).reduced (2, 0));
     if (project.mode == Mode::Studio)
-        place (row4, { { &bStudio, 200, 0 }, { &bCut, 80, 0 }, { &bCopy, 80, 0 }, { &bPaste, 80, 0 }, { &bSplit, 80, 0 },
-                       { &bDelClip, 80, 0 }, { &bUndo, 80, 0 }, { &bRedo, 80, 0 }, { &bSnap, 124, 0 }, { &gridBox, 140, 5 }, { &bNoSolo, 150, 0 } }, 0);
-    else if (project.mode == Mode::Bridge)
-        place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bSoundcheck, 130, 0 }, { &soundcheckBox, 270, 5 },
-                       { &recModeBox, 250, 5 }, { &bNoSolo, 150, 0 }, { &bStress, 136, 0 } }, 0);
+        place (row2, { { &bViews[0], 104, 0 }, { &bViews[1], 84, 0 }, { &bSplit, 78, 0 }, { &bUndo, 84, 0 }, { &bRedo, 78, 0 }, { &bSnap, 128, 0 },
+                       { &bNoSolo, 152, 0 }, { &bStudio, 210, 0 }, { &bRemote, 124, 0 } }, 6);
     else
-        place (row4, { { &bStudio, 200, 0 }, { &bDelClip, 90, 0 }, { &bNoSolo, 150, 0 } }, 160);
-    row4.removeFromLeft (8);
-    modeHint.setBounds (row4);
-    modeHint.setVisible (row4.getWidth() > 150);
+        place (row2, { { &bViews[0], 104, 0 }, { &bViews[1], 84, 0 }, { &bSoundcheck, 130, 0 }, { &bNoSolo, 152, 0 }, { &bStudio, 160, 0 },
+                       { &bRemote, 124, 0 }, { &bStress, 136, 0 } }, 6);
 
     if (banner.isVisible()) banner.setBounds (r.removeFromTop (32));
     layoutContent (r);

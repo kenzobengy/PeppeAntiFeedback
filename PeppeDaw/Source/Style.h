@@ -6,6 +6,7 @@ namespace col
 {
     inline juce::Colour bg, panel, lane, text, dim, accent, orange, red, violet, green;
     inline int theme = 0;                    // 0 scuro, 1 chiaro, 2 sole (contrasto massimo)
+    inline bool touch = false;               // schermo tattile: voci dei menu alte, da dito
     inline bool isLight() { return theme > 0; }
 
     inline void setTheme (int t)
@@ -126,6 +127,21 @@ public:
         g.setColour ((back.getPerceivedBrightness() < 0.55f ? Colours::white : col::text).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
         const int y = jmin (4, b.proportionOfHeight (0.3f)), h = b.getHeight() - y * 2, w = b.getWidth() - 8;
         if (w > 0) g.drawFittedText (b.getButtonText(), 4, y, w, h, Justification::centred, 2);
+    }
+    // menu: con lo schermo tattile le voci sono alte
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
+    {
+        LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
+        if (col::touch && ! isSeparator) idealHeight = juce::jmax (idealHeight, 38);
+    }
+    juce::Font getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) override { return juce::Font (juce::FontOptions (col::touch ? 18.0f : 15.5f)); }
+    int getMenuBarItemWidth (juce::MenuBarComponent& b, int i, const juce::String& t) override
+    { return juce::GlyphArrangement::getStringWidthInt (getMenuBarFont (b, i, t), t) + (col::touch ? 36 : 24); }
+    void drawMenuBarBackground (juce::Graphics& g, int w, int h, bool, juce::MenuBarComponent&) override
+    {
+        g.fillAll (col::panel);
+        g.setColour (col::line (0.12f));
+        g.fillRect (0, h - 1, w, 1);
     }
     juce::Font getTextButtonFont (juce::TextButton&, int h) override
     { return juce::Font (juce::FontOptions (juce::jmin (17.0f, (float) h * 0.45f), juce::Font::bold)); }

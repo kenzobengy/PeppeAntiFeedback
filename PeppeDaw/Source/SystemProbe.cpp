@@ -1,9 +1,14 @@
 #include "SystemProbe.h"
+#include <cstdlib>
 #if defined(_WIN32)
  #ifndef NOMINMAX
   #define NOMINMAX
  #endif
  #include <windows.h>
+ #ifndef SM_MAXIMUMTOUCHES
+  #define SM_MAXIMUMTOUCHES 95
+ #endif
+bool SystemProbe::touchScreen() { return GetSystemMetrics (SM_MAXIMUMTOUCHES) > 0; }
 SystemProbe SystemProbe::read()
 {
     SystemProbe p;
@@ -19,6 +24,7 @@ SystemProbe SystemProbe::read()
     return p;
 }
 #elif defined(__APPLE__)
+bool SystemProbe::touchScreen() { return false; }
  #include <CoreFoundation/CoreFoundation.h>
  #include <IOKit/ps/IOPowerSources.h>
  #include <IOKit/ps/IOPSKeys.h>
@@ -57,5 +63,6 @@ SystemProbe SystemProbe::read()
     return p;
 }
 #else
+bool SystemProbe::touchScreen() { return std::getenv ("PALCO_TOUCH") != nullptr; }
 SystemProbe SystemProbe::read() { return {}; }
 #endif

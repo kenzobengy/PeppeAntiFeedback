@@ -4,12 +4,13 @@
 #include "StartScreen.h"
 #include "ProjectView.h"
 #include "RemotePanel.h"
+#include "SystemProbe.h"
 #include "Diag.h"
 
 using namespace juce;
 
 // Contenuto della finestra: menu iniziale oppure progetto aperto
-class MainComponent : public Component, public FileDragAndDropTarget
+class MainComponent : public Component, public FileDragAndDropTarget, public MenuBarModel
 {
 public:
     MainComponent()
@@ -18,6 +19,12 @@ public:
         recent.restoreFromString (engine.settings().getValue ("recenti"));
         recent.removeNonExistentFiles();
         makeStart();
+       #if JUCE_MAC
+        MenuBarModel::setMacMainMenu (this);              // sul Mac i menu stanno nella barra in alto dello schermo
+       #else
+        menuBar = std::make_unique<MenuBarComponent> (this);
+        addChildComponent (*menuBar);
+       #endif
         addChildComponent (dropHint);
         remote.onChanged = [this] { if (view) view->setRemoteStatus (remote.isOn(), remote.numClients()); };
         setSize (1200, 760);
@@ -48,7 +55,7 @@ public:
             if (view && viewS.isNotEmpty()) view->setViewMode (viewS.getIntValue());
             if (view && act == "eq") view->openEqEditor (0);
             if (view && act == "eq2") { project->tracks[0].eq.style = 1; view->openEqEditor (0); }
-            if (! view && act == "new") start->showNewPanelForShots();
+            if (! view && act == "new") start->startNewProject();
             if (view && (act == "out" || act == "matrix")) { project->rehearsalView = act == "out" ? 1 : 2; view->structureChanged(); }
         });
         // PALCO_DROP="file;x;y": come trascinare un file nella finestra
@@ -261,7 +268,80 @@ public:
         }
     };
 
-    ~MainComponent() override { if (scanner) scanner->stopThread (40000); closeProject(); }
+    //==============================================================================
+    // barra dei menu: le voci del progetto le riempie ProjectView
+    StringArray getMenuBarNames() override
+    {
+        if (view) return { "File", "Modifica", "Traccia", "Audio", "Vista", "Aiuto" };
+        return { "File", "Audio", "Vista", "Aiuto" };
+    }
+
+    PopupMenu getMenuForIndex (int, const String& name) override
+    {
+        PopupMenu m;
+        Component::SafePointer<MainComponent> sp (this);
+        const bool ok = ! engine.isRecording() && ! engine.isCounting();
+        auto add = [sp] (PopupMenu& menu, int id, const String& text, std::function<void (MainComponent&)> f, bool enabled = true, bool ticked = false) {
+            PopupMenu::Item i (text);
+            i.itemID = id;
+            i.isEnabled = enabled;
+            i.isTicked = ticked;
+            i.action = [sp, f] { if (sp != nullptr) f (*sp.getComponent()); };
+            menu.addItem (std::move (i));
+        };
+        if (name == "File")
+        {
+            add (m, 9001, "Nuovo progetto", [] (MainComponent& c) { c.newProject(); }, ok);
+            add (m, 9002, "Apri...", [] (MainComponent& c) { c.chooseProject(); }, ok);
+            PopupMenu r;
+            const auto names = recent.getAllFilenames();
+            for (int i = 0; i < names.size(); ++i)
+            {
+                const File f (names[i]);
+                add (r, 9100 + i, f.getFileNameWithoutExtension(), [f] (MainComponent& c) { c.openAsking (f); }, ok && f.existsAsFile());
+            }
+            m.addSubMenu ("Progetti recenti", r, names.size() > 0);
+            if (view) m.addSeparator();
+        }
+        if (view) { view->fillMenu (name, m); return m; }
+        if (name == "Audio") add (m, 9201, "Scheda audio...", [] (MainComponent& c) { c.showAudioSettings(); });
+        if (name == "Vista")
+        {
+            const char* names[] = { "Aspetto scuro", "Aspetto chiaro", "Aspetto sole (contrasto massimo)" };
+            for (int i = 0; i < 3; ++i) add (m, 9301 + i, names[i], [i] (MainComponent& c) { c.changeTheme (i); }, true, col::theme == i);
+        }
+        if (name == "Aiuto") add (m, 9401, "Crea rapporto per l'assistenza", [] (MainComponent& c) { c.createReport(); });
+        return m;
+    }
+    void menuItemSelected (int, int) override {}          // ogni voce ha la sua azione
+
+    void newProject()
+    {
+        Component::SafePointer<MainComponent> sp (this);
+        requestClose ([sp] { MessageManager::callAsync ([sp] {
+            if (sp == nullptr) return;
+            sp.getComponent()->closeProject();
+            sp.getComponent()->start->startNewProject();
+        }); });
+    }
+
+    void chooseProject()
+    {
+        chooser = std::make_unique<FileChooser> ("Apri progetto", project != nullptr && ! project->untitled ? project->folder : dawDocumentsFolder(), "*.pdaw");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
+            if (fc.getResult().existsAsFile()) openAsking (fc.getResult());
+        });
+    }
+
+    ~MainComponent() override
+    {
+       #if JUCE_MAC
+        MenuBarModel::setMacMainMenu (nullptr);
+       #endif
+        if (scanner) scanner->stopThread (40000);
+        closeProject();
+        menuBar.reset();
+    }
 
     // ricerca dei soli plugin nuovi o cambiati, in sottofondo (mai durante play o registrazione)
     struct QuietScan : public Thread
@@ -413,7 +493,13 @@ public:
     {
         if (start) start->setBounds (getLocalBounds());
         dropHint.setBounds (getLocalBounds());
-        if (view) view->setBounds (getLocalBounds());
+        auto r = getLocalBounds();
+        if (menuBar)
+        {
+            menuBar->setVisible (view != nullptr);        // il menu iniziale ha gia i suoi pulsanti
+            if (view) menuBar->setBounds (r.removeFromTop (col::touch ? 36 : 27));
+        }
+        if (view) view->setBounds (r);
     }
 
     void closeProject()
@@ -430,6 +516,8 @@ public:
         AudioEngine::backupFile().deleteFile();
         if (dropWork) work.deleteRecursively();
         Diag::log ("Progetto chiuso");
+        menuItemsChanged();
+        resized();
         start->setVisible (true);
         start->setRecent (recent.getAllFilenames());
         if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
@@ -494,6 +582,7 @@ private:
         view->onOpenFile = [this] (File f) { MessageManager::callAsync ([this, f] { openFile (f); }); };
         start->setVisible (false);
         addAndMakeVisible (*view);
+        menuItemsChanged();
         resized();
         if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
             w->setName (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + "  -  "
@@ -526,6 +615,8 @@ private:
     uint32 lastScan = 0;
     RecentlyOpenedFilesList recent;
     std::unique_ptr<StartScreen> start;
+    std::unique_ptr<MenuBarComponent> menuBar;      // Windows: dentro la finestra
+    std::unique_ptr<FileChooser> chooser;
     DropHint dropHint;
     File pendingOpen;                      // progetto aperto dal Finder o da Esplora file prima che la finestra fosse pronta
     bool ready = false;
@@ -566,6 +657,7 @@ public:
             quit();
             return;
         }
+        col::touch = SystemProbe::touchScreen();
         LookAndFeel::setDefaultLookAndFeel (&lnf);
         Diag::init (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dawDocumentsFolder());
         window = std::make_unique<MainWindow>();

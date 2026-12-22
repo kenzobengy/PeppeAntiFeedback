@@ -6,4 +6,5 @@ struct SystemProbe
     bool plugged = true;     // collegato alla corrente
     long long freeMb = -1;   // memoria libera, -1 = non si sa
     static SystemProbe read();
+    static bool touchScreen();   // schermo tattile (tablet Windows)
 };

@@ -1736,10 +1736,16 @@ MixerPanel::~MixerPanel() { stopTimer(); }
 
 void MixerPanel::pagesMenu()
 {
+    PopupMenu m;
+    fillPages (m);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPages), [this] (int r) { pagePicked (r); });
+}
+
+void MixerPanel::fillPages (PopupMenu& m)
+{
     const bool bridge = project.mode == Mode::Bridge;
     const bool any = ! bridge || project.pages.size() > 0;
     const bool one = ! bridge || (any && ! project.pageAll);          // c'e una pagina scelta
-    PopupMenu m;
     if (bridge && ! any) m.addItem (4, "Crea le pagine Voci, Batteria e Strumenti");
     m.addItem (1, "Nuova pagina");
     if (any) m.addItem (2, "Rinomina questa pagina", one);
@@ -1754,7 +1760,11 @@ void MixerPanel::pagesMenu()
         m.addSubMenu ("Tracce per pagina (" + (project.tracksPerPage == 0 ? String ("senza limite") : String (project.tracksPerPage)) + ")", per);
     }
     if (bridge && any) { m.addSeparator(); m.addItem (6, "Togli tutte le pagine"); }
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPages), [this, bridge] (int r) {
+}
+
+void MixerPanel::pagePicked (int r)
+{
+        const bool bridge = project.mode == Mode::Bridge;
         if (r == 1)
         {
             if (! bridge) while (project.pages.size() <= project.currentPage) project.pages.add (project.pageName (project.pages.size()));
@@ -1772,7 +1782,6 @@ void MixerPanel::pagesMenu()
         else return;
         host.markDirty();
         refresh();
-    });
 }
 
 void MixerPanel::renamePage (int page)
