@@ -7,6 +7,11 @@ on:
       - 'PeppeDaw/**'
       - '.github/workflows/daw.yml'
   workflow_dispatch:
+    inputs:
+      tutte:
+        description: 'Crea anche Windows a 32 bit e ARM'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,23 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            name: Mac
-            arch: ''
-            archname: ''
-          - os: windows-latest
-            name: Windows
-            arch: x64
-            archname: x64
-          - os: windows-latest
-            name: Windows
-            arch: Win32
-            archname: x86
-          - os: windows-latest
-            name: Windows
-            arch: ARM64
-            archname: ARM64
+        # di norma Mac e Windows 64 bit, per risparmiare minuti; 32 bit e ARM avviando a mano con "tutte"
+        include: ${{ fromJSON(inputs.tutte && '[{"os": "macos-latest", "name": "Mac", "arch": "", "archname": ""}, {"os": "windows-latest", "name": "Windows", "arch": "x64", "archname": "x64"}, {"os": "windows-latest", "name": "Windows", "arch": "Win32", "archname": "x86"}, {"os": "windows-latest", "name": "Windows", "arch": "ARM64", "archname": "ARM64"}]' || '[{"os": "macos-latest", "name": "Mac", "arch": "", "archname": ""}, {"os": "windows-latest", "name": "Windows", "arch": "x64", "archname": "x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +98,7 @@ jobs:
         with:
           name: ${{ matrix.name }}${{ matrix.archname }}
           path: PeppeAntiFeedback_V*_${{ matrix.name }}*
+          retention-days: 1
 
   release:
     needs: build

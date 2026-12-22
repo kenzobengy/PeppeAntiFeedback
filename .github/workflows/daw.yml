@@ -7,6 +7,11 @@ on:
       - 'PeppeDaw/**'
       - '.github/workflows/daw.yml'
   workflow_dispatch:
+    inputs:
+      tutte:
+        description: 'Crea anche Windows a 32 bit e ARM'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -48,12 +53,14 @@ jobs:
         with:
           name: daw-mac
           path: PalcoDawLite_V*_Mac.pkg
+          retention-days: 1
 
   windows:
     strategy:
       fail-fast: false
       matrix:
-        arch: [ x64, Win32, ARM64 ]
+        # di norma solo 64 bit, per risparmiare minuti; 32 bit e ARM avviando a mano con "tutte"
+        arch: ${{ fromJSON(inputs.tutte && '["x64","Win32","ARM64"]' || '["x64"]') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +108,7 @@ jobs:
         with:
           name: daw-win-${{ matrix.arch }}
           path: PeppeDaw/PalcoDawLite_V*_Setup.exe
+          retention-days: 1
 
   release:
     needs: [ mac, windows ]
