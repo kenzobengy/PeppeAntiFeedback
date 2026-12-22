@@ -66,6 +66,7 @@ public:
     ~MixerPanel() override;
     void refresh();            // tracce aggiunte/tolte, uscite cambiate
     void syncFromModel();      // aggiorna pulsanti e fader senza ricostruire
+    void syncOutputs();        // Rehearsal Room: volumi delle uscite, viste per uscita e matrice
     void paint (juce::Graphics&) override;
     void resized() override;
 

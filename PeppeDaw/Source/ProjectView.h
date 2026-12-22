@@ -26,7 +26,17 @@ public:
     void parentHierarchyChanged() override;
     void checkPluginsAfterOpen();
 
-    std::function<void()> onHome, onAudioSettings, onRebuild, onReport;
+    std::function<void()> onHome, onAudioSettings, onRebuild, onReport, onRemote;
+
+    // telecomando Wi-Fi (RemoteControl.cpp), sempre sul thread dei messaggi
+    juce::String remoteState();
+    juce::String remoteLevels();
+    juce::String remoteCommand (const juce::var& v);
+    juce::String remoteParamList (int track, int slot, const juce::StringArray& favourites);
+    juce::String remoteParamChanges (int track, int slot, std::vector<float>& last);
+    void remoteFlushEngine();
+    void remoteFlushUi();
+    void setRemoteStatus (bool on, int clients);
     std::function<void (juce::File)> onOpenFile;
 
     // MixerHost
@@ -115,6 +125,10 @@ private:
     void toggleLoop();
     void loopMenu();
     void setSoundcheck (bool on);
+    void applySoundcheck (bool on);
+    juce::String remoteTouched();
+    void remoteSyncEqWindows();
+    bool remoteEngineStale = false, remoteUiStale = false;
     void templatesMenu();
     void saveAs();
     void collectAll();
@@ -169,6 +183,7 @@ private:
     void updateWindowTitles();
     bool wasForeground = false;
     juce::TextButton bWindows { "Finestre" };
+    juce::TextButton bRemote { "Telecomando" };
     juce::TextButton bMore { juce::String::fromUTF8 ("Altro \xe2\x96\xbe") };
 
     struct ImportQueue { std::vector<juce::File> files; int track = -1; juce::int64 at = 0; bool eachNew = false; };

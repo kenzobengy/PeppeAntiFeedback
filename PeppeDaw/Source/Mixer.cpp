@@ -1271,6 +1271,8 @@ public:
         addAndMakeVisible (fader);
     }
 
+    void sync() { if (index < (int) mixer.project.outputs.size()) fader.setValue (mixer.project.outputs[(size_t) index].volDb, dontSendNotification); }
+
     void paint (Graphics& g) override
     {
         g.setColour (col::orange.withAlpha (0.10f));
@@ -1723,6 +1725,13 @@ void MixerPanel::syncFromModel()
 {
     for (auto& s : strips) s->sync();
     master->refreshLists();
+}
+
+void MixerPanel::syncOutputs()
+{
+    for (auto& o : outStrips) o->sync();
+    if (outputView != nullptr && outputView->isVisible()) outputView->rebuild();
+    if (matrixView != nullptr && matrixView->isVisible()) matrixView->rebuild();
 }
 
 void MixerPanel::timerCallback()

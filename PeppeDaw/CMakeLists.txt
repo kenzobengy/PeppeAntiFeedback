@@ -28,6 +28,8 @@ juce_add_gui_app(PalcoDawLite
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "PalcoDaw Lite usa la scheda audio per registrare.")
 
+juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html)
+
 file(GLOB SHINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/shine/*.c")
 
 target_sources(PalcoDawLite PRIVATE
@@ -35,6 +37,7 @@ target_sources(PalcoDawLite PRIVATE
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp
     Source/Exporter.cpp Source/AlsWriter.cpp Source/Templates.cpp Source/EqEditor.cpp
     Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
+    Source/RemoteServer.cpp Source/RemoteControl.cpp Source/RemotePanel.cpp ThirdParty/qrcodegen/qrcodegen.cpp
     ${SHINE_SOURCES})
 
 set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
@@ -54,5 +57,6 @@ if(WIN32 AND DEFINED ASIO_SDK_DIR AND EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h"
 endif()
 
 target_link_libraries(PalcoDawLite PRIVATE
+    PalcoRemote
     juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

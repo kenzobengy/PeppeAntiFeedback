@@ -10,6 +10,7 @@ public:
     EqEditor (EqSettings& settings, double sampleRate, std::function<void()> onChange);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void refreshFromModel() { const bool g = low.isVisible(); syncFields(); if (g != low.isVisible()) resized(); repaint(); }   // valori cambiati dal telecomando
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragBand = -1; }

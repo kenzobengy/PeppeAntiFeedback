@@ -57,3 +57,11 @@ Source: "pkg\PalcoDawLite.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"
 Name: "{autodesktop}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"; Tasks: desktopicon
+
+; telecomando Wi-Fi: Windows deve lasciar entrare i tablet della rete locale
+[Run]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PalcoDaw Lite"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PalcoDaw Lite"" dir=in action=allow program=""{app}\PalcoDawLite.exe"" protocol=TCP remoteip=localsubnet profile=any enable=yes"; Flags: runhidden
+
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PalcoDaw Lite"""; Flags: runhidden; RunOnceId: "FirewallPalcoDaw"

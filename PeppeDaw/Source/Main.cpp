@@ -3,6 +3,7 @@
 #include "AudioEngine.h"
 #include "StartScreen.h"
 #include "ProjectView.h"
+#include "RemotePanel.h"
 #include "Diag.h"
 
 using namespace juce;
@@ -24,6 +25,7 @@ public:
         start.setDebug = [] (bool b) { Diag::setDebug (b); };
         addAndMakeVisible (start);
         start.setRecent (recent.getAllFilenames());
+        remote.onChanged = [this] { if (view) view->setRemoteStatus (remote.isOn(), remote.numClients()); };
         setSize (1200, 760);
         Diag::log ("Scheda audio: " + engine.deviceDescription());
         // dopo una chiusura brutta: ripristino del lavoro e rapporto
@@ -59,6 +61,13 @@ public:
         auto drop = StringArray::fromTokens (env ("PALCO_DROP"), ";", "");
         if (drop.size() == 3)
             Timer::callAfterDelay (2500, [this, drop] { if (view) { StringArray f { drop[0] }; if (view->isInterestedInFileDrag (f)) view->filesDropped (f, drop[1].getIntValue(), drop[2].getIntValue()); } });
+        if (act == "remote")
+            Timer::callAfterDelay (2200, [this] {
+                engine.settings().setValue ("telecomando_pin", "123456");
+                String err;
+                remote.setOn (true, err);
+                if (getenv ("PALCO_PANEL") != nullptr) remote.showPanel (this);
+            });
         if (out.isEmpty()) return;        // senza foto resta aperto (prove con mouse e tastiera simulati)
         Timer::callAfterDelay (3200, [this, out, act] {
             Component* c = getTopLevelComponent();
@@ -214,6 +223,7 @@ public:
     {
         if (view == nullptr) return;
         engine.stop();
+        remote.setView (nullptr);
         view.reset();
         const bool dropWork = project != nullptr && project->untitled && isWorkFolder (project->folder);
         const File work = project != nullptr ? project->folder : File();
@@ -271,8 +281,12 @@ private:
 
     void createView()
     {
+        remote.setView (nullptr);
         view.reset();
         view = std::make_unique<ProjectView> (engine, *project);
+        remote.setView (view.get());
+        view->setRemoteStatus (remote.isOn(), remote.numClients());
+        view->onRemote = [this] { remote.showPanel (this); };
         view->onHome = [this] { MessageManager::callAsync ([this] { requestClose ([this] { closeProject(); }); }); };
         view->onReport = [this] { createReport(); };
         view->onAudioSettings = [this] { showAudioSettings(); };
@@ -314,6 +328,7 @@ private:
     StartScreen start;
     std::unique_ptr<Project> project;
     std::unique_ptr<ProjectView> view;
+    RemoteManager remote { engine };       // ultimo: si spegne per primo
 };
 
 class PalcoDawApp : public JUCEApplication

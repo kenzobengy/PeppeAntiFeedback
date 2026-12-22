@@ -1143,6 +1143,9 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     };
     addChildComponent (bMore);
     addAndMakeVisible (bWindows);
+    bRemote.setTooltip ("Telecomando Wi-Fi: regola il mixer da un tablet o da un telefono");
+    bRemote.onClick = [this] { if (onRemote) onRemote(); };
+    addAndMakeVisible (bRemote);
 
     addAndMakeVisible (timelineArea);
     ruler = std::make_unique<Ruler> (*this);
@@ -1430,12 +1433,7 @@ void ProjectView::loopMenu()
 
 void ProjectView::setSoundcheck (bool on)
 {
-    if (! on)
-    {
-        engine.setSoundcheck (false);
-        banner.setVisible (false);
-        return;
-    }
+    if (! on) { applySoundcheck (false); return; }
     bSoundcheck.setToggleState (false, dontSendNotification);
     auto* aw = new AlertWindow ("Soundcheck virtuale",
                                 String::fromUTF8 ("Con il soundcheck attivo, in riproduzione al mixer arrivano le registrazioni al posto dei microfoni "
@@ -1445,11 +1443,7 @@ void ProjectView::setSoundcheck (bool on)
     aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
         if (r != 1) return;
-        engine.setSoundcheck (true);
-        bSoundcheck.setToggleState (true, dontSendNotification);
-        banner.setVisible (true);
-        banner.toFront (false);
-        resized();
+        applySoundcheck (true);
     }), true);
 }
 
@@ -2125,6 +2119,18 @@ void ProjectView::openEqEditor (int track)
     keepWindowsOnTop();
 }
 
+void ProjectView::remoteSyncEqWindows()
+{
+    for (auto* w : eqWindows)
+        if (auto* ed = dynamic_cast<EqEditor*> (w->getContentComponent())) ed->refreshFromModel();
+}
+
+void ProjectView::setRemoteStatus (bool on, int clients)
+{
+    bRemote.setButtonText (on && clients > 0 ? "Telecomando " + String (clients) : String ("Telecomando"));
+    bRemote.setColour (TextButton::buttonColourId, on ? (clients > 0 ? col::green.darker (0.35f) : col::orange.darker (0.5f)) : col::panel.brighter (0.08f));
+}
+
 void ProjectView::closeEqWindow (EqWindow* w) { eqWindows.removeObject (w); }
 
 // finestre di plugin ed EQ sopra PalcoDaw, ma non sopra gli altri programmi
@@ -2604,7 +2610,7 @@ void ProjectView::resized()
     bZoomIn.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
     bZoomOut.setBounds (row3.removeFromRight (narrow ? 64 : 76).reduced (2));
     place (row3, { { &bViews[0], 110, 0 }, { &bViews[1], 95, 0 }, { &bViews[2], 115, 0 }, { &bViews[3], 150, 0 },
-                   { &bAddMarker, 96, 0 }, { &bAddTrack, 96, 0 }, { &bDelTrack, 130, 0 }, { &bWindows, 100, 0 } }, 8);
+                   { &bAddMarker, 96, 0 }, { &bAddTrack, 96, 0 }, { &bDelTrack, 130, 0 }, { &bWindows, 100, 0 }, { &bRemote, 124, 0 } }, 8);
 
     top.removeFromTop (gap);
     auto row4 = top.removeFromTop (h4);
