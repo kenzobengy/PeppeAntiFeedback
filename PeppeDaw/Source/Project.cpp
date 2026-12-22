@@ -130,6 +130,9 @@ var Project::trackSettingsToVar (const Track& t)
     Array<var> mx;
     for (auto m : t.matrix) mx.add (m);
     to->setProperty ("matrice", mx);
+    Array<var> bl;
+    for (auto b : t.balance) bl.add (b);
+    to->setProperty ("bilanciamento", bl);
     Array<var> pl;
     for (auto& p : t.plugins) pl.add (slotToVar (p));
     to->setProperty ("plugin", pl);
@@ -171,6 +174,9 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
                 tk.sends.push_back ({ (int) m.getProperty ("effetto", 0), jlimit (-100.0f, 6.0f, (float) m.getProperty ("db", -100.0)),
                                       (bool) m.getProperty ("pre", true) });
         }
+        tk.balance.clear();
+        if (auto* bl = t.getProperty ("bilanciamento", {}).getArray())
+            for (auto& b : *bl) tk.balance.push_back (jlimit (-1.0f, 1.0f, (float) b));
         if (auto* mx = t.getProperty ("matrice", {}).getArray())
         {
             tk.matrix.clear();

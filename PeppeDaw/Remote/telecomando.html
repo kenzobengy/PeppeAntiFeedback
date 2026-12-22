@@ -65,6 +65,8 @@ canvas{display:block;width:100%;touch-action:none;background:#101317;border-radi
 .sl .vl{text-align:right;font:600 14px ui-monospace,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk{position:relative;height:40px;border-radius:8px;background:var(--panel);touch-action:pan-y;overflow:hidden}
 .tk b{position:absolute;left:0;top:0;bottom:0;background:var(--blue);opacity:.55}
+.bal{height:34px;flex:none;background:var(--bg);touch-action:pan-y}.bal b{background:var(--or)}.bal i{position:absolute;left:50%;top:3px;bottom:3px;width:1px;background:var(--dim)}.bal u{position:absolute;top:3px;bottom:3px;width:10px;margin-left:-5px;border-radius:4px;background:#cfd5db}
+.bv{text-align:center;font-size:12px;color:var(--dim);flex:none}
 .tk.drag{box-shadow:0 0 0 2px var(--blue)}
 .par{grid-template-columns:44px minmax(90px,28%) 1fr 104px}
 .star{padding:0;min-height:40px;font-size:20px;background:none;color:var(--dim)}.star.on{background:none;color:#ffd24d}
@@ -262,17 +264,25 @@ function makeStrips(){
     else if(tab[0]==="f"){const f=+tab.slice(1),g=()=>T().fx.find(q=>q[0]===f)||[f,-100,true];o.f=FS;o.key="f"+i+"_"+f;o.get=()=>g()[1];o.cmd=v=>({c:"fx",...id(),f:f,v:v});o.fx=g;o.fid=f}
     else if(S.mode==="b"){o.f=FR;o.key="r"+i;o.get=()=>T().ret;o.can=()=>!T().lock;o.cmd=v=>({c:"ret",...id(),v:v})}
     else{o.f=FV;o.key="v"+i;o.get=()=>T().v;o.cmd=v=>({c:"vol",...id(),v:v})}
-    const bs=[];o.sync=()=>bs.forEach(b=>b.sy());
+    const bs=[];let bl=null;if(tab[0]==="o"&&S.out[+tab.slice(1)][2]){const k=+tab.slice(1);bl=balance("b"+i+"_"+k,()=>T().bal[k],v=>({c:"bal",...id(),o:k,v:v}));bs.push(bl)}
+    o.sync=()=>bs.forEach(b=>b.sy());
     const s=strip(t.k==="a"?"":t.k,o),r1=el("div","row"),r2=el("div","row");
     const mu=tgl("mu","M","m"+i,()=>T().m,v=>({c:"mute",...id(),v:v})),so=tgl("so","S","q"+i,()=>T().s,v=>({c:"solo",...id(),v:v}));
     r1.append(mu,so);bs.push(mu,so);
     if(o.fx){const b=el("button");b.onclick=()=>send({c:"fx",...id(),f:o.fid,pre:!o.fx()[2]});b.sy=()=>{b.textContent=o.fx()[2]?"PRE":"POST"};r2.append(b);bs.push(b)}
     else{const e=el("button","eq","EQ"),p=el("button","","PLUGIN");e.onclick=()=>openEq(i);e.sy=()=>e.classList.toggle("on",T().eq.on);p.onclick=()=>openPl(i);p.style.fontSize="12px";r2.append(e,p);bs.push(e)}
-    s.append(r1,r2);add(s)});
+    if(bl)s.append(...bl.els);s.append(r1,r2);add(s)});
   if(tab[0]==="o"){const i=+tab.slice(1);add(strip("o",{key:"out"+i,f:FV,src:["o",i],name:()=>"TUTTA "+S.out[i][0],get:()=>S.out[i][1],can:()=>S.out[i][3],cmd:v=>({c:"out",i:i,n:S.out[i][0],v:v})}))}
   else if(tab==="v"&&S.mode!=="b")add(master("MASTER"));
   M.scrollLeft=x;
 }
+// bilanciamento di una mandata stereo (vicino al centro si aggancia al centro)
+function balance(key,get,cmd){
+  const k=el("div","tk bal"),b=el("b"),u=el("u"),t=el("div","bv");k.append(b,el("i"),u);
+  const show=v=>{const x=50+v*45;u.style.left=x+"%";b.style.left=Math.min(50,x)+"%";b.style.width=Math.abs(x-50)+"%";const p=Math.round(Math.abs(v)*100);t.textContent=p?(v<0?"Sinistra ":"Destra ")+p+"%":"Centro"};
+  draggable(k,false,()=>k.clientWidth*1.6,()=>(cur(key,get())+1)/2,p=>{const h=held.get(key);if(p===null){if(h){h.d=0;h.t=Date.now()}return}
+    let v=Math.round((p*2-1)*100)/100;if(Math.abs(v)<.05)v=0;held.set(key,{v:v,t:Date.now(),d:1});show(v);push(key,cmd(v))});
+  return{els:[k,t],sy:()=>show(cur(key,get()))}}
 const master=n=>strip("M",{key:"master",f:FV,src:["m",0],name:()=>n,get:()=>S.master,cmd:v=>({c:"master",v:v})});
 function sync(){strips.forEach(s=>s.sy())}
 function levels(m){

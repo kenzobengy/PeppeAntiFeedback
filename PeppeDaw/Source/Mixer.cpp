@@ -54,6 +54,45 @@ void MixerPanel::setSend (int track, int outIndex, float db)
     host.markDirty();
 }
 
+void MixerPanel::setBalance (int track, int outIndex, float bal)
+{
+    if (track < 0 || track >= (int) project.tracks.size() || outIndex < 0 || outIndex >= (int) project.outputs.size()) return;
+    project.tracks[(size_t) track].setSendBal (project.outputs[(size_t) outIndex].first, bal);
+    engine.updateTrackFlags();
+    host.markDirty();
+}
+
+BalanceSlider::BalanceSlider() : Slider (LinearHorizontal, NoTextBox)
+{
+    setRange (-1.0, 1.0, 0.01);
+    setDoubleClickReturnValue (true, 0.0);
+    setSliderSnapsToMousePosition (false);
+    setPopupDisplayEnabled (true, false, nullptr);
+    setWantsKeyboardFocus (false);
+    textFromValueFunction = [] (double v) { return text (v); };
+    setTooltip ("Bilanciamento di questa traccia verso questa uscita: sinistra o destra. Doppio clic: centro.");
+}
+
+String BalanceSlider::text (double v)
+{
+    const int p = roundToInt (std::abs (v) * 100.0);
+    return p < 1 ? String ("Centro") : (v < 0 ? "Sinistra " : "Destra ") + String (p) + "%";
+}
+
+void BalanceSlider::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (3.0f, 1.0f);
+    g.setColour (col::dim.withAlpha (0.2f));
+    g.fillRoundedRectangle (r, 4.0f);
+    const float cx = r.getCentreX(), x = cx + (float) getValue() * (r.getWidth() * 0.5f - 4.0f);
+    g.setColour (col::orange.withAlpha (0.45f));
+    g.fillRect (jmin (cx, x), r.getY() + 3.0f, std::abs (x - cx), r.getHeight() - 6.0f);
+    g.setColour (col::dim);
+    g.fillRect (cx - 0.5f, r.getY() + 1.0f, 1.0f, r.getHeight() - 2.0f);
+    g.setColour (std::abs (getValue()) < 0.005 ? col::dim.brighter (0.4f) : col::orange);
+    g.fillRoundedRectangle (x - 3.5f, r.getY(), 7.0f, r.getHeight(), 3.0f);
+}
+
 void MixerPanel::setFxSend (int track, int fxId, float db, int pre)
 {
     if (track < 0 || track >= (int) project.tracks.size()) return;
@@ -185,7 +224,21 @@ void MixerPanel::toggleOutputLink (int oi)
     auto& o = project.outputs[(size_t) oi];
     if (o.stereo)
     {
-        // apertura: due uscite singole con lo stesso volume, le manopole restano uguali
+        // apertura: due uscite singole con lo stesso volume. Il bilanciamento diventa una differenza
+        // di livello tra le due, cosi si sente come prima
+        for (auto& t : project.tracks)
+        {
+            const float b = t.sendBal (o.first);
+            if (b == 0.0f) continue;
+            ensureMatrix (t);
+            for (int k = 0; k < 2; ++k)
+                if (o.first + k < (int) t.matrix.size() && t.matrix[(size_t) (o.first + k)] > -99.0f)
+                {
+                    const float v = t.matrix[(size_t) (o.first + k)] + Decibels::gainToDecibels (Track::balGain (b, k == 1), -100.0f);
+                    t.matrix[(size_t) (o.first + k)] = v <= -59.9f ? -100.0f : v;
+                }
+            t.setSendBal (o.first, 0.0f);
+        }
         const OutputDef right { o.first + 1, false, o.volDb, o.name.isNotEmpty() ? o.name + " R" : String() };
         if (o.name.isNotEmpty()) o.name += " L";
         o.stereo = false;
@@ -241,6 +294,12 @@ void MixerPanel::moveOutput (int oi, int newFirst)
         float v[2] = { t.sendDb (o.first), t.sendDb (o.first + 1) };
         for (int k = 0; k < n; ++k) if (o.first + k < (int) t.matrix.size()) t.matrix[(size_t) (o.first + k)] = -100.0f;
         for (int k = 0; k < n; ++k) t.matrix[(size_t) (newFirst + k)] = v[k];
+        if (o.stereo)
+        {
+            const float b = t.sendBal (o.first);
+            t.setSendBal (o.first, 0.0f);
+            t.setSendBal (newFirst, b);
+        }
     }
     o.first = newFirst;
     std::sort (project.outputs.begin(), project.outputs.end(), [] (auto& a, auto& b) { return a.first < b.first; });
@@ -694,7 +753,7 @@ public:
 
     void buildSends()
     {
-        sends.clear(); sendLabels.clear(); sendMap.clear(); preBtns.clear(); preFx.clear();
+        sends.clear(); sendLabels.clear(); sendMap.clear(); preBtns.clear(); preFx.clear(); bals.clear();
         auto& p = mixer.project;
         // una manopola per ogni uscita controllata
         for (int oi = 0; oi < (int) p.outputs.size(); ++oi)
@@ -713,6 +772,15 @@ public:
             l->setColour (Label::textColourId, col::orange);
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 0, oi });
+            // uscita stereo: da che lato si sente questa traccia, solo qui
+            BalanceSlider* b = nullptr;
+            if (p.outputs[(size_t) oi].stereo)
+            {
+                b = new BalanceSlider();
+                b->onValueChange = [this, b, oi] { mixer.setBalance (index, oi, (float) b->getValue()); };
+                knobHolder.addAndMakeVisible (b);
+            }
+            bals.add (b);
         }
         // mandate agli effetti condivisi (le tracce effetto non ne hanno)
         if (track().fx) return;
@@ -819,6 +887,8 @@ public:
         ret.setEnabled (! t.returnLock);
         lock.setToggleState (t.returnLock, dontSendNotification);
         lock.setButtonText (t.returnLock ? "Bloccato" : "Blocca");
+        for (int oi = 0; oi < bals.size() && oi < (int) mixer.project.outputs.size(); ++oi)
+            if (bals[oi] != nullptr) bals[oi]->setValue (t.sendBal (mixer.project.outputs[(size_t) oi].first), dontSendNotification);
         for (int i = 0; i < sends.size(); ++i)
         {
             const auto [kind, v] = sendMap[(size_t) i];
@@ -958,8 +1028,8 @@ public:
             // griglia di manopole: due per riga (uscite in arancione, effetti in viola)
             const int rowsN = (sends.size() + 1) / 2;
             const int room = jmax (0, r.getHeight() - minFader - 4);
-            int kh = 86;
-            if (rowsN * kh > room) kh = 68;            // manopole piu piccole
+            // altezza di ogni riga secondo lo spazio; sotto il minimo si scorre, cosi le manopole restano usabili
+            const int kh = rowsN > 0 ? jlimit (86, 94, room / rowsN) : 94;
             const int need = rowsN * kh;
             const int shown = jmin (need, jmax (kh, room));
             const bool scroll = need > shown;
@@ -973,12 +1043,18 @@ public:
             {
                 const int cx = (i % cols) * kw, cy = (i / cols) * kh;
                 sendLabels[i]->setBounds (cx, cy, kw, 13);
+                if (sends[i]->getTextBoxHeight() != 15) sends[i]->setTextBoxStyle (Slider::TextBoxBelow, false, 64, 15);
                 if (sendMap[(size_t) i].first == 1 && pb < preBtns.size())
                 {
-                    sends[i]->setBounds (cx, cy + 12, kw, kh - 32);
-                    preBtns[pb++]->setBounds (cx + 12, cy + kh - 20, kw - 24, 18);
+                    sends[i]->setBounds (cx, cy + 11, kw, kh - 28);
+                    preBtns[pb++]->setBounds (cx + 12, cy + kh - 17, kw - 24, 15);
                 }
-                else sends[i]->setBounds (cx, cy + 12, kw, kh - 12);
+                else if (auto* b = sendMap[(size_t) i].first == 0 ? bals[sendMap[(size_t) i].second] : nullptr)
+                {
+                    sends[i]->setBounds (cx, cy + 11, kw, kh - 28);
+                    b->setBounds (cx + 6, cy + kh - 17, kw - 12, 14);
+                }
+                else sends[i]->setBounds (cx, cy + 11, kw, kh - 28);
             }
             r.removeFromTop (4);
         }
@@ -1004,6 +1080,7 @@ private:
     Component knobHolder;
     OwnedArray<FineSlider> sends;
     OwnedArray<Label> sendLabels;
+    OwnedArray<BalanceSlider> bals;                 // uno per uscita (vuoto se mono)
     std::vector<std::pair<int, int>> sendMap;   // (0 = uscita, indice) oppure (1 = effetto, id)
     OwnedArray<TextButton> preBtns;
     std::vector<int> preFx;
@@ -1043,7 +1120,7 @@ public:
         auto& p = mixer.project;
         pairBox.clear (dontSendNotification);
         for (int i = 0; i < (int) p.outputs.size(); ++i) pairBox.addItem (p.outputName (p.outputs[(size_t) i]), i + 1);
-        faders.clear(); names.clear();
+        faders.clear(); names.clear(); bals.clear();
         if (p.outputs.empty()) { title.setText ("Nessuna uscita: aggiungila con \"+ Uscita\"", dontSendNotification); resized(); return; }
         const int oi = jlimit (0, (int) p.outputs.size() - 1, p.viewOutPair);
         pairBox.setSelectedId (oi + 1, dontSendNotification);
@@ -1058,6 +1135,13 @@ public:
             f->setValue (jmax (-60.0f, p.tracks[(size_t) t].sendDb (p.outputs[(size_t) oi].first)), dontSendNotification);
             f->onValueChange = [this, f, t, oi] { mixer.setSend (t, oi, (float) f->getValue()); };
             holder.addAndMakeVisible (f);
+            if (p.outputs[(size_t) oi].stereo)
+            {
+                auto* b = bals.add (new BalanceSlider());
+                b->setValue (p.tracks[(size_t) t].sendBal (p.outputs[(size_t) oi].first), dontSendNotification);
+                b->onValueChange = [this, b, t, oi] { mixer.setBalance (t, oi, (float) b->getValue()); };
+                holder.addAndMakeVisible (b);
+            }
             auto* l = names.add (new Label());
             l->setText (p.tracks[(size_t) t].name, dontSendNotification);
             l->setJustificationType (Justification::centred);
@@ -1097,7 +1181,9 @@ public:
         for (int i = 0; i < faders.size(); ++i)
         {
             names[i]->setBounds (i * w, 4, w, 22);
-            faders[i]->setBounds (i * w + 10, 30, w - 20, h - 34);
+            const bool hasBal = i < bals.size();
+            if (hasBal) bals[i]->setBounds (i * w + 10, 28, w - 20, 20);
+            faders[i]->setBounds (i * w + 10, hasBal ? 52 : 30, w - 20, h - (hasBal ? 56 : 34));
         }
     }
 
@@ -1109,6 +1195,7 @@ private:
     Viewport viewport;
     Component holder;
     OwnedArray<Slider> faders;
+    OwnedArray<BalanceSlider> bals;
     OwnedArray<Label> names;
     Rectangle<int> meterArea;
 };
@@ -1126,7 +1213,7 @@ public:
 
     void rebuild()
     {
-        knobs.clear(); headers.clear(); rowNames.clear();
+        knobs.clear(); headers.clear(); rowNames.clear(); bals.clear();
         auto& p = mixer.project;
         nCols = (int) p.outputs.size();   // colonne di questa costruzione (le uscite possono cambiare dopo)
         for (auto& o : p.outputs)
@@ -1155,6 +1242,15 @@ public:
                 k->setValue (jmax (-60.0f, p.tracks[(size_t) t].sendDb (p.outputs[(size_t) oi].first)), dontSendNotification);
                 k->onValueChange = [this, k, t, oi] { mixer.setSend (t, oi, (float) k->getValue()); };
                 holder.addAndMakeVisible (k);
+                BalanceSlider* b = nullptr;
+                if (p.outputs[(size_t) oi].stereo)
+                {
+                    b = new BalanceSlider();
+                    b->setValue (p.tracks[(size_t) t].sendBal (p.outputs[(size_t) oi].first), dontSendNotification);
+                    b->onValueChange = [this, b, t, oi] { mixer.setBalance (t, oi, (float) b->getValue()); };
+                    holder.addAndMakeVisible (b);
+                }
+                bals.add (b);
             }
         }
         resized();
@@ -1165,7 +1261,7 @@ public:
     void resized() override
     {
         viewport.setBounds (getLocalBounds());
-        const int nameW = 150, cw = 80, rh = 70, top = 30;
+        const int nameW = 150, cw = 80, rh = 86, top = 30;
         const int nOut = nCols;
         holder.setSize (nameW + nOut * cw + 10, top + (int) rows.size() * rh + 10);
         for (int c = 0; c < headers.size(); ++c) headers[c]->setBounds (nameW + c * cw, 4, cw, 22);
@@ -1173,7 +1269,10 @@ public:
         {
             rowNames[r]->setBounds (4, top + r * rh, nameW - 8, rh);
             for (int c = 0; c < nOut; ++c)
-                if (auto* k = knobs[r * nOut + c]) k->setBounds (nameW + c * cw, top + r * rh, cw, rh - 4);
+            {
+                if (auto* k = knobs[r * nOut + c]) k->setBounds (nameW + c * cw, top + r * rh, cw, rh - 20);
+                if (auto* b = bals[r * nOut + c]) b->setBounds (nameW + c * cw + 8, top + r * rh + rh - 19, cw - 16, 15);
+            }
         }
     }
 
@@ -1182,6 +1281,7 @@ private:
     Viewport viewport;
     Component holder;
     OwnedArray<FineSlider> knobs;
+    OwnedArray<BalanceSlider> bals;
     OwnedArray<Label> headers, rowNames;
     std::vector<int> rows;
     int nCols = 0;

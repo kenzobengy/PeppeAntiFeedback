@@ -122,6 +122,22 @@ struct Track
     int page = 0;                // Rehearsal: pagina del mixer
     std::vector<Clip> clips;
 
+    std::vector<float> balance;  // Rehearsal: bilanciamento della mandata verso un'uscita stereo (indice = primo canale), -1 sinistra ... +1 destra
+    float sendBal (int first) const { return first >= 0 && first < (int) balance.size() ? balance[(size_t) first] : 0.0f; }
+    void setSendBal (int first, float b)
+    {
+        if (first < 0) return;
+        if ((int) balance.size() <= first) balance.resize ((size_t) first + 1, 0.0f);
+        balance[(size_t) first] = juce::jlimit (-1.0f, 1.0f, b);
+    }
+    // si abbassa solo il lato opposto: al centro i due lati suonano pieni
+    static float balGain (float b, bool right)
+    {
+        // (scritto con un if: GCC 13 ottimizza male cos(max(0, -b)))
+        if (right ? b >= 0.0f : b <= 0.0f) return 1.0f;
+        const float away = std::abs (b);
+        return away >= 0.999f ? 0.0f : std::cos (away * juce::MathConstants<float>::halfPi);
+    }
     float sendDb (int ch) const { return ch >= 0 && ch < (int) matrix.size() ? matrix[(size_t) ch] : -100.0f; }
 };
 

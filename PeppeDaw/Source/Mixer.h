@@ -34,6 +34,15 @@ private:
     }
 };
 
+// Bilanciamento di una mandata stereo: cursore piccolo col centro segnato (doppio clic = centro)
+class BalanceSlider : public juce::Slider
+{
+public:
+    BalanceSlider();
+    void paint (juce::Graphics&) override;
+    static juce::String text (double v);
+};
+
 // Pulsante Solo: clic = si somma agli altri, Ctrl/Cmd-clic o pressione lunga = solo esclusivo
 class SoloButton : public juce::TextButton, private juce::Timer
 {
@@ -74,6 +83,7 @@ public:
     int numOutputs() const;
     void ensureMatrix (Track& t) const;
     void setSend (int track, int outIndex, float db);
+    void setBalance (int track, int outIndex, float bal);
     void setFxSend (int track, int fxId, float db, int pre);   // pre: -1 invariato, 0 POST, 1 PRE
     void addOutput (juce::Component* target);
     void removeOutput (int outIndex);

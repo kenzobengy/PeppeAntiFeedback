@@ -37,7 +37,9 @@ String ProjectView::remoteState()
         x->setProperty ("r", t.arm);
         if (project.mode == Mode::Rehearsal)
         {
-            Array<var> snd, fx;
+            Array<var> snd, fx, bal;
+            for (auto& od : project.outputs) bal.add (rnd (od.stereo ? t.sendBal (od.first) : 0.0f));
+            x->setProperty ("bal", bal);
             for (auto& od : project.outputs) snd.add (rnd (t.sendDb (od.first)));
             x->setProperty ("snd", snd);
             if (! t.fx)
@@ -186,6 +188,7 @@ String ProjectView::remoteCommand (const var& v)
     if (c == "solo") { if (t.solo != (bool) v["v"]) soloClick (i, false); return {}; }
     if (c == "clip") { engine.resetClip (i); return {}; }
     if (c == "snd") { mixer->setSend (i, (int) v["o"], (float) num (v, "v", -100.0, 6.0, -100.0)); return remoteTouched(); }
+    if (c == "bal") { mixer->setBalance (i, (int) v["o"], (float) num (v, "v", -1.0, 1.0, 0.0)); return remoteTouched(); }
     if (c == "fx")
     {
         const int id = (int) v["f"];

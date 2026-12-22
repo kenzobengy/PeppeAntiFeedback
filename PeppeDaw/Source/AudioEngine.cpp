@@ -447,6 +447,14 @@ void AudioEngine::updateTrackFlags()
         r.ret = std::pow (10.0f, jlimit (-12.0f, 12.0f, t.returnDb) / 20.0f);
         for (int c = 0; c < maxOutChannels; ++c)
             r.send[(size_t) c] = dbToGain (t.sendDb (c));
+        for (auto& o : project->outputs)
+            if (o.stereo && o.first >= 0 && o.first + 1 < maxOutChannels)
+            {
+                const float b = t.sendBal (o.first);
+                if (b == 0.0f) continue;
+                r.send[(size_t) o.first] = dbToGain (t.sendDb (o.first)) * Track::balGain (b, false);
+                r.send[(size_t) o.first + 1] = dbToGain (t.sendDb (o.first + 1)) * Track::balGain (b, true);
+            }
         r.midiCh = t.midiChannel;
         r.fxBus = t.fx;
         r.fxSlot = t.fx && fxSlotOf.count (t.fxId) > 0 ? fxSlotOf[t.fxId] : -1;
