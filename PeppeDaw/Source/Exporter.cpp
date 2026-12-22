@@ -362,11 +362,7 @@ bool ExportWorker::writeAls (double outRate)
         tracks.push_back (ti);
     }
     auto f = opt.folder.getChildFile (File::createLegalFileName (project.name) + ".als");
-    if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen))
-    {
-        result = "Impossibile scrivere il progetto Ableton.";
-        return false;
-    }
+    if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen, result)) return false;
     return true;
 }
 
@@ -397,7 +393,8 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     note.setText (String::fromUTF8 ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
                                     "le tracce MIDI escono come file .mid e dentro il progetto Ableton. "
                                     "Il mix passa da plugin, EQ, volumi e pan, senza metronomo. "
-                                    "Tutto va in una cartella dedicata, con lo ZIP se vuoi."), dontSendNotification);
+                                    "Tutto va in una cartella dedicata, che resta anche se chiudi il progetto, con lo ZIP se vuoi. "
+                                    "Nel progetto Ableton i REC sono spenti e le tracce audio non hanno ingressi."), dontSendNotification);
     note.setJustificationType (Justification::topLeft);
     addAndMakeVisible (note);
 
@@ -434,7 +431,8 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
                      (Component*) &tMix, (Component*) &tZip, (Component*) &versionBox, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
         addAndMakeVisible (c);
 
-    folder = project.folder.getChildFile ("Export");
+    // sempre nello stesso posto, fuori dalla cartella di lavoro: cosi non si perde chiudendo il progetto
+    folder = dawDocumentsFolder().getChildFile ("Esportazioni");
     updateFolderText();
 
     for (auto* cb : { &rangeBox, &formatBox }) cb->onChange = [this] { updateEnabled(); };
@@ -509,8 +507,10 @@ void ExportPanel::doExport()
     engine.stop();
     auto* job = new ExportJob (engine, project, o);
     job->onDone = [] (bool ok, String msg, File f) {
-        AlertWindow::showMessageBoxAsync (ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon, "Esporta", msg);
-        if (ok) f.revealToUser();
+        auto* aw = new AlertWindow ("Esporta", msg, ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon);
+        if (ok) aw->addButton ("Apri cartella", 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (ok ? "Chiudi" : "OK", 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([f] (int r) { if (r == 1) f.startAsProcess(); }), true);
     };
     job->launchThread();
 }

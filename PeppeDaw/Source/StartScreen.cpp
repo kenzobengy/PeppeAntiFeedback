@@ -21,7 +21,7 @@ StartScreen::StartScreen()
     recentTitle.setFont (FontOptions (17.0f, Font::bold));
     recentTitle.setColour (Label::textColourId, col::accent);
     for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &footer, (Component*) &recentTitle, (Component*) &bNew,
-                     (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &bAudio, (Component*) &bInfo, (Component*) &recentList })
+                     (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &bAudio, (Component*) &bTheme, (Component*) &bInfo, (Component*) &recentList })
         addAndMakeVisible (c);
     recentList.setRowHeight (40);
 
@@ -37,6 +37,12 @@ StartScreen::StartScreen()
     bOpenRecent.onClick = [this] {
         const int r = recentList.getSelectedRow();
         if (r >= 0 && r < recent.size() && onOpen) onOpen (File (recent[r]));
+    };
+    bTheme.onClick = [this] {
+        PopupMenu m;
+        const char* names[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
+        for (int i = 0; i < 3; ++i) m.addItem (1 + i, names[i], true, col::theme == i);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bTheme), [this] (int r) { if (r > 0 && onTheme) onTheme (r - 1); });
     };
     bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
     bInfo.onClick = [this] {
@@ -178,7 +184,7 @@ void StartScreen::showNewPanel (bool show)
 {
     newPanel.setVisible (show);
     for (auto* c : { (Component*) &bNew, (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &recentList,
-                     (Component*) &bAudio, (Component*) &bInfo, (Component*) &recentTitle })
+                     (Component*) &bAudio, (Component*) &bTheme, (Component*) &bInfo, (Component*) &recentTitle })
         c->setVisible (! show);
     if (! show) return;
 
@@ -244,7 +250,7 @@ void StartScreen::resized()
     footer.setBounds (getLocalBounds().removeFromBottom (24).reduced (16, 2));
     r.removeFromTop (16);
     auto left = r.removeFromLeft (jmin (320, r.getWidth() / 3));
-    for (auto* b : { &bNew, &bOpen, &bAudio, &bInfo })
+    for (auto* b : { &bNew, &bOpen, &bAudio, &bTheme, &bInfo })
     {
         b->setBounds (left.removeFromTop (64).reduced (0, 6));
         left.removeFromTop (6);

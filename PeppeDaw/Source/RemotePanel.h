@@ -25,6 +25,7 @@ public:
     juce::String wifiCode() const;
     juce::String url (const juce::String& address, bool withPin) const;
     void showPanel (juce::Component* around);
+    void closePanel() { if (window != nullptr) delete window.getComponent(); }
     std::function<void()> onChanged;             // acceso/spento, telecomandi collegati
 
     AudioEngine& engine;

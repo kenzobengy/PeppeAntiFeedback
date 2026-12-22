@@ -121,7 +121,9 @@ struct Track
     int fxId = 0;
     std::vector<FxSend> sends;
     FxSend* findSend (int id) { for (auto& s : sends) if (s.fxId == id) return &s; return nullptr; }
-    int page = 0;                // Rehearsal: pagina del mixer
+    int page = 0;                // pagina del mixer (Rehearsal Room e Bridge)
+    int colour = 0;              // 0 = colore del tipo, altrimenti indice in TrackLook
+    juce::String icon;           // "" = proposta dal nome, "no" = nessuna, altrimenti il codice dell'icona
     std::vector<Clip> clips;
 
     std::vector<float> balance;  // Rehearsal: bilanciamento della mandata verso un'uscita stereo (indice = primo canale), -1 sinistra ... +1 destra
@@ -184,6 +186,7 @@ struct Project
     juce::StringArray pages;
     int tracksPerPage = 0;       // 0 = senza limite
     int currentPage = 0;
+    bool pageAll = true;         // Bridge: si vedono tutte le tracce, senza dividerle in pagine
     int rehearsalView = 0;       // 0 tracce, 1 per uscita, 2 matrice
     int viewOutPair = 0;
     int studioListenOut = 0;     // coppia d'ascolto quando la Sala prove passa in Studio

@@ -9,23 +9,16 @@
 using namespace juce;
 
 // Contenuto della finestra: menu iniziale oppure progetto aperto
-class MainComponent : public Component
+class MainComponent : public Component, public FileDragAndDropTarget
 {
 public:
     MainComponent()
     {
+        setTheme (engine.settings().getIntValue ("tema", 0));
         recent.restoreFromString (engine.settings().getValue ("recenti"));
         recent.removeNonExistentFiles();
-        start.onCreate = [this] (Project p) { openProject (p); };
-        start.onOpen = [this] (File f) { openFile (f); };
-        start.onAudioSettings = [this] { showAudioSettings(); };
-        start.getOutputNames = [this] { return engine.getOutputNames(); };
-        start.getCardRate = [this] { return engine.deviceRate(); };
-        start.onReport = [this] { createReport(); };
-        start.isDebug = [] { return Diag::isDebug(); };
-        start.setDebug = [] (bool b) { Diag::setDebug (b); };
-        addAndMakeVisible (start);
-        start.setRecent (recent.getAllFilenames());
+        makeStart();
+        addChildComponent (dropHint);
         remote.onChanged = [this] { if (view) view->setRemoteStatus (remote.isOn(), remote.numClients()); };
         setSize (1200, 760);
         Diag::log ("Scheda audio: " + engine.deviceDescription());
@@ -55,13 +48,14 @@ public:
             if (view && viewS.isNotEmpty()) view->setViewMode (viewS.getIntValue());
             if (view && act == "eq") view->openEqEditor (0);
             if (view && act == "eq2") { project->tracks[0].eq.style = 1; view->openEqEditor (0); }
-            if (! view && act == "new") start.showNewPanelForShots();
+            if (! view && act == "new") start->showNewPanelForShots();
             if (view && (act == "out" || act == "matrix")) { project->rehearsalView = act == "out" ? 1 : 2; view->structureChanged(); }
         });
         // PALCO_DROP="file;x;y": come trascinare un file nella finestra
         auto drop = StringArray::fromTokens (env ("PALCO_DROP"), ";", "");
         if (drop.size() == 3)
-            Timer::callAfterDelay (2500, [this, drop] { if (view) { StringArray f { drop[0] }; if (view->isInterestedInFileDrag (f)) view->filesDropped (f, drop[1].getIntValue(), drop[2].getIntValue()); } });
+            Timer::callAfterDelay (2500, [this, drop] { StringArray f { drop[0] }; if (view && view->isInterestedInFileDrag (f)) { view->filesDropped (f, drop[1].getIntValue(), drop[2].getIntValue()); }
+                                                              else if (isInterestedInFileDrag (f)) { fileDragEnter (f, 0, 0); Timer::callAfterDelay (2500, [this, f] { filesDropped (f, 0, 0); }); } });
         // scheda audio finta a tempo reale (PALCO_FAKEAUDIO = secondi dopo cui creare un rallentamento)
         if (getenv ("PALCO_FAKEAUDIO") != nullptr)
         {
@@ -72,6 +66,8 @@ public:
                 void run() override
                 {
                     AudioBuffer<float> in (8, 256), o (6, 256);
+                    in.clear();
+                    if (auto* l = getenv ("PALCO_FAKELOUD")) FloatVectorOperations::fill (in.getWritePointer (String (l).getIntValue()), 1.0f, 256);
                     double next = Time::getMillisecondCounterHiRes();
                     const double t0 = next;
                     while (! threadShouldExit())
@@ -115,6 +111,155 @@ public:
         });
     }
    #endif
+
+    void makeStart()
+    {
+        start = std::make_unique<StartScreen>();
+        start->onCreate = [this] (Project p) { openProject (p); };
+        start->onOpen = [this] (File f) { openFile (f); };
+        start->onAudioSettings = [this] { showAudioSettings(); };
+        start->getOutputNames = [this] { return engine.getOutputNames(); };
+        start->getCardRate = [this] { return engine.deviceRate(); };
+        start->onReport = [this] { createReport(); };
+        start->isDebug = [] { return Diag::isDebug(); };
+        start->setDebug = [] (bool b) { Diag::setDebug (b); };
+        addAndMakeVisible (*start);
+        start->setRecent (recent.getAllFilenames());
+        Component::SafePointer<MainComponent> sp (this);
+        start->onTheme = [sp] (int t) { MessageManager::callAsync ([sp, t] { if (sp != nullptr) sp.getComponent()->changeTheme (t); }); };
+        start->setVisible (view == nullptr);
+        start->setBounds (getLocalBounds());
+    }
+
+    //==============================================================================
+    // aspetto: scuro, chiaro, sole
+    static void setTheme (int t)
+    {
+        col::setTheme (t);
+        if (auto* l = dynamic_cast<DawLookAndFeel*> (&LookAndFeel::getDefaultLookAndFeel())) l->applyTheme();
+    }
+
+    void changeTheme (int t)
+    {
+        if (t == col::theme || engine.isRecording() || engine.isCounting() || (view && view->stressRunning())) return;
+        setTheme (t);
+        engine.settings().setValue ("tema", t);
+        engine.settings().saveIfNeeded();
+        remote.closePanel();
+        makeStart();
+        if (view)
+        {
+            // si ricostruisce solo la finestra: il suono e il soundcheck continuano
+            remote.setView (nullptr);
+            view->keepSoundcheck = true;
+            auto old = std::move (view);
+            createView (old.get());
+            old.reset();
+        }
+        if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent())) w->setBackgroundColour (col::bg);
+        for (int i = 0; i < Desktop::getInstance().getNumComponents(); ++i)
+            Desktop::getInstance().getComponent (i)->sendLookAndFeelChange();
+        repaint();
+    }
+
+    //==============================================================================
+    // apertura da fuori: doppio clic su un .pdaw, file o cartella trascinati
+    static bool isProject (const File& f) { return f.hasFileExtension ("pdaw") && f.existsAsFile(); }
+
+    static Array<File> projectsIn (const StringArray& paths)
+    {
+        Array<File> r;
+        for (auto& p : paths)
+        {
+            if (! File::isAbsolutePath (p)) continue;
+            const File f (p);
+            if (isProject (f)) r.addIfNotAlreadyThere (f);
+            else if (f.isDirectory())
+            {
+                // dentro la cartella del progetto, oppure un livello sotto (cartella che contiene piu progetti)
+                auto in = f.findChildFiles (File::findFiles, false, "*.pdaw");
+                if (in.isEmpty()) for (auto& d : f.findChildFiles (File::findDirectories, false)) in.addArray (d.findChildFiles (File::findFiles, false, "*.pdaw"));
+                in.sort();
+                for (auto& x : in) if (! x.getFileName().startsWith ("._")) r.addIfNotAlreadyThere (x);
+            }
+        }
+        return r;
+    }
+
+    bool isInterestedInFileDrag (const StringArray& files) override
+    {
+        for (auto& p : files) if (File::isAbsolutePath (p) && (isProject (File (p)) || File (p).isDirectory())) return true;
+        return false;
+    }
+    void fileDragEnter (const StringArray&, int, int) override { dropHint.setBounds (getLocalBounds()); dropHint.setVisible (true); dropHint.toFront (false); }
+    void fileDragExit (const StringArray&) override { dropHint.setVisible (false); }
+    void filesDropped (const StringArray& files, int, int) override
+    {
+        dropHint.setVisible (false);
+        openFromOutside (files);
+    }
+
+    void openFromOutside (const StringArray& paths)
+    {
+        const auto list = projectsIn (paths);
+        if (auto* w = getTopLevelComponent()) w->toFront (true);
+        if (list.isEmpty())
+        {
+            if (! paths.isEmpty()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Apri progetto", "Qui non c'e un progetto di PalcoDaw (file .pdaw).");
+            return;
+        }
+        if (list.size() == 1) { openAsking (list[0]); return; }
+        auto* aw = new AlertWindow ("Apri progetto", String::fromUTF8 ("Ci sono pi\xc3\xb9 progetti: quale apro?"), MessageBoxIconType::QuestionIcon, this);
+        StringArray names;
+        for (auto& f : list) names.add (f.getFileNameWithoutExtension() + "   (" + f.getParentDirectory().getFileName() + ")");
+        aw->addComboBox ("p", names);
+        aw->addButton ("Apri", 1, KeyPress (KeyPress::returnKey));
+        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, list] (int r) {
+            if (r == 1) openAsking (list[jlimit (0, list.size() - 1, aw->getComboBoxComponent ("p")->getSelectedItemIndex())]);
+        }), true);
+    }
+
+    void openAsking (const File& f)
+    {
+        if (! ready) { pendingOpen = f; return; }
+        if (engine.isRecording() || engine.isCounting())
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Apri progetto", String::fromUTF8 ("C'\xc3\xa8 una registrazione in corso: fermala, poi apri l'altro progetto."));
+            return;
+        }
+        if (project != nullptr && ! project->untitled && project->projectFile() == f) return;     // e gia aperto
+        Component::SafePointer<MainComponent> sp (this);
+        requestClose ([sp, f] { MessageManager::callAsync ([sp, f] { if (sp != nullptr) sp.getComponent()->openFile (f); }); });
+    }
+
+    // la finestra e pronta (dopo l'eventuale ripristino): si apre il progetto chiesto all'avvio
+    void nowReady()
+    {
+        ready = true;
+        const auto f = pendingOpen;
+        pendingOpen = File();
+        if (f != File()) openAsking (f);
+    }
+
+    struct DropHint : public Component
+    {
+        DropHint() { setInterceptsMouseClicks (false, false); }
+        void paint (Graphics& g) override
+        {
+            g.fillAll (col::bg.withAlpha (0.8f));
+            auto r = getLocalBounds().toFloat().reduced (24.0f);
+            g.setColour (col::accent);
+            const float dash[] = { 14.0f, 9.0f };
+            Path p, d;
+            p.addRoundedRectangle (r, 14.0f);
+            PathStrokeType (3.0f).createDashedStroke (d, p, dash, 2);
+            g.fillPath (d);
+            g.setColour (col::text);
+            g.setFont (FontOptions (28.0f, Font::bold));
+            g.drawText ("Rilascia per aprire il progetto", getLocalBounds(), Justification::centred);
+        }
+    };
 
     ~MainComponent() override { if (scanner) scanner->stopThread (40000); closeProject(); }
 
@@ -179,16 +324,17 @@ public:
     {
         auto backup = AudioEngine::backupFile();
         auto afterRestore = [this] {
-            if (! Diag::previousSessionCrashed()) return;
+            if (! Diag::previousSessionCrashed()) { nowReady(); return; }
             auto* aw = new AlertWindow ("Diagnostica", String::fromUTF8 ("L'ultima volta il programma non si \xc3\xa8 chiuso correttamente.\nCreare il rapporto per l'assistenza?"),
                                         MessageBoxIconType::QuestionIcon, nullptr);
             aw->addButton (String::fromUTF8 ("S\xc3\xac, crea il rapporto"), 1);
             aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
             aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
-                if (r != 1) return;
+                if (r != 1) { nowReady(); return; }
                 auto z = Diag::createReport (reportFiles(), "Rapporto dopo una chiusura non corretta");
                 AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Rapporto", z.existsAsFile() ? "Rapporto creato sul desktop:\n" + z.getFileName() + "\n\nMandalo in chat." : String ("Rapporto non creato."));
                 if (z.existsAsFile()) z.revealToUser();
+                nowReady();
             }), true);
         };
         cleanWorkFolder (backup);
@@ -265,7 +411,8 @@ public:
 
     void resized() override
     {
-        start.setBounds (getLocalBounds());
+        if (start) start->setBounds (getLocalBounds());
+        dropHint.setBounds (getLocalBounds());
         if (view) view->setBounds (getLocalBounds());
     }
 
@@ -283,8 +430,8 @@ public:
         AudioEngine::backupFile().deleteFile();
         if (dropWork) work.deleteRecursively();
         Diag::log ("Progetto chiuso");
-        start.setVisible (true);
-        start.setRecent (recent.getAllFilenames());
+        start->setVisible (true);
+        start->setRecent (recent.getAllFilenames());
         if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
             w->setName (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT);
     }
@@ -329,11 +476,14 @@ private:
         if (view) view->checkPluginsAfterOpen();
     }
 
-    void createView()
+    void createView (ProjectView* from = nullptr)
     {
         remote.setView (nullptr);
         view.reset();
         view = std::make_unique<ProjectView> (engine, *project);
+        if (from != nullptr) view->takeStateFrom (*from);
+        Component::SafePointer<MainComponent> sp (this);
+        view->onTheme = [sp] (int t) { MessageManager::callAsync ([sp, t] { if (sp != nullptr) sp.getComponent()->changeTheme (t); }); };
         remote.setView (view.get());
         view->setRemoteStatus (remote.isOn(), remote.numClients());
         view->onRemote = [this] { remote.showPanel (this); };
@@ -342,7 +492,7 @@ private:
         view->onAudioSettings = [this] { showAudioSettings(); };
         view->onRebuild = [this] { MessageManager::callAsync ([this] { if (project) { engine.rebuild(); createView(); } }); };
         view->onOpenFile = [this] (File f) { MessageManager::callAsync ([this, f] { openFile (f); }); };
-        start.setVisible (false);
+        start->setVisible (false);
         addAndMakeVisible (*view);
         resized();
         if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
@@ -375,7 +525,10 @@ private:
     std::unique_ptr<QuietScan> scanner;
     uint32 lastScan = 0;
     RecentlyOpenedFilesList recent;
-    StartScreen start;
+    std::unique_ptr<StartScreen> start;
+    DropHint dropHint;
+    File pendingOpen;                      // progetto aperto dal Finder o da Esplora file prima che la finestra fosse pronta
+    bool ready = false;
     std::unique_ptr<Project> project;
     std::unique_ptr<ProjectView> view;
     RemoteManager remote { engine };       // ultimo: si spegne per primo
@@ -386,7 +539,21 @@ class PalcoDawApp : public JUCEApplication
 public:
     const String getApplicationName() override { return "PalcoDaw Lite"; }
     const String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override { return true; }
+    // una copia sola: il doppio clic su un progetto lo apre nella finestra che c'e gia.
+    // (la ricerca protetta dei plugin invece lavora in un processo a parte)
+    bool moreThanOneInstanceAllowed() override { return getCommandLineParameters().contains ("--peppedaw-scan"); }
+
+    void anotherInstanceStarted (const String& cmd) override { openFromCommandLine (cmd); }
+
+    void openFromCommandLine (const String& cmd)
+    {
+        if (window == nullptr) return;
+        StringArray files;
+        for (auto& a : StringArray::fromTokens (cmd, true)) if (File::isAbsolutePath (a.unquoted())) files.add (a.unquoted());
+        window->toFront (true);
+        if (files.isEmpty()) return;
+        if (auto* mc = dynamic_cast<MainComponent*> (window->getContentComponent())) mc->openFromOutside (files);
+    }
 
     void initialise (const String& cmd) override
     {
@@ -402,6 +569,7 @@ public:
         LookAndFeel::setDefaultLookAndFeel (&lnf);
         Diag::init (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dawDocumentsFolder());
         window = std::make_unique<MainWindow>();
+        openFromCommandLine (cmd);
     }
     void shutdown() override
     {
@@ -428,6 +596,7 @@ public:
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
+            setBackgroundColour (col::bg);
             setResizable (true, true);
             // sempre dentro lo schermo: se e piccolo (tablet) parte ingrandita
             Rectangle<int> area (0, 0, 1280, 800);

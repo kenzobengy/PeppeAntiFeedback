@@ -115,6 +115,8 @@ var Project::trackSettingsToVar (const Track& t)
     to->setProperty ("ritorno_db", t.returnDb);
     to->setProperty ("ritorno_bloccato", t.returnLock);
     to->setProperty ("pagina", t.page);
+    to->setProperty ("colore", t.colour);
+    to->setProperty ("icona", t.icon);
     to->setProperty ("effetto", t.fx);
     to->setProperty ("effetto_id", t.fxId);
     Array<var> sd;
@@ -156,6 +158,8 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
         tk.arm = (bool) t.getProperty ("rec", false);
         tk.monitor = (bool) t.getProperty ("ascolto", false);
         tk.page = jmax (0, (int) t.getProperty ("pagina", 0));
+        tk.colour = jlimit (0, 99, (int) t.getProperty ("colore", 0));
+        tk.icon = t.getProperty ("icona", "").toString();
         tk.fx = (bool) t.getProperty ("effetto", false);
         tk.fxId = (int) t.getProperty ("effetto_id", 0);
     }
@@ -274,6 +278,7 @@ bool Project::saveTo (const File& target, bool backup) const
     o->setProperty ("pagine", pg);
     o->setProperty ("tracce_pagina", tracksPerPage);
     o->setProperty ("pagina_attiva", currentPage);
+    o->setProperty ("pagina_tutte", pageAll);
     o->setProperty ("vista_sala", rehearsalView);
     o->setProperty ("vista_uscita", viewOutPair);
     o->setProperty ("studio_ascolto", studioListenOut);
@@ -379,6 +384,7 @@ bool Project::load (const File& f, Project& out)
     p.nextFxId = jmax (1, (int) v.getProperty ("prossimo_effetto", 1));
     p.liveSnapshot = v.getProperty ("plugin_live", "").toString();
     p.currentPage = jmax (0, (int) v.getProperty ("pagina_attiva", 0));
+    p.pageAll = (bool) v.getProperty ("pagina_tutte", true);
     p.rehearsalView = jlimit (0, 2, (int) v.getProperty ("vista_sala", 0));
     p.viewOutPair = jmax (0, (int) v.getProperty ("vista_uscita", 0));
     p.studioListenOut = jmax (0, (int) v.getProperty ("studio_ascolto", 0));

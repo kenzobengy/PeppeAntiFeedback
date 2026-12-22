@@ -4,6 +4,9 @@
 
 using namespace juce;
 
+// nome della traccia negli elenchi: bianco se il colore e quello normale
+static Colour nameColour (const Track& t) { return t.fx || t.midi || t.colour > 0 ? look::trackColour (t) : col::text; }
+
 static String sendText (double db) { return db <= -59.9 ? String ("off") : String (db, 1) + " dB"; }
 
 StringArray MixerPanel::pairNames (const StringArray& outs)
@@ -23,6 +26,7 @@ static void drawMeter (Graphics& g, Rectangle<int> r, float level)
     const int h = (int) (r.getHeight() * frac);
     g.setColour (db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
     g.fillRect (r.withTop (r.getBottom() - h));
+    if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (r, 1); }     // sul chiaro il contorno lo fa trovare
 }
 
 static void setupKnob (Slider& s, double minV, double maxV, double step, double def)
@@ -489,8 +493,8 @@ public:
                 }
                 row.text = txt;
                 const bool grey = ps.disabled || (ps.activeId().isNotEmpty() && ! loaded);
-                row.fill = ps.activeId().isEmpty() ? col::bg : grey ? col::panel.brighter (0.02f)
-                         : ps.bypass ? col::panel.brighter (0.05f) : col::accent.withAlpha (0.45f);
+                row.fill = ps.activeId().isEmpty() ? col::bg : grey ? col::lift (0.02f)
+                         : ps.bypass ? col::lift (0.05f) : col::accent.withAlpha (0.45f);
                 row.ink = ps.bypass || grey ? col::dim : col::text;
                 row.showPower = ps.activeId().isNotEmpty() && loaded;
                 row.power.setToggleState (! ps.bypass, dontSendNotification);
@@ -645,6 +649,7 @@ public:
         name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (nameBtn);
         addAndMakeVisible (name);
+        addAndMakeVisible (icon);
         nameBtn.onClick = [this] { mixer.host.trackMenu (index, &nameBtn); };
 
         // ingresso: audio oppure MIDI (dispositivo + canale)
@@ -677,20 +682,25 @@ public:
         toMaster.onClick = [this] { track().toMaster = toMaster.getToggleState(); changed (false); };
         if (mode == Mode::Studio) addChildComponent (toMaster);
 
-        // Bridge: livello del ritorno al mixer
-        setupKnob (ret, -12.0, 12.0, 0.1, 0.0);
+        // Bridge: il fader grande e il ritorno al mixer (come sul telecomando), la manopola e il volume della registrazione
+        setupKnob (ret, -60.0, 12.0, 0.1, 0.0);
+        ret.setSkewFactorFromMidPoint (-12.0);
         ret.setTextValueSuffix (" dB");
-        ret.setTooltip ("Livello del ritorno al mixer. Shift o due dita: regolazione fine. Doppio clic: 0 dB.");
-        ret.onValueChange = [this] { track().returnDb = (float) ret.getValue(); changed (false); };
+        ret.setTooltip ("Volume della registrazione nel riascolto (non tocca il ritorno al mixer). Doppio clic: 0 dB.");
+        ret.onValueChange = [this] { track().volumeDb = (float) ret.getValue(); changed (false); };
         lock.setClickingTogglesState (true);
         lock.setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
         lock.setTooltip ("Blocca il livello del ritorno");
-        lock.onClick = [this] { track().returnLock = lock.getToggleState(); ret.setEnabled (! track().returnLock); changed (false); };
-        retLabel.setText ("Livello ritorno", dontSendNotification);
-        retLabel.setFont (FontOptions (11.0f));
-        retLabel.setJustificationType (Justification::centred);
-        retLabel.setColour (Label::textColourId, col::dim);
-        if (mode == Mode::Bridge) { addAndMakeVisible (ret); addAndMakeVisible (lock); addAndMakeVisible (retLabel); }
+        lock.onClick = [this] { track().returnLock = lock.getToggleState(); fader.setEnabled (! track().returnLock); sync(); changed (false); };
+        retLabel.setText ("Volume registrazione", dontSendNotification);
+        faderLabel.setText ("RITORNO", dontSendNotification);
+        for (auto* l : { &retLabel, &faderLabel })
+        {
+            l->setFont (FontOptions (11.0f, l == &faderLabel ? Font::bold : Font::plain));
+            l->setJustificationType (Justification::centred);
+            l->setColour (Label::textColourId, l == &faderLabel ? col::text : col::dim);
+        }
+        if (mode == Mode::Bridge) { addAndMakeVisible (ret); addAndMakeVisible (lock); addAndMakeVisible (retLabel); addAndMakeVisible (faderLabel); }
 
         // Studio: pan; Studio e Bridge: volume (nel Bridge e il volume del riascolto)
         pan.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
@@ -704,12 +714,12 @@ public:
 
         fader.setSliderStyle (Slider::LinearVertical);
         fader.setTextBoxStyle (Slider::TextBoxBelow, false, 70, 20);
-        fader.setRange (-60.0, 12.0, 0.1);
-        fader.setSkewFactorFromMidPoint (-12.0);
+        if (mode == Mode::Bridge) fader.setRange (-12.0, 12.0, 0.1);
+        else { fader.setRange (-60.0, 12.0, 0.1); fader.setSkewFactorFromMidPoint (-12.0); }
         fader.setTextValueSuffix (" dB");
         fader.setDoubleClickReturnValue (true, 0.0);
-        fader.onValueChange = [this] { track().volumeDb = (float) fader.getValue(); changed (false); };
-        if (mode == Mode::Bridge) fader.setTooltip ("Volume della traccia nel riascolto (non tocca il ritorno al mixer)");
+        fader.onValueChange = [this, mode] { (mode == Mode::Bridge ? track().returnDb : track().volumeDb) = (float) fader.getValue(); changed (false); };
+        if (mode == Mode::Bridge) fader.setTooltip ("Livello del ritorno al mixer: quello che torna sul canale. Doppio clic: 0 dB.");
         if (mode == Mode::Rehearsal) fader.setTooltip ("Volume della traccia: abbassa insieme tutto quello che manda alle uscite");
         addAndMakeVisible (fader);
 
@@ -883,9 +893,13 @@ public:
         toMaster.setVisible (mixer.project.mode == Mode::Studio && t.output >= 0);
         pan.setValue (t.pan, dontSendNotification);
         panLabel.setText (panText(), dontSendNotification);
-        fader.setValue (t.volumeDb, dontSendNotification);
-        ret.setValue (t.returnDb, dontSendNotification);
-        ret.setEnabled (! t.returnLock);
+        const bool bridge = mixer.project.mode == Mode::Bridge;
+        fader.setValue (bridge ? t.returnDb : t.volumeDb, dontSendNotification);
+        ret.setValue (t.volumeDb, dontSendNotification);
+        fader.setEnabled (! bridge || ! t.returnLock);
+        fader.setAlpha (fader.isEnabled() ? 1.0f : 0.55f);
+        icon.set (t);
+        nameBtn.setColour (TextButton::buttonColourId, t.colour > 0 && ! t.fx ? look::trackColour (t).withAlpha (0.38f) : col::lift (0.08f));
         lock.setToggleState (t.returnLock, dontSendNotification);
         lock.setButtonText (t.returnLock ? "Bloccato" : "Blocca");
         for (int oi = 0; oi < bals.size() && oi < (int) mixer.project.outputs.size(); ++oi)
@@ -903,7 +917,7 @@ public:
             auto* m = t.findSend (preFx[(size_t) i]);
             const bool pre = m == nullptr || m->pre;
             preBtns[i]->setButtonText (pre ? "PRE" : "POST");
-            preBtns[i]->setColour (TextButton::buttonColourId, pre ? col::violet.withAlpha (0.5f) : col::panel.brighter (0.1f));
+            preBtns[i]->setColour (TextButton::buttonColourId, pre ? col::violet.withAlpha (0.5f) : col::lift (0.1f));
         }
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
@@ -927,8 +941,9 @@ public:
     {
         g.setColour (mixer.engine.isRecording() && track().arm ? col::red.withAlpha (0.12f) : col::panel);
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
-        // colore del tipo: blu audio, verde MIDI, viola effetto condiviso
-        g.setColour (track().fx ? col::violet : track().midi ? col::green : col::accent);
+        if (col::theme == 2) { g.setColour (col::dim.withAlpha (0.6f)); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.5f), 6.0f, 1.0f); }
+        // colore scelto, oppure del tipo: blu audio, verde MIDI, viola effetto condiviso
+        g.setColour (look::trackColour (track()));
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
         drawMeter (g, meterArea, level);
         if (! clipArea.isEmpty())
@@ -969,7 +984,8 @@ public:
         auto nr = r.removeFromTop (24);
         ledArea = track().midi ? nr.removeFromRight (12).withSizeKeepingCentre (10, 10) : Rectangle<int>();
         nameBtn.setBounds (nr);
-        name.setBounds (nr);
+        icon.setBounds (nr.withWidth (24).reduced (1));
+        name.setBounds (icon.isEmpty() ? nr : nr.withTrimmedLeft (22));
         if (track().fx) fxLabel.setBounds (r.removeFromTop (18));
         else if (track().midi)
         {
@@ -1012,11 +1028,14 @@ public:
         if (mode == Mode::Bridge)
         {
             retLabel.setBounds (r.removeFromTop (14));
-            const int kh = jlimit (60, 130, jmin (r.getHeight() / 2, r.getHeight() - minFader));
-            auto kr = r.removeFromTop (kh);
-            lock.setBounds (kr.removeFromBottom (22).reduced (14, 0));
-            ret.setBounds (kr);
+            const int kh = jlimit (56, 84, jmin (r.getHeight() / 4, r.getHeight() - minFader - 28));
+            ret.setBounds (r.removeFromTop (kh));
             r.removeFromTop (4);
+            // il blocco sta accanto al fader che blocca
+            auto lr = r.removeFromTop (22);
+            lock.setBounds (lr.removeFromRight (76));
+            faderLabel.setBounds (lr);
+            r.removeFromTop (2);
         }
         if (mode == Mode::Studio)
         {
@@ -1069,7 +1088,8 @@ public:
 private:
     MixerPanel& mixer;
     int index;
-    Label name, retLabel, panLabel;
+    Label name, retLabel, faderLabel, panLabel;
+    TrackIcon icon;
     TextButton nameBtn;
     ComboBox input, midiDev, midiCh, midiOut, output;
     ToggleButton toMaster;
@@ -1121,7 +1141,7 @@ public:
         auto& p = mixer.project;
         pairBox.clear (dontSendNotification);
         for (int i = 0; i < (int) p.outputs.size(); ++i) pairBox.addItem (p.outputName (p.outputs[(size_t) i]), i + 1);
-        faders.clear(); names.clear(); bals.clear();
+        faders.clear(); names.clear(); bals.clear(); icons.clear();
         if (p.outputs.empty()) { title.setText ("Nessuna uscita: aggiungila con \"+ Uscita\"", dontSendNotification); resized(); return; }
         const int oi = jlimit (0, (int) p.outputs.size() - 1, p.viewOutPair);
         pairBox.setSelectedId (oi + 1, dontSendNotification);
@@ -1147,7 +1167,10 @@ public:
             l->setText (p.tracks[(size_t) t].name, dontSendNotification);
             l->setJustificationType (Justification::centred);
             l->setFont (FontOptions (14.0f, Font::bold));
-            l->setColour (Label::textColourId, p.tracks[(size_t) t].fx ? col::violet : p.tracks[(size_t) t].midi ? col::green : col::text);
+            l->setColour (Label::textColourId, nameColour (p.tracks[(size_t) t]));
+            auto* ic = icons.add (new TrackIcon());
+            ic->set (p.tracks[(size_t) t]);
+            holder.addAndMakeVisible (ic);
             holder.addAndMakeVisible (l);
         }
         resized();
@@ -1181,7 +1204,8 @@ public:
         holder.setSize ((int) faders.size() * w, h);
         for (int i = 0; i < faders.size(); ++i)
         {
-            names[i]->setBounds (i * w, 4, w, 22);
+            icons[i]->setBounds (i * w + 2, 5, 20, 20);
+            names[i]->setBounds (icons[i]->isEmpty() ? i * w : i * w + 20, 4, icons[i]->isEmpty() ? w : w - 22, 22);
             const bool hasBal = i < bals.size();
             if (hasBal) bals[i]->setBounds (i * w + 10, 28, w - 20, 20);
             faders[i]->setBounds (i * w + 10, hasBal ? 52 : 30, w - 20, h - (hasBal ? 56 : 34));
@@ -1198,6 +1222,7 @@ private:
     OwnedArray<Slider> faders;
     OwnedArray<BalanceSlider> bals;
     OwnedArray<Label> names;
+    OwnedArray<TrackIcon> icons;
     Rectangle<int> meterArea;
 };
 
@@ -1214,7 +1239,7 @@ public:
 
     void rebuild()
     {
-        knobs.clear(); headers.clear(); rowNames.clear(); bals.clear();
+        knobs.clear(); headers.clear(); rowNames.clear(); bals.clear(); icons.clear();
         auto& p = mixer.project;
         nCols = (int) p.outputs.size();   // colonne di questa costruzione (le uscite possono cambiare dopo)
         for (auto& o : p.outputs)
@@ -1232,7 +1257,10 @@ public:
             auto* n = rowNames.add (new Label());
             n->setText (p.tracks[(size_t) t].name, dontSendNotification);
             n->setFont (FontOptions (14.0f, Font::bold));
-            n->setColour (Label::textColourId, p.tracks[(size_t) t].fx ? col::violet : p.tracks[(size_t) t].midi ? col::green : col::text);
+            n->setColour (Label::textColourId, nameColour (p.tracks[(size_t) t]));
+            auto* ic = icons.add (new TrackIcon());
+            ic->set (p.tracks[(size_t) t]);
+            holder.addAndMakeVisible (ic);
             holder.addAndMakeVisible (n);
             for (int oi = 0; oi < (int) p.outputs.size(); ++oi)
             {
@@ -1268,7 +1296,8 @@ public:
         for (int c = 0; c < headers.size(); ++c) headers[c]->setBounds (nameW + c * cw, 4, cw, 22);
         for (int r = 0; r < rowNames.size(); ++r)
         {
-            rowNames[r]->setBounds (4, top + r * rh, nameW - 8, rh);
+            icons[r]->setBounds (4, top + r * rh + rh / 2 - 13, 26, 26);
+            rowNames[r]->setBounds (icons[r]->isEmpty() ? 4 : 32, top + r * rh, nameW - (icons[r]->isEmpty() ? 8 : 36), rh);
             for (int c = 0; c < nOut; ++c)
             {
                 if (auto* k = knobs[r * nOut + c]) k->setBounds (nameW + c * cw, top + r * rh, cw, rh - 20);
@@ -1284,6 +1313,7 @@ private:
     OwnedArray<FineSlider> knobs;
     OwnedArray<BalanceSlider> bals;
     OwnedArray<Label> headers, rowNames;
+    OwnedArray<TrackIcon> icons;
     std::vector<int> rows;
     int nCols = 0;
 };
@@ -1340,7 +1370,7 @@ public:
         lockBtn.locked = o.stereo;
         lockBtn.setButtonText (o.stereo ? "unite" : "separate");
         lockBtn.setTooltip (o.stereo ? "Apri il lucchetto: la coppia diventa due uscite singole" : "Chiudi il lucchetto: unisce questa uscita con la successiva in una coppia");
-        lockBtn.setColour (TextButton::buttonColourId, o.stereo ? col::orange.withAlpha (0.45f) : col::panel.brighter (0.08f));
+        lockBtn.setColour (TextButton::buttonColourId, o.stereo ? col::orange.withAlpha (0.45f) : col::lift (0.08f));
         lockBtn.onClick = [this] { auto& mx = mixer; const int i = index; MessageManager::callAsync ([&mx, i] { mx.toggleOutputLink (i); }); };
         lockBtn.setWantsKeyboardFocus (false);
         if (canLink) addAndMakeVisible (lockBtn);
@@ -1612,7 +1642,7 @@ public:
     void paint (Graphics& g) override
     {
         const bool isMaster = mixer.project.mode != Mode::Bridge;
-        g.setColour (isMaster ? col::red.withAlpha (0.10f) : col::panel.brighter (0.06f));
+        g.setColour (isMaster ? col::red.withAlpha (0.10f) : col::lift (0.06f));
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
         if (isMaster)
         {
@@ -1691,52 +1721,11 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
         bAddFx.onClick = [this] { addEffect(); };
         addAndMakeVisible (bAddOut);
         addAndMakeVisible (bAddFx);
-        bPages.setTooltip ("Pagine facoltative per ordinare le tracce");
-        bPages.onClick = [this] {
-            PopupMenu m;
-            m.addItem (1, "Nuova pagina");
-            m.addItem (2, "Rinomina questa pagina");
-            m.addItem (3, "Elimina questa pagina (le tracce vanno nella prima)", project.pages.size() > 1);
-            PopupMenu per;
-            per.addItem (100, "Senza limite", true, project.tracksPerPage == 0);
-            for (int n : { 5, 8, 10, 12, 16, 20, 24, 32 }) per.addItem (100 + n, String (n) + " tracce", true, project.tracksPerPage == n);
-            m.addSubMenu ("Tracce per pagina (" + (project.tracksPerPage == 0 ? String ("senza limite") : String (project.tracksPerPage)) + ")", per);
-            m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPages), [this] (int r) {
-                if (r == 1)
-                {
-                    while (project.pages.size() <= project.currentPage) project.pages.add (project.pageName (project.pages.size()));
-                    project.pages.add ("Pagina " + String (project.pages.size() + 1));
-                    project.currentPage = project.pages.size() - 1;
-                }
-                else if (r == 2)
-                {
-                    auto* aw = new AlertWindow ("Pagina", "Nome della pagina:", MessageBoxIconType::NoIcon, this);
-                    aw->addTextEditor ("n", project.pageName (project.currentPage));
-                    aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-                    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
-                    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int res) {
-                        auto t = aw->getTextEditorContents ("n").trim();
-                        if (res != 1 || t.isEmpty()) return;
-                        while (project.pages.size() <= project.currentPage) project.pages.add (project.pageName (project.pages.size()));
-                        project.pages.set (project.currentPage, t);
-                        host.markDirty();
-                        refresh();
-                    }), true);
-                    return;
-                }
-                else if (r == 3)
-                {
-                    const int pg = project.currentPage;
-                    for (auto& t : project.tracks) { if (t.page == pg) t.page = 0; else if (t.page > pg) --t.page; }
-                    project.pages.remove (pg);
-                    project.currentPage = 0;
-                }
-                else if (r >= 100) project.tracksPerPage = r - 100;
-                else return;
-                host.markDirty();
-                refresh();
-            });
-        };
+    }
+    if (hasPages())
+    {
+        bPages.setTooltip (project.mode == Mode::Bridge ? "Pagine per vedere poche tracce alla volta: l'audio non cambia" : "Pagine facoltative per ordinare le tracce");
+        bPages.onClick = [this] { pagesMenu(); };
         addAndMakeVisible (bPages);
     }
     refresh();
@@ -1744,6 +1733,162 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
 }
 
 MixerPanel::~MixerPanel() { stopTimer(); }
+
+void MixerPanel::pagesMenu()
+{
+    const bool bridge = project.mode == Mode::Bridge;
+    const bool any = ! bridge || project.pages.size() > 0;
+    const bool one = ! bridge || (any && ! project.pageAll);          // c'e una pagina scelta
+    PopupMenu m;
+    if (bridge && ! any) m.addItem (4, "Crea le pagine Voci, Batteria e Strumenti");
+    m.addItem (1, "Nuova pagina");
+    if (any) m.addItem (2, "Rinomina questa pagina", one);
+    if (any) m.addItem (3, bridge ? "Elimina questa pagina (le tracce restano)" : "Elimina questa pagina (le tracce vanno nella prima)",
+                        one && (bridge || project.pages.size() > 1));
+    if (bridge && any) m.addItem (5, "Sposta le tracce nelle pagine...");
+    if (! bridge)
+    {
+        PopupMenu per;
+        per.addItem (100, "Senza limite", true, project.tracksPerPage == 0);
+        for (int n : { 5, 8, 10, 12, 16, 20, 24, 32 }) per.addItem (100 + n, String (n) + " tracce", true, project.tracksPerPage == n);
+        m.addSubMenu ("Tracce per pagina (" + (project.tracksPerPage == 0 ? String ("senza limite") : String (project.tracksPerPage)) + ")", per);
+    }
+    if (bridge && any) { m.addSeparator(); m.addItem (6, "Togli tutte le pagine"); }
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPages), [this, bridge] (int r) {
+        if (r == 1)
+        {
+            if (! bridge) while (project.pages.size() <= project.currentPage) project.pages.add (project.pageName (project.pages.size()));
+            else if (project.pages.isEmpty()) { project.pages.add ("Pagina 1"); }      // le tracce che ci sono stanno nella prima
+            project.pages.add ("Pagina " + String (project.pages.size() + 1));
+            project.currentPage = project.pages.size() - 1;
+            project.pageAll = false;
+        }
+        else if (r == 2) { renamePage (project.currentPage); return; }
+        else if (r == 3) deletePage (project.currentPage);
+        else if (r == 4) makeBridgePages();
+        else if (r == 5) { moveTracksDialog(); return; }
+        else if (r == 6) { project.pages.clear(); project.pageAll = true; for (auto& t : project.tracks) t.page = 0; }
+        else if (r >= 100) project.tracksPerPage = r - 100;
+        else return;
+        host.markDirty();
+        refresh();
+    });
+}
+
+void MixerPanel::renamePage (int page)
+{
+    auto* aw = new AlertWindow ("Pagina", "Nome della pagina:", MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", project.pageName (page));
+    aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, page] (int res) {
+        auto t = aw->getTextEditorContents ("n").trim();
+        if (res != 1 || t.isEmpty()) return;
+        while (project.pages.size() <= page) project.pages.add (project.pageName (project.pages.size()));
+        project.pages.set (page, t);
+        host.markDirty();
+        refresh();
+    }), true);
+}
+
+void MixerPanel::deletePage (int page)
+{
+    for (auto& t : project.tracks) { if (t.page == page) t.page = 0; else if (t.page > page) --t.page; }
+    project.pages.remove (page);
+    project.currentPage = 0;
+    if (project.mode == Mode::Bridge) project.pageAll = true;
+}
+
+// Bridge: tre pagine, con le tracce divise secondo l'icona (cioe secondo il nome)
+void MixerPanel::makeBridgePages()
+{
+    project.pages = { "Voci", "Batteria", "Strumenti" };
+    for (auto& t : project.tracks) t.page = look::family (t);
+    project.pageAll = true;
+}
+
+// Bridge: sposta piu tracce insieme
+void MixerPanel::moveTracksDialog()
+{
+    struct Panel : public Component
+    {
+        explicit Panel (MixerPanel& m) : mixer (&m)
+        {
+            auto& p = m.project;
+            info.setText ("Spunta le tracce, scegli la pagina e premi Sposta.", dontSendNotification);
+            info.setFont (FontOptions (15.0f));
+            addAndMakeVisible (info);
+            for (int i = 0; i < (int) p.tracks.size(); ++i)
+            {
+                auto* b = ticks.add (new ToggleButton());
+                holder.addAndMakeVisible (b);
+                auto* ic = icons.add (new TrackIcon());
+                ic->set (p.tracks[(size_t) i]);
+                holder.addAndMakeVisible (ic);
+            }
+            view.setViewedComponent (&holder, false);
+            view.setScrollBarsShown (true, false);
+            addAndMakeVisible (view);
+            for (int i = 0; i < p.pages.size(); ++i) box.addItem (p.pages[i], i + 1);
+            box.setSelectedId (jlimit (0, p.pages.size() - 1, p.currentPage) + 1, dontSendNotification);
+            bMove.onClick = [this] {
+                if (mixer == nullptr) return;
+                bool any = false;
+                for (int i = 0; i < ticks.size() && i < (int) mixer->project.tracks.size(); ++i)
+                    if (ticks[i]->getToggleState()) { mixer->project.tracks[(size_t) i].page = box.getSelectedId() - 1; ticks[i]->setToggleState (false, dontSendNotification); any = true; }
+                if (! any) return;
+                mixer->host.markDirty();
+                mixer->refresh();
+                names();
+            };
+            bClose.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
+            for (auto* c : { (Component*) &box, (Component*) &bMove, (Component*) &bClose }) addAndMakeVisible (c);
+            names();
+            setSize (460, jmin (560, 130 + 34 * ticks.size()));
+        }
+        void names()
+        {
+            auto& p = mixer->project;
+            for (int i = 0; i < ticks.size() && i < (int) p.tracks.size(); ++i)
+                ticks[i]->setButtonText (p.tracks[(size_t) i].name + "     (" + p.pageName (p.tracks[(size_t) i].page) + ")");
+        }
+        void paint (Graphics& g) override { g.fillAll (col::panel); }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            info.setBounds (r.removeFromTop (26));
+            auto b = r.removeFromBottom (40);
+            bClose.setBounds (b.removeFromRight (90).reduced (2));
+            bMove.setBounds (b.removeFromRight (100).reduced (2));
+            box.setBounds (b.reduced (2, 4));
+            r.removeFromBottom (8);
+            view.setBounds (r);
+            holder.setSize (r.getWidth() - 10, 34 * ticks.size());
+            for (int i = 0; i < ticks.size(); ++i)
+            {
+                icons[i]->setBounds (0, i * 34 + 5, 24, 24);
+                ticks[i]->setBounds (30, i * 34, holder.getWidth() - 30, 34);
+            }
+        }
+        SafePointer<MixerPanel> mixer;
+        Label info;
+        OwnedArray<ToggleButton> ticks;
+        OwnedArray<TrackIcon> icons;
+        Component holder;
+        Viewport view;
+        ComboBox box;
+        TextButton bMove { "Sposta" }, bClose { "Chiudi" };
+    };
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (new Panel (*this));
+    o.dialogTitle = "Tracce nelle pagine";
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    o.launchAsync();
+}
 
 std::vector<int> MixerPanel::visibleTracks() const
 {
@@ -1754,7 +1899,8 @@ std::vector<int> MixerPanel::visibleTracks() const
         {
             auto& t = project.tracks[(size_t) i];
             if (t.fx != (pass == 1)) continue;
-            if (project.mode != Mode::Rehearsal || t.page == project.currentPage) v.push_back (i);
+            const bool all = project.mode == Mode::Studio || (project.mode == Mode::Bridge && (project.pageAll || project.pages.isEmpty()));
+            if (all || t.page == project.currentPage) v.push_back (i);
         }
     return v;
 }
@@ -1762,27 +1908,53 @@ std::vector<int> MixerPanel::visibleTracks() const
 void MixerPanel::buildPageTabs()
 {
     pageTabs.clear();
-    if (project.mode != Mode::Rehearsal) return;
+    tabPages.clear();
+    tabClips.clear();
+    if (! hasPages()) return;
+    const bool bridge = project.mode == Mode::Bridge;
     int maxPage = jmax (0, project.pages.size() - 1);
-    for (auto& t : project.tracks) maxPage = jmax (maxPage, t.page);
+    if (! bridge) for (auto& t : project.tracks) maxPage = jmax (maxPage, t.page);
+    else for (auto& t : project.tracks) t.page = jlimit (0, maxPage, t.page);
     project.currentPage = jlimit (0, maxPage, project.currentPage);
-    if (maxPage == 0) return;   // pagine facoltative: le schede compaiono dalla seconda pagina
-    for (int p = 0; p <= maxPage; ++p)
+    if (bridge ? project.pages.isEmpty() : maxPage == 0) return;   // pagine facoltative: senza, niente linguette
+    for (int p = bridge ? -1 : 0; p <= maxPage; ++p)
     {
         int count = 0;
-        for (auto& t : project.tracks) if (t.page == p) ++count;
-        auto* b = pageTabs.add (new TextButton (project.pageName (p) + " (" + String (count) + ")"));
+        for (auto& t : project.tracks) if (p < 0 || t.page == p) ++count;
+        auto* b = pageTabs.add (new TextButton ((p < 0 ? String ("Tutte") : project.pageName (p)) + " (" + String (count) + ")"));
+        tabPages.push_back (p);
+        tabClips.push_back (false);
         b->setRadioGroupId (701);
         b->setClickingTogglesState (true);
-        b->setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
-        b->setToggleState (p == project.currentPage, dontSendNotification);
+        b->setWantsKeyboardFocus (false);
+        b->setColour (TextButton::buttonOnColourId, bridge ? col::accent : col::orange.darker (0.3f));
+        b->setToggleState (bridge ? (project.pageAll ? p < 0 : p == project.currentPage) : p == project.currentPage, dontSendNotification);
         Component::SafePointer<MixerPanel> safe (this);
         b->onClick = [this, p, safe] {
-            project.currentPage = p;
+            project.pageAll = p < 0;
+            if (p >= 0) project.currentPage = p;
             host.markDirty();
             MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refresh(); });
         };
         addAndMakeVisible (b);
+    }
+    updatePageClips();
+}
+
+// Bridge: linguetta rossa se una traccia che non si vede e andata in clip
+void MixerPanel::updatePageClips()
+{
+    if (project.mode != Mode::Bridge || project.pageAll) return;
+    for (int k = 0; k < pageTabs.size(); ++k)
+    {
+        const int p = tabPages[(size_t) k];
+        bool c = false;
+        if (p >= 0 && p != project.currentPage)
+            for (int i = 0; i < (int) project.tracks.size(); ++i) c = c || (project.tracks[(size_t) i].page == p && engine.getClip (i));
+        if (c == tabClips[(size_t) k]) continue;
+        tabClips[(size_t) k] = c;
+        pageTabs[k]->setColour (TextButton::buttonColourId, c ? col::red.darker (0.15f) : col::lift (0.08f));
+        pageTabs[k]->setTooltip (c ? "Una traccia di questa pagina e andata in clip" : "");
     }
 }
 
@@ -1842,6 +2014,7 @@ void MixerPanel::timerCallback()
     if (! isShowing()) return;
     for (auto& s : strips) s->setLevel (engine.getOutputLevel (s->trackIndex()), engine.getMidiActivity (s->trackIndex()));
     master->updateLevels();
+    updatePageClips();
     for (auto& o : outStrips) o->updateLevels();
 }
 
@@ -1858,6 +2031,12 @@ void MixerPanel::resized()
         bPages.setBounds (top.removeFromRight (100).reduced (2, 0));
         bAddFx.setBounds (top.removeFromRight (110).reduced (2, 0));
         bAddOut.setBounds (top.removeFromRight (100).reduced (2, 0));
+        for (auto* b : pageTabs) b->setBounds (top.removeFromLeft (jmin (150, jmax (90, top.getWidth() / jmax (1, pageTabs.size())))).reduced (2, 0));
+    }
+    if (project.mode == Mode::Bridge)
+    {
+        auto top = r.removeFromTop (36).reduced (4, 3);
+        bPages.setBounds (top.removeFromLeft (100).reduced (2, 0));
         for (auto* b : pageTabs) b->setBounds (top.removeFromLeft (jmin (150, jmax (90, top.getWidth() / jmax (1, pageTabs.size())))).reduced (2, 0));
     }
     master->setBounds (r.removeFromRight (project.mode == Mode::Rehearsal ? 210 : 190).reduced (2));

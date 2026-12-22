@@ -36,6 +36,10 @@ jobs:
           ROOT=pkgroot
           mkdir -p "$ROOT/Applications" scripts
           cp -R build/PalcoDawLite_artefacts/Release/PalcoDawLite.app "$ROOT/Applications/"
+          # icona con tutte le misure (quella di JUCE ne ha solo due)
+          test -f "$ROOT/Applications/PalcoDawLite.app/Contents/Resources/Icon.icns"
+          cp PeppeDaw/Resources/icona.icns "$ROOT/Applications/PalcoDawLite.app/Contents/Resources/Icon.icns"
+          plutil -p "$ROOT/Applications/PalcoDawLite.app/Contents/Info.plist" | grep -A8 CFBundleDocumentTypes
           codesign --force --deep -s - "$ROOT/Applications/PalcoDawLite.app"
           # PalcoDaw Lite sostituisce Peppe Daw (i progetti restano)
           printf '#!/bin/sh\nrm -rf "/Applications/PeppeDaw.app"\nexit 0\n' > scripts/postinstall

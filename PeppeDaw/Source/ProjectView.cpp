@@ -82,7 +82,7 @@ public:
             {
                 const float x = laneX + (float) ((b * barSec - view.scrollSec) * view.pxPerSec);
                 if (x > (float) getWidth()) break;
-                g.setColour (Colours::white.withAlpha (0.65f));
+                g.setColour (col::line (0.65f));
                 g.fillRect (x - 0.75f, (float) getHeight() - 13.0f, 1.5f, 13.0f);
                 g.setColour (col::dim);
                 g.drawText (String (b + 1), (int) x + 3, getHeight() - 16, 60, 14, Justification::centredLeft);
@@ -121,7 +121,7 @@ public:
             g.drawText (m.name, (int) x + 4, 1, 140, 14, Justification::centredLeft);
         }
         const float px = laneX + view.xFor (view.engine.getPosition());
-        g.setColour (Colours::white);
+        g.setColour (col::line (1.0f));
         g.fillRect (px - 1.0f, 0.0f, 2.0f, (float) getHeight());
     }
 
@@ -209,6 +209,7 @@ public:
         };
         setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (name);
+        addAndMakeVisible (icon);
 
         auto setupBtn = [this] (TextButton& b, Colour c, std::function<void (bool)> f) {
             b.setClickingTogglesState (true);
@@ -280,6 +281,7 @@ public:
     {
         auto& t = track();
         if (! name.isBeingEdited()) name.setText (t.name, dontSendNotification);
+        icon.set (t);
         arm.setToggleState (t.arm, dontSendNotification);
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
@@ -332,6 +334,8 @@ public:
         top.removeFromRight (3);
         arm.setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
+        if (! icon.isEmpty()) icon.setBounds (top.removeFromLeft (26).reduced (1, 0));
+        else icon.setBounds ({});
         name.setBounds (top);
         h.removeFromTop (6);
         auto bottom = h.removeFromTop (30);
@@ -348,17 +352,17 @@ public:
     void paint (Graphics& g) override
     {
         const bool selected = view.selTrack == index;
-        g.setColour (selected ? col::panel.brighter (0.12f) : col::panel);
+        g.setColour (selected ? col::lift (0.12f) : col::panel);
         g.fillRect (0, 0, headerW, getHeight());
-        g.setColour ((track().fx ? col::violet : track().midi ? col::green : col::accent).withAlpha (0.7f));
-        g.fillRect (0, 0, 4, getHeight());
+        g.setColour (look::trackColour (track()).withAlpha (track().colour > 0 ? 1.0f : 0.7f));
+        g.fillRect (0, 0, track().colour > 0 ? 6 : 4, getHeight());
         if (track().fx)
         {
             g.setColour (col::violet);
             g.setFont (FontOptions (12.0f, Font::bold));
             g.drawText ("Effetto condiviso", 12, getHeight() - 28, headerW - 20, 20, Justification::centredLeft);
         }
-        g.setColour (Colours::black.withAlpha (0.4f));
+        g.setColour (Colours::black.withAlpha (col::isLight() ? 0.22f : 0.4f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
         g.setColour (col::bg);
@@ -367,10 +371,12 @@ public:
         const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
         g.setColour (db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
         g.fillRect (meterArea.withWidth ((int) (meterArea.getWidth() * frac)));
+        if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (meterArea, 1); }
         if (! track().midi && ! track().fx)
         {
             g.setColour (clipOn ? col::red : col::bg);
             g.fillRect (clipArea);
+            if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (clipArea, 1); }
         }
 
         auto lane = getLocalBounds().withTrimmedLeft (headerW);
@@ -397,7 +403,7 @@ public:
             const float x1 = lx + view.xFor (c.start), x2 = lx + view.xFor (c.end());
             if (x2 < lx || x1 > (float) getWidth()) continue;
             Rectangle<float> r (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f);
-            const Colour cc = c.midi ? col::green : col::accent;
+            const Colour cc = look::trackColour (track());
             g.setColour (cc.withAlpha (0.25f));
             g.fillRoundedRectangle (r, 4.0f);
             if (c.midi)
@@ -474,7 +480,7 @@ public:
                     float pk = 0.0f;
                     for (int i = ia; i < ib; ++i) pk = jmax (pk, recPeaks[(size_t) i]);
                     const float h = jmax (0.5f, jmin (1.0f, pk) * half);
-                    g.setColour (pk >= 0.999f ? col::red : Colours::white.withAlpha (0.8f));
+                    g.setColour (pk >= 0.999f ? col::red : col::line (0.8f));
                     g.fillRect ((float) x, mid - h, 1.0f, h * 2.0f);
                 }
             }
@@ -488,7 +494,7 @@ public:
         g.setColour (col::orange.withAlpha (0.5f));
         for (auto& m : p.markers) g.fillRect (lx + view.xFor (m.pos), 0.0f, 1.0f, (float) getHeight());
         const float px = lx + view.xFor (view.engine.getPosition());
-        g.setColour (Colours::white.withAlpha (0.85f));
+        g.setColour (col::line (0.85f));
         g.fillRect (px - 1.0f, 0.0f, 2.0f, (float) getHeight());
     }
 
@@ -545,6 +551,27 @@ public:
         m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) { if (r == 1 && sp != nullptr) sp->chooseImport (idx, at); });
     }
 
+    // menu di una registrazione: tasto destro o pressione lunga
+    void clipMenu()
+    {
+        drag = DragNone;
+        view.setRubberBand ({});
+        const int n = (int) view.selClips.size();
+        if (n == 0) return;
+        PopupMenu m;
+        m.addItem (1, n == 1 ? "Loop su questa clip" : "Loop sulle " + String (n) + " clip selezionate", ! view.engine.isRecording());
+        m.addItem (2, "Togli il loop", view.project.loopOn);
+        m.addSeparator();
+        m.addItem (3, n == 1 ? "Elimina..." : "Elimina le " + String (n) + " clip...", ! view.engine.isRecording());
+        auto sp = Component::SafePointer<ProjectView> (&view);
+        m.showMenuAsync (PopupMenu::Options(), [sp] (int r) {
+            if (sp == nullptr) return;
+            if (r == 1) sp->loopOnClips();
+            if (r == 2) { sp->bLoop.setToggleState (false, dontSendNotification); sp->toggleLoop(); }
+            if (r == 3) sp->deleteSelectedClips();
+        });
+    }
+
     void mouseDown (const MouseEvent& e) override
     {
         ++pressToken;
@@ -595,7 +622,19 @@ public:
                 view.selClips.clear();
                 view.selClips.insert (key);
             }
-            if (view.isStudio() && ! e.mods.isPopupMenu()) { drag = DragMove; moved = false; downSample = view.sampleFor ((float) (e.x - headerW)); }
+            if (e.mods.isPopupMenu())
+            {
+                view.selClips.insert (key);
+                view.repaint();
+                clipMenu();
+                return;
+            }
+            if (view.isStudio()) { drag = DragMove; moved = false; downSample = view.sampleFor ((float) (e.x - headerW)); }
+            else if (view.project.mode == Mode::Bridge) { drag = DragRubber; moved = false; clickSeeks = false; }   // qui le clip non si spostano: si trascina il riquadro
+            if (view.selClips.count (key) > 0)
+                Timer::callAfterDelay (650, [sp = Component::SafePointer<TrackRow> (this), token = pressToken] {
+                    if (sp != nullptr && sp->pressToken == token) { ++sp->pressToken; sp->clipMenu(); }
+                });
         }
         else
         {
@@ -609,6 +648,7 @@ public:
                     if (sp != nullptr && sp->pressToken == token) { ++sp->pressToken; sp->laneMenu (x); }
                 });
             }
+            else if (view.project.mode == Mode::Bridge && ! e.mods.isPopupMenu()) { drag = DragRubber; moved = false; clickSeeks = true; }   // il cursore va li se non trascini
             else view.engine.setPosition (view.sampleFor ((float) (e.x - headerW)));
         }
         view.repaint();
@@ -644,19 +684,9 @@ public:
         if (drag == DragRubber)
         {
             auto ev = e.getEventRelativeTo (&view.rowsComponent());
-            auto r = Rectangle<int> (ev.getMouseDownPosition(), ev.getPosition());
-            view.setRubberBand (r);
-            // seleziona le registrazioni toccate dal rettangolo
-            view.selClips.clear();
-            const int t0 = jmax (0, r.getY() / rowH), t1 = jmin ((int) p.tracks.size() - 1, r.getBottom() / rowH);
-            const auto s0 = view.sampleFor ((float) (r.getX() - headerW)), s1 = view.sampleFor ((float) (r.getRight() - headerW));
-            for (int t = t0; t <= t1; ++t)
-                for (int i = 0; i < (int) p.tracks[(size_t) t].clips.size(); ++i)
-                {
-                    auto& c = p.tracks[(size_t) t].clips[(size_t) i];
-                    if (c.end() > s0 && c.start < s1) view.selClips.insert ({ t, i });
-                }
-            view.repaint();
+            if (! view.isStudio() && ! moved && e.getDistanceFromDragStart() < 5) return;
+            moved = true;
+            view.selectInRubber (Rectangle<int> (ev.getMouseDownPosition(), ev.getPosition()));
             return;
         }
         if (drag == DragFadeIn || drag == DragFadeOut)
@@ -690,7 +720,11 @@ public:
     void mouseUp (const MouseEvent& e) override
     {
         ++pressToken;
-        if (drag == DragRubber) view.setRubberBand ({});
+        if (drag == DragRubber)
+        {
+            view.setRubberBand ({});
+            if (! view.isStudio() && ! moved && clickSeeks) { view.engine.setPosition (view.sampleFor ((float) (e.x - headerW))); view.repaint(); }
+        }
         if ((drag == DragTrimL || drag == DragTrimR) && moved) view.clipsEdited();
         // spostamento su un'altra traccia (una sola registrazione, stesso tipo di traccia)
         if (drag == DragMove && moved && view.selClips.size() == 1)
@@ -722,11 +756,12 @@ private:
     ProjectView& view;
     int index;
     Label name;
+    TrackIcon icon;
     Rectangle<int> meterArea;
     float level = 0.0f;
     Drag drag = DragNone;
     int dragClip = -1;
-    bool moved = false;
+    bool moved = false, clickSeeks = false;
     int64 downSample = 0;
     std::vector<std::pair<std::pair<int, int>, int64>> origin;
     std::pair<int, int> downKey { -1, -1 };
@@ -1077,8 +1112,8 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     if (project.mode == Mode::Bridge) { addAndMakeVisible (bStress); addAndMakeVisible (bSoundcheck); addAndMakeVisible (recModeBox); addAndMakeVisible (soundcheckBox); }
     if (project.homeMode != Mode::Studio) addAndMakeVisible (bStudio);
     addChildComponent (banner);
-    modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: In N -> plugin -> Out N verso il mixer. M e S valgono per riascolto e soundcheck."
-                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce (blu/verdi), effetti condivisi (viola), uscite (arancio) e master (rosso) a destra."
+    modeHint.setText (project.mode == Mode::Bridge ? "Bridge Mixer: il fader e il ritorno al mixer, la manopola il volume della registrazione. M e S valgono per riascolto e soundcheck."
+                      : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce, effetti condivisi (viola), uscite (arancio) e master (rosso) a destra."
                       : "Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.",
                       dontSendNotification);
 
@@ -1131,7 +1166,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bAddTrack.onClick = [this] { addTrackMenu(); };
     bDelTrack.onClick = [this] { deleteSelectedTrack(); };
     bAddMarker.onClick = [this] { addMarker(); };
-    bWindows.setTooltip ("Finestre dei plugin e degli EQ aperte: portale davanti o chiudile");
+    bWindows.setTooltip ("Finestre dei plugin e degli EQ aperte, grafica leggera e aspetto (scuro, chiaro, sole)");
     bWindows.onClick = [this] { windowsMenu(); };
     bMore.setTooltip ("Altri comandi (sullo schermo piccolo non c'e posto per tutti)");
     bMore.onClick = [this] {
@@ -1190,6 +1225,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     setViewMode (project.viewMode);
     noFocusOnButtons (*this);
     applyGraphicsSpeed();
+    if (engine.isSoundcheck()) applySoundcheck (true);        // solo dopo un cambio di tema: pulsante e avviso
 }
 
 ProjectView::~ProjectView()
@@ -1198,7 +1234,7 @@ ProjectView::~ProjectView()
     stress.reset();
     stopTimer();
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
-    engine.setSoundcheck (false);
+    if (! keepSoundcheck) engine.setSoundcheck (false);
     if (project.dirty) engine.backupProject();
     eqWindows.clear();
     pluginWindows.clear();
@@ -1419,6 +1455,67 @@ void ProjectView::toggleLoop()
     repaint();
 }
 
+// loop dall'inizio della prima alla fine dell'ultima clip selezionata
+void ProjectView::loopOnClips()
+{
+    int64 a = std::numeric_limits<int64>::max(), b = 0;
+    for (auto& k : selClips)
+        if (k.first < (int) project.tracks.size() && k.second < (int) project.tracks[(size_t) k.first].clips.size())
+        {
+            auto& c = project.tracks[(size_t) k.first].clips[(size_t) k.second];
+            a = jmin (a, c.start);
+            b = jmax (b, c.end());
+        }
+    if (b <= a) return;
+    project.loopStart = a;
+    project.loopEnd = b;
+    project.loopOn = true;
+    bLoop.setToggleState (true, dontSendNotification);
+    if (! engine.isPlaying()) engine.setPosition (a);       // PLAY parte da li
+    markDirty();
+    repaint();
+}
+
+// seleziona le registrazioni toccate dal rettangolo
+void ProjectView::selectInRubber (Rectangle<int> r)
+{
+    setRubberBand (r);
+    selClips.clear();
+    const int t0 = jmax (0, r.getY() / rowH), t1 = jmin ((int) project.tracks.size() - 1, r.getBottom() / rowH);
+    const auto s0 = sampleFor ((float) (r.getX() - headerW)), s1 = sampleFor ((float) (r.getRight() - headerW));
+    for (int t = t0; t <= t1; ++t)
+        for (int i = 0; i < (int) project.tracks[(size_t) t].clips.size(); ++i)
+        {
+            auto& c = project.tracks[(size_t) t].clips[(size_t) i];
+            if (c.end() > s0 && c.start < s1) selClips.insert ({ t, i });
+        }
+    repaint();
+}
+
+void ProjectView::setTracksColour (int track, bool wholePage, int colour)
+{
+    const int page = project.tracks[(size_t) track].page;
+    for (int i = 0; i < (int) project.tracks.size(); ++i)
+    {
+        auto& t = project.tracks[(size_t) i];
+        if (! t.fx && (wholePage ? t.page == page : i == track)) t.colour = colour;
+    }
+    markDirty();
+    refreshTracks();
+}
+
+// la vista nuova riparte da dove era quella vecchia (cambio di tema)
+void ProjectView::takeStateFrom (ProjectView& old)
+{
+    pxPerSec = old.pxPerSec;
+    scrollSec = old.scrollSec;
+    selStart = old.selStart; selEnd = old.selEnd;
+    selTrack = old.selTrack;
+    undoStack = std::move (old.undoStack);
+    redoStack = std::move (old.redoStack);
+    clipboard = old.clipboard;
+}
+
 void ProjectView::loopMenu()
 {
     PopupMenu m;
@@ -1553,12 +1650,26 @@ void ProjectView::trackMenu (int track, Component* target)
     m.addItem (3, "Sposta a sinistra / in alto", track > 0);
     m.addItem (4, "Sposta a destra / in basso", track + 1 < (int) project.tracks.size());
     m.addItem (5, "Apri EQ...");
-    if (project.mode == Mode::Rehearsal)
+    const bool pagesOn = project.mode == Mode::Rehearsal || (project.mode == Mode::Bridge && project.pages.size() > 0);
+    if (! t.fx)
+    {
+        PopupMenu c1, c2, ic;
+        look::addColourItems (c1, 1000, t.colour);
+        m.addSubMenu ("Colore", c1);
+        if (pagesOn)
+        {
+            look::addColourItems (c2, 1100, -1);
+            m.addSubMenu ("Colore di tutta la pagina \"" + project.pageName (t.page) + "\"", c2);
+        }
+        look::addIconItems (ic, 1200, t);
+        m.addSubMenu ("Icona", ic);
+    }
+    if (pagesOn)
     {
         PopupMenu pg;
         int maxPage = jmax (0, project.pages.size() - 1);
         for (auto& x : project.tracks) maxPage = jmax (maxPage, x.page);
-        for (int p = 0; p <= maxPage + 1; ++p)
+        for (int p = 0; p <= maxPage + (project.mode == Mode::Rehearsal ? 1 : 0); ++p)
         {
             int count = 0;
             for (auto& x : project.tracks) if (x.page == p) ++count;
@@ -1600,6 +1711,14 @@ void ProjectView::trackMenu (int track, Component* target)
             refreshTracks();
         }
         else if (r == 5) openEqEditor (track);
+        else if (r >= 1200)
+        {
+            const auto keys = look::iconKeys();
+            tk.icon = r == 1200 ? String() : r == 1201 ? String ("no") : keys[r - 1202];
+            markDirty();
+            refreshTracks();
+        }
+        else if (r >= 1000) setTracksColour (track, r >= 1100, r % 100);
         else if (r >= 100) { tk.page = r - 100; markDirty(); refreshTracks(); }
         else if (r == 9) { selTrack = track; deleteSelectedTrack(); }
     });
@@ -1632,6 +1751,8 @@ void ProjectView::addTrack (bool midi, bool stereo)
         auto countIn = [this] (int p) { int c = 0; for (auto& x : project.tracks) if (x.page == p) ++c; return c; };
         while (project.tracksPerPage > 0 && countIn (t.page) >= project.tracksPerPage) ++t.page;
     }
+    if (project.mode == Mode::Bridge && project.pages.size() > 0)
+        t.page = project.pageAll ? project.pages.size() - 1 : project.currentPage;
     project.tracks.push_back (t);
     engine.addTrackChain();
     engine.rebuild();
@@ -1844,7 +1965,7 @@ void ProjectView::drawGrid (Graphics& g, float laneX, float width, float y1, flo
     auto line = [&] (double pos, float w, float alpha)
     {
         const float x = laneX + (float) ((pos - from) * px);
-        g.setColour (Colours::white.withAlpha (alpha));
+        g.setColour (col::line (alpha));
         g.fillRect (x - w * 0.5f, y1, w, y2 - y1);
     };
     const int64 first = (int64) std::floor (from / bar);
@@ -2212,7 +2333,7 @@ void ProjectView::showStress()
 void ProjectView::setRemoteStatus (bool on, int clients)
 {
     bRemote.setButtonText (on && clients > 0 ? "Telecomando " + String (clients) : String ("Telecomando"));
-    bRemote.setColour (TextButton::buttonColourId, on ? (clients > 0 ? col::green.darker (0.35f) : col::orange.darker (0.5f)) : col::panel.brighter (0.08f));
+    bRemote.setColour (TextButton::buttonColourId, on ? (clients > 0 ? col::green.darker (0.35f) : col::orange.darker (0.5f)) : col::lift (0.08f));
 }
 
 void ProjectView::closeEqWindow (EqWindow* w) { eqWindows.removeObject (w); }
@@ -2248,7 +2369,13 @@ void ProjectView::windowsMenu()
     m.addSeparator();
     const bool light = lightGraphics (engine.settings());
     m.addItem (3, "Grafica leggera (per computer lenti)", true, light);
+    PopupMenu th;
+    const bool can = ! engine.isRecording() && ! engine.isCounting() && ! stressRunning();
+    const char* names[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
+    for (int i = 0; i < 3; ++i) th.addItem (10 + i, names[i], can, col::theme == i);
+    m.addSubMenu (can ? "Aspetto" : "Aspetto (non durante una registrazione o una prova)", th);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bWindows), [this, light] (int r) {
+        if (r >= 10 && r <= 12) { if (onTheme) onTheme (r - 10); return; }
         if (r == 3)
         {
             engine.settings().setValue ("grafica_leggera", light ? 0 : 1);
@@ -2610,7 +2737,7 @@ void ProjectView::timerCallback()
     {
         const bool run = stress->isRunning();
         bStress.setButtonText (run ? "Prova in corso" : "Prova di tenuta");
-        bStress.setColour (TextButton::buttonColourId, run ? col::green.darker (0.35f) : col::panel.brighter (0.08f));
+        bStress.setColour (TextButton::buttonColourId, run ? col::green.darker (0.35f) : col::lift (0.08f));
     }
     // indicatore CPU, due volte al secondo
     if (++cpuTicks >= uiHz / 2)

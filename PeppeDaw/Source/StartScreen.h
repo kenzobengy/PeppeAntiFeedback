@@ -16,6 +16,7 @@ public:
     std::function<void (Project)> onCreate;
     std::function<void (juce::File)> onOpen;
     std::function<void()> onAudioSettings, onReport;
+    std::function<void (int)> onTheme;
     std::function<juce::StringArray()> getOutputNames;
     std::function<double()> getCardRate;
     std::function<bool()> isDebug;
@@ -33,7 +34,7 @@ private:
     juce::StringArray recent;
     juce::Label title, subtitle, credit, recentTitle, footer;
     juce::TextButton bNew { "Nuovo progetto" }, bOpen { "Apri progetto..." }, bOpenRecent { "Apri selezionato" },
-                     bAudio { "Impostazioni audio" }, bInfo { "Informazioni" };
+                     bAudio { "Impostazioni audio" }, bTheme { "Aspetto" }, bInfo { "Informazioni" };
     juce::ListBox recentList { "recenti", this };
 
     // pannello nuovo progetto

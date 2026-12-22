@@ -1,4 +1,5 @@
 #include "RemotePanel.h"
+#include "WifiInfo.h"
 #include "Diag.h"
 #include "BinaryData.h"
 #include "../ThirdParty/qrcodegen/qrcodegen.hpp"
@@ -8,7 +9,8 @@ using namespace juce;
 RemoteManager::RemoteManager (AudioEngine& e) : engine (e)
 {
     loadWifi();
-    server.page = String::fromUTF8 (BinaryData::telecomando_html, BinaryData::telecomando_htmlSize).replace ("%VERSIONE%", DAW_VERSION_TEXT);
+    server.page = String::fromUTF8 (BinaryData::telecomando_html, BinaryData::telecomando_htmlSize).replace ("%VERSIONE%", DAW_VERSION_TEXT)
+                      .replace ("%COLORI%", look::coloursForRemote()).replace ("%ICONE%", look::iconsForRemote());
     server.onMessage = [this] (int c, const var& v) { message (c, v); };
     server.onClient = [this] (int c, bool on) {
         Diag::log (String ("Telecomando ") + String (c) + (on ? " collegato" : " scollegato"));
@@ -204,6 +206,9 @@ public:
             sync();
         };
         bWifiEdit.onClick = [this] { editWifi(); };
+        bWifiNow.setTooltip ("Legge dal computer il nome della rete a cui e collegato");
+        bWifiNow.onClick = [this] { useCurrent(); };
+        addAndMakeVisible (bWifiNow);
         addAndMakeVisible (bWifi);
         addAndMakeVisible (bWifiEdit);
         lNet.setText ("Rete:", dontSendNotification);
@@ -217,7 +222,7 @@ public:
         for (auto* c : { (Component*) &bOn, (Component*) &bPin, (Component*) &bCopy, (Component*) &net }) addAndMakeVisible (*c);
         fillNet();
         sync();
-        setSize (700, 600);
+        setSize (700, 618);
         startTimer (700);
     }
 
@@ -243,9 +248,9 @@ public:
         bOn.setButtonText (on ? "TELECOMANDO ACCESO" : "Accendi il telecomando");
         for (auto* c : { (Component*) &lUrl, (Component*) &lPin, (Component*) &bPin, (Component*) &bCopy }) c->setVisible (on && hasNet);
         const bool hasWifi = manager.wifiName.isNotEmpty();
-        for (auto* c : { (Component*) &l1, (Component*) &l2, (Component*) &bWifi }) c->setVisible (on && hasNet);
+        for (auto* c : { (Component*) &l1, (Component*) &l2, (Component*) &bWifi, (Component*) &bWifiNow }) c->setVisible (on && hasNet);
         bWifiEdit.setVisible (on && hasNet && hasWifi);
-        bWifi.setButtonText (! hasWifi ? "Aggiungi il Wi-Fi..." : showWifi ? "Nascondi" : "Mostra il codice Wi-Fi");
+        bWifi.setButtonText (! hasWifi ? "Scrivi a mano..." : showWifi ? "Nascondi" : "Mostra il codice Wi-Fi");
         bWifi.setTooltip ("Per chi non conosce la password: inquadra il codice e si collega");
         qr = qrWifi = Image();
         if (on && hasNet && hasWifi && showWifi) qrWifi = makeQr (manager.wifiCode());
@@ -256,6 +261,7 @@ public:
             qr = makeQr (manager.url (address(), true));
         }
         updateStatus();
+        resized();
         repaint();
     }
 
@@ -299,12 +305,62 @@ public:
         return im;
     }
 
-    void editWifi()
+    // rete a cui e collegato il computer: il nome si propone sempre, la password solo se l'utente dice di si
+    void useCurrent()
     {
-        auto* aw = new AlertWindow ("Wi-Fi per i tablet", String::fromUTF8 ("Scrivi nome e password della rete, come sono sul router.\n"
+        bWifiNow.setEnabled (false);
+        bWifiNow.setButtonText ("Cerco la rete...");
+        auto sp = SafePointer<RemotePanel> (this);
+        Thread::launch ([sp] {
+            const auto w = WifiInfo::current();
+            MessageManager::callAsync ([sp, w] { if (sp != nullptr) sp->foundCurrent (w); });
+        });
+    }
+
+    void foundCurrent (const WifiInfo::Network& w)
+    {
+        bWifiNow.setEnabled (true);
+        bWifiNow.setButtonText ("Usa la rete attuale");
+        if (w.name.isEmpty())
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Wi-Fi", String::fromUTF8 ("Il computer non mi dice il nome della rete (o non \xc3\xa8 collegato in Wi-Fi).\n"
+                "Scrivilo a mano con \"Scrivi a mano...\" o \"Modifica...\"."));
+            return;
+        }
+        String msg;
+        msg << (w.sure ? String ("Rete collegata: ") : String::fromUTF8 ("Il computer non dice con certezza la rete a cui \xc3\xa8 collegato. Probabilmente:\n")) << w.name << "\n\n"
+            << String::fromUTF8 ("Vuoi prendere anche la password salvata sul computer? Il sistema pu\xc3\xb2 chiederti la password del computer per darmela. "
+                                 "Chi inquadra il codice QR potr\xc3\xa0 leggerla.");
+        auto* aw = new AlertWindow ("Usa la rete attuale", msg, MessageBoxIconType::QuestionIcon, this);
+        aw->addButton (String::fromUTF8 ("S\xc3\xac, prendi la password"), 1);
+        aw->addButton ("No, la scrivo io", 2, KeyPress (KeyPress::returnKey));
+        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        auto sp = SafePointer<RemotePanel> (this);
+        aw->enterModalState (true, ModalCallbackFunction::create ([sp, w] (int r) {
+            if (r == 0 || sp == nullptr) return;
+            if (r == 2) { sp->editWifi (w.name, w.name == sp->manager.wifiName ? sp->manager.wifiPassword : String()); return; }
+            sp->bWifiNow.setEnabled (false);
+            sp->bWifiNow.setButtonText ("Chiedo la password...");
+            Thread::launch ([sp, w] {
+                const auto p = WifiInfo::password (w.name);
+                MessageManager::callAsync ([sp, w, p] {
+                    if (sp == nullptr) return;
+                    sp->bWifiNow.setEnabled (true);
+                    sp->bWifiNow.setButtonText ("Usa la rete attuale");
+                    sp->editWifi (w.name, p, p.isEmpty() ? "Il sistema non ha dato la password: scrivila qui." : "Nome e password presi dal computer: controlla e premi OK.");
+                });
+            });
+        }), true);
+    }
+
+    void editWifi() { editWifi (manager.wifiName, manager.wifiPassword); }
+
+    void editWifi (const String& name, const String& password, const String& top = {})
+    {
+        auto* aw = new AlertWindow ("Wi-Fi per i tablet", (top.isNotEmpty() ? top + "\n" : String ("Scrivi nome e password della rete, come sono sul router.\n")) + String::fromUTF8 (
                                     "Il codice QR contiene la password: chi si collega potr\xc3\xa0 ritrovarla sul suo dispositivo."), MessageBoxIconType::NoIcon, this);
-        aw->addTextEditor ("n", manager.wifiName, "Nome della rete (maiuscole e minuscole contano)");
-        aw->addTextEditor ("p", manager.wifiPassword, "Password (vuota = rete aperta)", true);
+        aw->addTextEditor ("n", name, "Nome della rete (maiuscole e minuscole contano)");
+        aw->addTextEditor ("p", password, "Password (vuota = rete aperta)", true);
         aw->addComboBox ("r", { "Non ricordare la password", "Ricorda la password su questo computer" });
         aw->getComboBoxComponent ("r")->setSelectedItemIndex (manager.wifiRemember ? 1 : 0);
         aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
@@ -350,16 +406,17 @@ public:
         lNet.setBounds (a.removeFromLeft (50));
         net.setBounds (a.removeFromLeft (260));
         r.removeFromTop (8);
-        auto codes = r.removeFromTop (290);
+        auto codes = r.removeFromTop (308);
         auto left = codes.removeFromLeft (codes.getWidth() / 2).reduced (6, 0), right = codes.reduced (6, 0);
         l1.setBounds (left.removeFromTop (24));
         l2.setBounds (right.removeFromTop (24));
         wifiArea = left.removeFromTop (210).withSizeKeepingCentre (210, 210);
         qrArea = right.removeFromTop (210).withSizeKeepingCentre (210, 210);
-        left.removeFromTop (8);
-        auto w = left.removeFromTop (32);
-        bWifiEdit.setBounds (w.removeFromRight (110));
-        w.removeFromRight (6);
+        left.removeFromTop (6);
+        bWifiNow.setBounds (left.removeFromTop (30));
+        left.removeFromTop (4);
+        auto w = left.removeFromTop (30);
+        if (bWifiEdit.isVisible()) { bWifiEdit.setBounds (w.removeFromRight (100)); w.removeFromRight (6); }
         bWifi.setBounds (w);
         right.removeFromTop (4);
         lUrl.setBounds (right.removeFromTop (28));
@@ -382,7 +439,7 @@ private:
         if (before != shown) sync(); else updateStatus();
     }
     RemoteManager& manager;
-    TextButton bOn, bPin { "Nuovo PIN" }, bCopy { "Copia indirizzo" }, bWifi, bWifiEdit { "Modifica..." };
+    TextButton bOn, bPin { "Nuovo PIN" }, bCopy { "Copia indirizzo" }, bWifi, bWifiEdit { "Modifica..." }, bWifiNow { "Usa la rete attuale" };
     ComboBox net;
     Label lNet, lUrl, lPin, lStatus, lHelp, l1, l2;
     bool showWifi = false;

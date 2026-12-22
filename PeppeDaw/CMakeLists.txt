@@ -25,19 +25,20 @@ juce_add_gui_app(PalcoDawLite
     COMPANY_COPYRIGHT "(c) 2026 Giuseppe Madonia"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icona.png"
     BUNDLE_ID "com.peppe.palcodawlite"
+    DOCUMENT_EXTENSIONS pdaw
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "PalcoDaw Lite usa la scheda audio per registrare.")
 
-juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html)
+juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html Resources/ableton12.xml)
 
 file(GLOB SHINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/shine/*.c")
 
 target_sources(PalcoDawLite PRIVATE
     Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
-    Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp
+    Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp Source/TrackLook.cpp
     Source/Exporter.cpp Source/AlsWriter.cpp Source/Templates.cpp Source/EqEditor.cpp
     Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
-    Source/RemoteServer.cpp Source/RemoteControl.cpp Source/RemotePanel.cpp Source/StressTest.cpp Source/SystemProbe.cpp ThirdParty/qrcodegen/qrcodegen.cpp
+    Source/RemoteServer.cpp Source/RemoteControl.cpp Source/RemotePanel.cpp Source/WifiInfo.cpp Source/StressTest.cpp Source/SystemProbe.cpp ThirdParty/qrcodegen/qrcodegen.cpp
     ${SHINE_SOURCES})
 
 set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

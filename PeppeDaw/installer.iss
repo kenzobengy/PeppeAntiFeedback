@@ -35,6 +35,7 @@ OutputDir=.
 OutputBaseFilename=PalcoDawLite_V{#PafVer}_Windows_{#Arch}_Setup
 UninstallDisplayName=PalcoDaw Lite
 WizardStyle=modern
+ChangesAssociations=yes
 Compression=lzma2
 SolidCompression=yes
 
@@ -57,6 +58,13 @@ Source: "pkg\PalcoDawLite.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"
 Name: "{autodesktop}\PalcoDaw Lite"; Filename: "{app}\PalcoDawLite.exe"; Tasks: desktopicon
+
+; doppio clic su un progetto .pdaw: si apre in PalcoDaw Lite
+[Registry]
+Root: HKLM; Subkey: "Software\Classes\.pdaw"; ValueType: string; ValueName: ""; ValueData: "PalcoDawLite.Progetto"; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Classes\PalcoDawLite.Progetto"; ValueType: string; ValueName: ""; ValueData: "Progetto PalcoDaw Lite"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\PalcoDawLite.Progetto\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PalcoDawLite.exe,0"
+Root: HKLM; Subkey: "Software\Classes\PalcoDawLite.Progetto\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PalcoDawLite.exe"" ""%1"""
 
 ; telecomando Wi-Fi: Windows deve lasciar entrare i tablet della rete locale
 [Run]

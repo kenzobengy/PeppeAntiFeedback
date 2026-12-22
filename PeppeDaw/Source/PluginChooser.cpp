@@ -3,7 +3,7 @@
 
 using namespace juce;
 
-static const char* catNames[] = { "Strumenti", "EQ", "Dinamica", "Riverbero", "Delay", "Modulazione", "Distorsione", "Altro" };
+static const char* catNames[] = { "Strumenti", "Ampli chitarra e basso", "EQ", "Dinamica", "Riverbero", "Delay", "Modulazione", "Distorsione", "Altro" };
 static const char* viewNames[] = { "Preferiti", "Ultimi usati", "Tutti", "Categorie", "Produttori", "Nascosti" };
 
 static String norm (const String& s) { return s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789"); }
@@ -42,6 +42,8 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e
     favorites = StringArray::fromTokens (st.getValue ("plugin_preferiti"), "\n", "");
     recents = StringArray::fromTokens (st.getValue ("plugin_recenti"), "\n", "");
     hidden = StringArray::fromTokens (st.getValue ("plugin_nascosti"), "\n", "");
+    myCats = StringArray::fromTokens (st.getValue ("plugin_categorie_mie"), "\n", "");
+    myCats.removeEmptyStrings();
     favorites.removeEmptyStrings(); recents.removeEmptyStrings(); hidden.removeEmptyStrings();
     if (auto* o = JSON::parse (st.getValue ("plugin_categorie")).getDynamicObject())
         for (auto& p : o->getProperties()) catOverride[p.name.toString()] = p.value.toString();
@@ -76,6 +78,8 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e
         if (fn) fn();
     };
     bCancel.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
+    bNewCat.onClick = [this] { newCategory ({}); };
+    addChildComponent (bNewCat);
     for (auto* b : { &bInsert, &bScan, &bCancel }) addAndMakeVisible (*b);
 
     buildEntries();
@@ -93,13 +97,90 @@ String PluginChooser::categoryOf (const PluginDescription& d) const
     if (it != catOverride.end()) return it->second;
     if (d.isInstrument) return catNames[0];
     const auto c = (d.category + " " + d.name).toLowerCase();
-    if (c.contains ("reverb") || c.contains ("verb") || c.contains ("room") || c.contains ("hall")) return catNames[3];
-    if (c.contains ("delay") || c.contains ("echo")) return catNames[4];
-    if (c.contains ("dynamic") || c.contains ("comp") || c.contains ("limit") || c.contains ("gate") || c.contains ("expander")) return catNames[2];
-    if (c.contains ("eq") || c.contains ("filter")) return catNames[1];
-    if (c.contains ("modulation") || c.contains ("chorus") || c.contains ("flang") || c.contains ("phaser") || c.contains ("trem")) return catNames[5];
-    if (c.contains ("distortion") || c.contains ("drive") || c.contains ("amp") || c.contains ("fuzz") || c.contains ("satur")) return catNames[6];
-    return catNames[7];
+    if (isAmp (d)) return catNames[1];
+    if (c.contains ("reverb") || c.contains ("verb") || c.contains ("room") || c.contains ("hall")) return catNames[4];
+    if (c.contains ("delay") || c.contains ("echo")) return catNames[5];
+    if (c.contains ("dynamic") || c.contains ("comp") || c.contains ("limit") || c.contains ("gate") || c.contains ("expander")) return catNames[3];
+    if (c.contains ("eq") || c.contains ("filter")) return catNames[2];
+    if (c.contains ("modulation") || c.contains ("chorus") || c.contains ("flang") || c.contains ("phaser") || c.contains ("trem")) return catNames[6];
+    if (c.contains ("distortion") || c.contains ("drive") || c.contains ("amp") || c.contains ("fuzz") || c.contains ("satur")) return catNames[7];
+    return catNames[8];
+}
+
+// simulatori di amplificatore: i nomi piu diffusi, oppure la parola "amp" da sola
+bool PluginChooser::isAmp (const PluginDescription& d)
+{
+    const auto n = d.name.toLowerCase(), all = n + " " + d.manufacturerName.toLowerCase();
+    for (auto* k : { "guitar rig", "guitarrig", "amplitube", "neural amp", "neuralamp", "gateway", "tonex", "th-u", "bias amp", "bias fx", "bias_", "helix native",
+                     "neural dsp", "archetype", "amp room", "amproom", "ampire", "amplifier", "gtr amp", "pod farm", "revalver", "recabinet", "emissary", "nadir",
+                     "darkglass", "ampeg", "svt", "bassrig", "bass rig", "s-gear", "lepou", "ignite amps", "cabinet", "genome", "nembrini" })
+        if (all.contains (k)) return true;
+    for (auto& w : StringArray::fromTokens (n, " .-_/()0123456789", "")) if (w == "nam" || w == "amp" || w == "amps" || w == "ampsim") return true;
+    return false;
+}
+
+StringArray PluginChooser::categories() const
+{
+    StringArray r;
+    for (auto* c : catNames) r.add (c);
+    for (auto& c : myCats) r.insert (r.size() - 1, c);        // le tue prima di "Altro"
+    return r;
+}
+
+void PluginChooser::newCategory (const String& forKey)
+{
+    auto* aw = new AlertWindow ("Nuova categoria", "Nome della categoria:", MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", "");
+    aw->addButton ("Crea", 1, KeyPress (KeyPress::returnKey));
+    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([sp = SafePointer<PluginChooser> (this), aw, forKey] (int r) {
+        const auto n = aw->getTextEditorContents ("n").replaceCharacters ("\r\n", "  ").trim();
+        if (r != 1 || n.isEmpty() || sp == nullptr) return;
+        String use = n;
+        bool exists = false;
+        for (auto& c : sp->categories()) if (c.equalsIgnoreCase (n)) { use = c; exists = true; }
+        if (! exists) sp->myCats.add (n);
+        if (forKey.isNotEmpty()) sp->catOverride[forKey] = use;
+        else sp->group = use;
+        sp->saveSettings();
+        sp->buildEntries();
+        sp->refilter();
+    }), true);
+}
+
+// tasto destro su una categoria creata da te
+void PluginChooser::groupMenu (const String& name)
+{
+    PopupMenu m;
+    m.addSectionHeader (name);
+    const bool mine = myCats.contains (name);
+    m.addItem (1, mine ? "Rinomina..." : "Rinomina... (solo le tue categorie)", mine);
+    m.addItem (2, "Elimina (i plugin tornano nella categoria di partenza)", mine);
+    m.addSeparator();
+    m.addItem (3, "Nuova categoria...");
+    m.showMenuAsync (PopupMenu::Options(), [sp = SafePointer<PluginChooser> (this), name] (int r) {
+        if (sp == nullptr || r == 0) return;
+        if (r == 3) { sp->newCategory ({}); return; }
+        auto change = [sp, name] (const String& to) {
+            if (sp == nullptr) return;
+            auto& o = sp->catOverride;
+            if (to.isEmpty()) { sp->myCats.removeString (name); for (auto it = o.begin(); it != o.end();) it = it->second == name ? o.erase (it) : std::next (it); }
+            else { sp->myCats.set (sp->myCats.indexOf (name), to); for (auto& [k, v] : o) if (v == name) v = to; }
+            sp->group = to;
+            sp->saveSettings();
+            sp->buildEntries();
+            sp->refilter();
+        };
+        if (r == 2) { change ({}); return; }
+        auto* aw = new AlertWindow ("Categoria", "Nuovo nome:", MessageBoxIconType::NoIcon, sp.getComponent());
+        aw->addTextEditor ("n", name);
+        aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([sp, aw, change] (int res) {
+            const auto n = aw->getTextEditorContents ("n").trim();
+            if (res == 1 && n.isNotEmpty() && sp != nullptr && ! sp->categories().contains (n, true)) change (n);
+        }), true);
+    });
 }
 
 void PluginChooser::buildEntries()
@@ -125,7 +206,7 @@ void PluginChooser::refilter()
     if (view == 3 || view == 4)
     {
         StringArray items;
-        if (view == 3) for (auto* c : catNames) items.add (c);
+        if (view == 3) items = categories();
         else
         {
             for (auto& e : all) if (! hidden.contains (e.key)) items.addIfNotAlreadyThere (e.desc.manufacturerName.isEmpty() ? "(sconosciuto)" : e.desc.manufacturerName);
@@ -202,14 +283,18 @@ void PluginChooser::entryMenu (int row)
     auto e = shown[(size_t) row];
     PopupMenu m, cats;
     m.addSectionHeader (e.desc.name);
-    for (int i = 0; i < 8; ++i) cats.addItem (100 + i, catNames[i], true, e.category == catNames[i]);
+    const auto names = categories();
+    for (int i = 0; i < names.size(); ++i) cats.addItem (100 + i, names[i], true, e.category == names[i]);
+    cats.addSeparator();
+    cats.addItem (3, "Nuova categoria...");
     m.addSubMenu ("Sposta in categoria", cats);
     m.addItem (1, favorites.contains (e.key) ? "Togli dai preferiti" : "Aggiungi ai preferiti");
     m.addItem (2, hidden.contains (e.key) ? "Mostra di nuovo" : "Nascondi questo plugin");
-    m.showMenuAsync (PopupMenu::Options(), [this, e] (int r) {
+    m.showMenuAsync (PopupMenu::Options(), [this, e, names] (int r) {
+        if (r == 3) { newCategory (e.key); return; }
         if (r == 1) { if (favorites.contains (e.key)) favorites.removeString (e.key); else favorites.add (e.key); }
         else if (r == 2) { if (hidden.contains (e.key)) hidden.removeString (e.key); else hidden.add (e.key); }
-        else if (r >= 100) catOverride[e.key] = catNames[r - 100];
+        else if (r >= 100) catOverride[e.key] = names[r - 100];
         else return;
         saveSettings();
         buildEntries();
@@ -222,6 +307,7 @@ void PluginChooser::saveSettings()
     auto& st = engine.settings();
     st.setValue ("plugin_preferiti", favorites.joinIntoString ("\n"));
     st.setValue ("plugin_nascosti", hidden.joinIntoString ("\n"));
+    st.setValue ("plugin_categorie_mie", myCats.joinIntoString ("\n"));
     auto* o = new DynamicObject();
     for (auto& [k, v] : catOverride) o->setProperty (k, v);
     st.setValue ("plugin_categorie", JSON::toString (var (o), true));
@@ -244,6 +330,12 @@ void PluginChooser::resized()
     hint.setBounds (r.removeFromBottom (22));
     const bool side = view == 3 || view == 4;
     groups.setVisible (side);
-    if (side) groups.setBounds (r.removeFromLeft (200).reduced (0, 2));
+    bNewCat.setVisible (view == 3);
+    if (side)
+    {
+        auto g = r.removeFromLeft (210);
+        if (view == 3) bNewCat.setBounds (g.removeFromBottom (36).reduced (0, 3));
+        groups.setBounds (g.reduced (0, 2));
+    }
     list.setBounds (r.reduced (side ? 6 : 0, 2));
 }

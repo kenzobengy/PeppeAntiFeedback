@@ -39,6 +39,10 @@ public:
     void remoteFlushUi();
     void setRemoteStatus (bool on, int clients);
     void showStress();
+    bool stressRunning() const { return stress != nullptr && stress->isRunning(); }
+    std::function<void (int)> onTheme;                    // cambio di tema: la finestra si ricostruisce, l'audio no
+    void takeStateFrom (ProjectView& old);                // zoom, posizione e "annulla" passano alla vista nuova
+    bool keepSoundcheck = false;
     void fixRate();
     void applyGraphicsSpeed();
     void mouseUp (const juce::MouseEvent&) override;
@@ -83,6 +87,9 @@ public:
     void splitAtPlayhead();
     void deleteSelectedClips();
     void clipsEdited();
+    void loopOnClips();                                   // loop sulle clip selezionate
+    void selectInRubber (juce::Rectangle<int> r);
+    void setTracksColour (int track, bool wholePage, int colour);
     void setRubberBand (juce::Rectangle<int> r);
     // griglia: aggancia il punto se "Blocca griglia" e acceso (Alt tenuto premuto = libero)
     juce::int64 snapped (juce::int64 sample, const juce::ModifierKeys& mods) const;

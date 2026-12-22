@@ -2,8 +2,11 @@
 #include <juce_core/juce_core.h>
 #include <vector>
 
-// Crea un progetto Ableton Live (.als, formato Live 10) con una traccia audio per ogni file esportato.
+// Crea un progetto Ableton Live 12 (.als) con una traccia audio per ogni file esportato, partendo dalla struttura
+// di un progetto vero (Resources/ableton12.xml, senza dati personali).
 // I file WAV devono stare nella stessa cartella del .als.
+// Sicurezza: nessuna traccia armata e nessun ingresso audio, altrimenti aprendo il progetto il microfono
+// potrebbe finire nelle casse. Se il controllo finale trova qualcosa di acceso il file non si scrive.
 struct AlsWriter
 {
     struct Note { double timeBeats, durBeats; int key, velocity; };
@@ -17,5 +20,7 @@ struct AlsWriter
     };
 
     static bool write (const juce::File& als, const std::vector<TrackInfo>& tracks, double sampleRate,
-                       double bpm, int sigNum, int sigDen);
+                       double bpm, int sigNum, int sigDen, juce::String& error);
+    // true se nessuna traccia puo far entrare un ingresso
+    static bool isSafe (const juce::XmlElement& ableton);
 };

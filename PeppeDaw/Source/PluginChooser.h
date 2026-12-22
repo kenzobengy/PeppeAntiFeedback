@@ -35,10 +35,14 @@ private:
     void entryMenu (int row);
     juce::String categoryOf (const juce::PluginDescription& d) const;
     void saveSettings();
+    static bool isAmp (const juce::PluginDescription& d);
+    juce::StringArray categories() const;                  // quelle fisse piu quelle create da te
+    void newCategory (const juce::String& forKey);
+    void groupMenu (const juce::String& name);
 
     AudioEngine& engine;
     std::vector<Entry> all, shown;
-    juce::StringArray favorites, recents, hidden;
+    juce::StringArray favorites, recents, hidden, myCats;
     std::map<juce::String, juce::String> catOverride;
     int view = 2;            // 0 preferiti, 1 ultimi, 2 tutti, 3 categorie, 4 produttori, 5 nascosti
     juce::String group;      // categoria o produttore scelto
@@ -59,8 +63,14 @@ private:
             g.setFont (juce::FontOptions (15.0f));
             g.drawText (items[row], 10, 0, w - 14, h, juce::Justification::centredLeft, true);
         }
-        void listBoxItemClicked (int row, const juce::MouseEvent&) override { owner.group = items[row]; owner.refilter(); }
+        void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+        {
+            const auto name = items[row];
+            owner.group = name;
+            owner.refilter();
+            if (owner.view == 3 && (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 600)) owner.groupMenu (name);
+        }
     } groupModel { *this };
-    juce::TextButton bInsert { "Inserisci" }, bScan { "Cerca plugin installati..." }, bCancel { "Annulla" };
+    juce::TextButton bInsert { "Inserisci" }, bScan { "Cerca plugin installati..." }, bCancel { "Annulla" }, bNewCat { "+ Nuova categoria" };
     juce::Label hint;
 };

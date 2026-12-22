@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Style.h"
 #include "AudioEngine.h"
+#include "TrackLook.h"
 
 // Funzioni che il mixer chiede alla vista del progetto
 struct MixerHost
@@ -110,6 +111,13 @@ private:
     class OutputStrip;
     void timerCallback() override;
     void buildPageTabs();
+    void pagesMenu();
+    void renamePage (int page);
+    void deletePage (int page);
+    void makeBridgePages();
+    void moveTracksDialog();
+    bool hasPages() const { return project.mode == Mode::Rehearsal || project.mode == Mode::Bridge; }
+    void updatePageClips();
     std::vector<int> visibleTracks() const;
 
     juce::Viewport viewport;
@@ -123,6 +131,8 @@ private:
     std::unique_ptr<MatrixView> matrixView;
     // Rehearsal Room: pagine e viste
     juce::OwnedArray<juce::TextButton> pageTabs;
+    std::vector<int> tabPages;             // pagina di ogni linguetta (-1 = Tutte)
+    std::vector<bool> tabClips;            // una traccia di quella pagina e in clip
     juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" },
                      bAddOut { "+ Uscita" }, bAddFx { "+ Effetto" };
 };

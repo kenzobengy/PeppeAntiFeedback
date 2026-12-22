@@ -31,6 +31,9 @@ String ProjectView::remoteState()
         x->setProperty ("n", t.name);
         x->setProperty ("k", t.fx ? "f" : t.midi ? "m" : "a");
         x->setProperty ("v", rnd (t.volumeDb));
+        x->setProperty ("co", t.fx ? 0 : t.colour);
+        x->setProperty ("ic", look::iconFor (t));
+        x->setProperty ("pg", t.page);
         x->setProperty ("ret", rnd (t.returnDb));
         x->setProperty ("lock", t.returnLock);
         x->setProperty ("m", t.mute);
@@ -80,6 +83,15 @@ String ProjectView::remoteState()
         tr.add (var (x));
     }
     o->setProperty ("tr", tr);
+    // pagine del mixer: si sfogliano dal telecomando senza cambiare quelle sul computer
+    Array<var> pages;
+    if (project.mode != Mode::Studio)
+    {
+        int n = project.pages.size();
+        if (project.mode == Mode::Rehearsal) for (auto& t : project.tracks) n = jmax (n, t.page + 1);
+        if (project.mode == Mode::Bridge ? n > 0 : n > 1) for (int i = 0; i < n; ++i) pages.add (project.pageName (i));
+    }
+    o->setProperty ("pg", pages);
     Array<var> out;
     if (project.mode == Mode::Rehearsal)
         for (auto& od : project.outputs)

@@ -348,7 +348,7 @@ void StressPanel::sync()
     status.setText (clock (s.seconds) + (test.plannedSeconds > 0 ? " di " + clock (test.plannedSeconds) : String()) + "     CPU media " + pc (s.avg) + "     punte " + pc (s.typicalPeak)
                     + "     audio saltato " + String (s.lost) + (s.late > 0 ? "     ritardi " + String (s.late) : String()), dontSendNotification);
     const auto v = StressTest::judge (s);
-    static const Colour c[] = { col::green, col::orange, col::red, col::dim };
+    const Colour c[] = { col::green, col::orange, col::red, col::dim };
     verdict.setText (run ? (s.lost > 0 || s.late > 0 || s.stops > 0 ? "In corso: problemi trovati" : "In corso: finora nessun salto") : v.title, dontSendNotification);
     verdict.setColour (Label::textColourId, run ? (s.lost > 0 || s.late > 0 || s.stops > 0 ? col::orange : col::green) : c[v.level]);
     reasons.setText (run ? String() : v.reasons.joinIntoString ("\n"), dontSendNotification);

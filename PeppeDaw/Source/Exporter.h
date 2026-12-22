@@ -77,7 +77,7 @@ private:
     juce::int64 selS, selE;
     juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
     juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox;
-    juce::ToggleButton tStems { "Tracce separate (WAV allineati)" }, tAls { "Progetto Ableton (.als, da Live 10)" },
+    juce::ToggleButton tStems { "Tracce separate (WAV allineati)" }, tAls { "Progetto Ableton (.als, per Live 12)" },
                        tMix { "Mix completo in un file" }, tZip { "Crea anche un file ZIP della cartella" };
     void updateFolderText();
     bool hasFx = false;

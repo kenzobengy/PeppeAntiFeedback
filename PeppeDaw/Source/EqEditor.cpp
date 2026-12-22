@@ -226,7 +226,7 @@ void EqEditor::paint (Graphics& g)
     for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
     {
         const float x = xForFreq (f);
-        g.setColour (Colours::white.withAlpha (0.08f));
+        g.setColour (col::line (0.08f));
         g.drawVerticalLine ((int) x, (float) graph.getY(), (float) graph.getBottom());
         g.setColour (col::dim);
         g.drawText (f >= 1000.0f ? String ((int) (f / 1000)) + "k" : String ((int) f), (int) x - 20, graph.getBottom() - 14, 40, 14, Justification::centred);
@@ -234,7 +234,7 @@ void EqEditor::paint (Graphics& g)
     for (float db : { -18.0f, -12.0f, -6.0f, 0.0f, 6.0f, 12.0f, 18.0f })
     {
         const float y = yForDb (db);
-        g.setColour (Colours::white.withAlpha (db == 0.0f ? 0.2f : 0.07f));
+        g.setColour (col::line (db == 0.0f ? 0.2f : 0.07f));
         g.drawHorizontalLine ((int) y, (float) graph.getX(), (float) graph.getRight());
         g.setColour (col::dim);
         g.drawText (String ((int) db), graph.getX() + 2, (int) y - 7, 30, 14, Justification::centredLeft);
