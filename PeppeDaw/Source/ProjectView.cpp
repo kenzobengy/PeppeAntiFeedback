@@ -2573,7 +2573,7 @@ struct MidiPanel : public Component, private Timer
     explicit MidiPanel (AudioEngine& e) : engine (e)
     {
         again.setButtonText (TR ("Ricollega tutto"));
-        again.onClick = [this] { engine.refreshMidiDevices (true); if (engine.onMidiDevicesChanged) engine.onMidiDevicesChanged(); };
+        again.onClick = [this] { engine.reopenMidi(); };
         addAndMakeVisible (again);
         setSize (620, 340);
         startTimerHz (10);
@@ -3230,7 +3230,7 @@ bool ProjectView::keyPressed (const KeyPress& k)
 
 void ProjectView::timerCallback()
 {
-    if (const auto now = Time::getMillisecondCounter(); now - lastMidiTry > 3000) { lastMidiTry = now; engine.retryBusyMidi(); }
+    engine.midiTick();
     const auto pos = engine.getPosition();
     timeLabel.setText (positionText (pos) + (project.showBars ? "   " + fmtTime (pos / project.sampleRate).dropLastCharacters (4) : String()),
                        dontSendNotification);

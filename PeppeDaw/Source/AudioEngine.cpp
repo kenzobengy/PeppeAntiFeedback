@@ -5,6 +5,8 @@
 #include <map>
 
 using namespace juce;
+std::uint64_t midiHardwareStamp();
+
 
 static PropertiesFile::Options propOptions()
 {
@@ -107,7 +109,8 @@ AudioEngine::AudioEngine()
     deviceManager.initialise (256, 256, saved.get(), true);
     deviceManager.addAudioCallback (this);
     refreshMidiDevices();
-    midiWatch = MidiDeviceListConnection::make ([this] { refreshMidiDevices(); if (onMidiDevicesChanged) onMidiDevicesChanged(); });
+    midiWatch = MidiDeviceListConnection::make ([this] { if (midiTries == 0 && ! isRecording()) reopenMidi(); });
+    midiStamp = midiHardwareStamp();
 }
 
 AudioEngine::~AudioEngine()
@@ -512,7 +515,7 @@ void AudioEngine::closeMidi (std::vector<std::unique_ptr<MidiIn>>& gone)
     gone.clear();
 }
 
-void AudioEngine::refreshMidiDevices (bool reopenAll)
+void AudioEngine::refreshMidiDevices()
 {
     const auto avail = MidiInput::getAvailableDevices();
     std::vector<std::unique_ptr<MidiIn>> gone;
@@ -522,7 +525,7 @@ void AudioEngine::refreshMidiDevices (bool reopenAll)
         {
             bool still = false;
             for (auto& a : avail) if (a.identifier == midiIns[(size_t) i]->info.identifier) still = true;
-            if (still && ! reopenAll) continue;
+            if (still) continue;
             gone.push_back (std::move (midiIns[(size_t) i]));
             midiIns.erase (midiIns.begin() + i);
         }
@@ -555,13 +558,47 @@ void AudioEngine::refreshMidiDevices (bool reopenAll)
     updateTrackFlags();
 }
 
-// una tastiera occupata si puo liberare quando l'altro programma si chiude: si riprova da soli
-void AudioEngine::retryBusyMidi()
+// Come riavviare il programma, ma solo per il MIDI. La riapertura aspetta: il sistema chiude davvero le porte
+// solo un attimo dopo, e riaprendo subito si riprenderebbe il collegamento vecchio, ormai muto.
+void AudioEngine::reopenMidi()
 {
-    if (midiBusy.isEmpty() || isRecording()) return;
-    const int before = midiBusy.size();
-    refreshMidiDevices();
-    if (midiBusy.size() != before && onMidiDevicesChanged) onMidiDevicesChanged();
+    std::vector<std::unique_ptr<MidiIn>> gone;
+    { const ScopedLock ml (midiLock); std::swap (gone, midiIns); }
+    closeMidi (gone);
+    for (auto& c : chains) c->allNotesOff = true;            // le note tenute non devono restare appese
+    midiReopenAt = Time::getMillisecondCounter() + 600;
+    midiTries = 4;                                           // certe periferiche sono pronte dopo qualche secondo
+    Diag::log ("MIDI: periferiche cambiate, ricollego tutto");
+}
+
+void AudioEngine::midiTick()
+{
+    const auto now = Time::getMillisecondCounter();
+    if (midiTries > 0)
+    {
+        if ((int) (now - midiReopenAt) < 0) return;
+        --midiTries;
+        midiReopenAt = now + 1500;
+        const int had = midiInInfo.size(), hadBusy = midiBusy.size();
+        refreshMidiDevices();
+        if (onMidiDevicesChanged && (midiTries == 3 || had != midiInInfo.size() || hadBusy != midiBusy.size())) onMidiDevicesChanged();
+        return;
+    }
+    if (isRecording()) return;                               // mai interrompere una registrazione
+    if (now - midiCheckAt > 1200)
+    {
+        midiCheckAt = now;
+        const auto stamp = midiHardwareStamp();
+        if (stamp != midiStamp) { midiStamp = stamp; reopenMidi(); return; }
+    }
+    // una tastiera occupata si puo liberare quando l'altro programma si chiude: si riprova da soli
+    if (! midiBusy.isEmpty() && now - midiBusyAt > 3000)
+    {
+        midiBusyAt = now;
+        const int before = midiBusy.size();
+        refreshMidiDevices();
+        if (midiBusy.size() != before && onMidiDevicesChanged) onMidiDevicesChanged();
+    }
 }
 
 std::vector<AudioEngine::MidiInfo> AudioEngine::getMidiReport()

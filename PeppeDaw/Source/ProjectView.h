@@ -228,7 +228,6 @@ private:
    #endif
     std::unique_ptr<juce::DialogWindow> stressWindow;
     std::unique_ptr<juce::DialogWindow> midiMonitor;
-    juce::uint32 lastMidiTry = 0;
     juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };
 

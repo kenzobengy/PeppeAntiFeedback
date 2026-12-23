@@ -57,7 +57,7 @@ file(GLOB SHINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/shine/*.c")
 target_sources(${APP} PRIVATE
     Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp Source/TrackLook.cpp
-    Source/Exporter.cpp Source/AlsWriter.cpp Source/Templates.cpp Source/EqEditor.cpp
+    Source/Exporter.cpp Source/AlsWriter.cpp Source/MidiWatch.cpp Source/Templates.cpp Source/EqEditor.cpp
     Source/ProjectFiles.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
     Source/SystemProbe.cpp Source/MidiEditor.cpp Source/Lang.cpp
     ${SHINE_SOURCES})
