@@ -245,7 +245,8 @@ public:
         for (auto& p : files) if (File::isAbsolutePath (p) && (isProject (File (p)) || File (p).isDirectory())) return true;
         return false;
     }
-    void fileDragEnter (const StringArray&, int, int) override { dropHint.setBounds (getLocalBounds()); dropHint.setVisible (true); dropHint.toFront (false); }
+    void fileDragEnter (const StringArray&, int, int) override { dropHint.show (getLocalBounds()); }
+    void fileDragMove (const StringArray&, int, int) override { dropHint.show (getLocalBounds()); }
     void fileDragExit (const StringArray&) override { dropHint.setVisible (false); }
     void filesDropped (const StringArray& files, int, int) override
     {
@@ -296,9 +297,20 @@ public:
         if (f != File()) openAsking (f);
     }
 
-    struct DropHint : public Component
+    // si spegne da solo se il trascinamento finisce senza avvisare (col tocco, o con un avviso aperto davanti)
+    struct DropHint : public Component, private Timer
     {
         DropHint() { setInterceptsMouseClicks (false, false); }
+        void show (Rectangle<int> area)
+        {
+            startTimer (1500);
+            if (isVisible()) return;
+            setBounds (area);
+            setVisible (true);
+            toFront (false);
+        }
+        void visibilityChanged() override { if (! isVisible()) stopTimer(); }
+        void timerCallback() override { setVisible (false); }
         void paint (Graphics& g) override
         {
             g.fillAll (col::bg.withAlpha (0.8f));
@@ -448,7 +460,7 @@ public:
         aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, then] (int r) {
             if (r == 2) { project->dirty = false; then(); return; }
-            if (r == 1 && view != nullptr) view->saveCommand ([this, then] (File) { if (project) project->dirty = false; then(); });
+            if (r == 1 && view != nullptr) view->saveCommand ([this, then] (File f) { if (f != File()) rememberRecent (f); if (project) project->dirty = false; then(); });
         }), true);
     }
 
@@ -597,6 +609,13 @@ public:
     }
 
 private:
+    void rememberRecent (const File& f)
+    {
+        recent.addFile (f);
+        engine.settings().setValue ("recenti", recent.toString());
+        engine.settings().saveIfNeeded();
+    }
+
     // il Peppe AntiFeedback integrato in Peppe Daw ora e un plugin da installare a parte
     void convertOldBuiltin (Project& p)
     {
@@ -625,8 +644,7 @@ private:
        #if PALCO_STUDIO_FREE
         MidiEditor::removeUnusedFiles (*project);
        #endif
-        if (! project->untitled) recent.addFile (project->projectFile());
-        engine.settings().setValue ("recenti", recent.toString());
+        if (! project->untitled) rememberRecent (project->projectFile());
         engine.settings().saveIfNeeded();
         createView();
         if (view) view->checkPluginsAfterOpen();

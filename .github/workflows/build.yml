@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths-ignore:
       - 'PeppeDaw/**'
+      - 'PeppeAmp/**'
       - '.github/workflows/**'
   workflow_dispatch:
     inputs:

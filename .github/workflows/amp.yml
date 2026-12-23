@@ -1,0 +1,130 @@
+name: Peppe Amp
+
+on:
+  push:
+    branches: [ main, amp-prova ]
+    paths:
+      - 'PeppeAmp/VERSION'
+      - '.github/workflows/amp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  NAM_COMMIT: 98e6836298529c130241c3a54fc990a2c841f3ec
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-latest, windows-latest, ubuntu-22.04 ]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < PeppeAmp/VERSION)" >> $GITHUB_ENV
+      - name: Scarica JUCE e il motore NAM
+        run: |
+          git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+          git clone https://github.com/sdatkinson/NeuralAmpModelerCore.git NeuralAmpModelerCore
+          cd NeuralAmpModelerCore
+          git checkout -q $NAM_COMMIT
+          for i in 1 2 3; do git submodule update --init Dependencies/eigen && break; sleep 20; done
+          test -f Dependencies/eigen/Eigen/Dense
+      - name: ASIO SDK
+        if: runner.os == 'Windows'
+        run: |
+          /c/msys64/usr/bin/bash -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-asiosdk"
+          test -f /c/msys64/ucrt64/include/asiosdk/common/iasiodrv.h
+          echo "EXTRA=-T ClangCL -A x64 -DASIO_SDK_DIR=C:/msys64/ucrt64/include/asiosdk" >> $GITHUB_ENV
+      - name: Librerie Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake g++ zip libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev python3-pil xvfb
+      - name: Compila
+        run: |
+          cmake -S PeppeAmp -B build -DCMAKE_BUILD_TYPE=Release -DPAMP_TEST=ON $EXTRA
+          cmake --build build --config Release --parallel 4
+      - name: Prove del suono
+        run: |
+          M=NeuralAmpModelerCore/example_models
+          T=$(find build/pamptest_artefacts -type f \( -name pamptest -o -name pamptest.exe \) | head -1)
+          RUN=""; [ "$RUNNER_OS" == "Linux" ] && RUN="xvfb-run -a"
+          $RUN "$T" "$PWD/$M/A2.nam" "$PWD/$M/wavenet_a1_standard.nam" "$PWD/tmpprove"
+      - name: Confronto col compilatore Microsoft
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/amp-prova'
+        continue-on-error: true
+        run: |
+          cmake -S PeppeAmp -B bm -A x64 -DPAMP_TEST=ON > /dev/null
+          cmake --build bm --config Release --parallel 4 --target pamptest > /dev/null
+          M=NeuralAmpModelerCore/example_models
+          "$(find bm/pamptest_artefacts -name pamptest.exe | head -1)" "$PWD/$M/A2.nam" "$PWD/$M/wavenet_a1_standard.nam" "$PWD/tmpprove" | grep -E "peso|ERRORE|errori"
+      - name: Impacchetta (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          OUT=build/PeppeAmp_artefacts/Release
+          ROOT=pkgroot
+          mkdir -p "$ROOT/Library/Audio/Plug-Ins/VST3" "$ROOT/Library/Audio/Plug-Ins/Components" "$ROOT/Applications"
+          cp -R "$OUT/VST3/PeppeAmp.vst3" "$ROOT/Library/Audio/Plug-Ins/VST3/"
+          cp -R "$OUT/AU/PeppeAmp.component" "$ROOT/Library/Audio/Plug-Ins/Components/"
+          cp -R "$OUT/Standalone/PeppeAmp.app" "$ROOT/Applications/"
+          for b in "$ROOT/Library/Audio/Plug-Ins/VST3/PeppeAmp.vst3" "$ROOT/Library/Audio/Plug-Ins/Components/PeppeAmp.component" "$ROOT/Applications/PeppeAmp.app"; do
+            codesign --force --deep -s - "$b"
+            lipo -info "$b"/Contents/MacOS/PeppeAmp
+          done
+          # controllo ufficiale Apple dell'Audio Unit
+          mkdir -p ~/Library/Audio/Plug-Ins/Components && cp -R "$OUT/AU/PeppeAmp.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aufx Pam1 Pepp | tail -5 || true
+          pkgbuild --analyze --root "$ROOT" comp.plist
+          i=0
+          while plutil -extract $i xml1 -o /dev/null comp.plist 2>/dev/null; do plutil -replace $i.BundleIsRelocatable -bool NO comp.plist; i=$((i+1)); done
+          pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.peppeamp --version "$VER" --install-location / component.pkg
+          productbuild --package component.pkg PeppeAmp_V${VER}_Mac.pkg
+      - name: Impacchetta (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          OUT=build/PeppeAmp_artefacts/Release
+          mkdir -p PeppeAmp/pkg
+          cp -R "$OUT/VST3/PeppeAmp.vst3" PeppeAmp/pkg/
+          cp "$OUT/Standalone/PeppeAmp.exe" PeppeAmp/pkg/
+          choco install innosetup -y --no-progress > /dev/null || true
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" "//DArch=x64" PeppeAmp/installer.iss
+          mv PeppeAmp/PeppeAmp_V*_Setup.exe .
+      - name: Impacchetta (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          PeppeAmp/tools/pacchetti_linux.sh build/PeppeAmp_artefacts/Release "$VER" .
+          sudo apt-get install -y -q ./PeppeAmp_V*.deb
+          ldd /usr/bin/peppeamp | grep "not found" && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amp-${{ matrix.os }}
+          path: PeppeAmp_V*_*
+          retention-days: 1
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < PeppeAmp/VERSION)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: PeppeAmp-V${{ env.VER }}
+          name: Peppe Amp V${{ env.VER }}
+          make_latest: false
+          files: dist/*
