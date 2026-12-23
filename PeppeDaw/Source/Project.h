@@ -91,6 +91,7 @@ struct OutputDef
     bool stereo = true;          // true = coppia first, first+1
     float volDb = 0.0f;
     juce::String name;           // nome dato dall'utente (es. "Cuffia batteria"), vuoto = "Out 1-2"
+    bool locked = false;         // fader bloccato: non si sposta per sbaglio mentre si suona
 };
 
 // mandata da una traccia a un effetto condiviso

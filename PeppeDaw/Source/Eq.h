@@ -201,6 +201,8 @@ public:
         hasPending = true;
     }
 
+    void reset() { for (auto& s : st) s = {}; }      // solo dal thread audio
+
     void process (float* l, float* r, int n)
     {
         {

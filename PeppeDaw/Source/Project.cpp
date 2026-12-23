@@ -268,6 +268,7 @@ bool Project::saveTo (const File& target, bool backup) const
         oo->setProperty ("stereo", od.stereo);
         oo->setProperty ("volume_db", od.volDb);
         oo->setProperty ("nome", od.name);
+        oo->setProperty ("bloccata", od.locked);
         outs.add (var (oo));
     }
     o->setProperty ("uscite", outs);
@@ -380,7 +381,7 @@ bool Project::load (const File& f, Project& out)
     if (auto* outs = v.getProperty ("uscite", {}).getArray())
         for (auto& od : *outs)
             p.outputs.push_back ({ jmax (0, (int) od.getProperty ("primo", 0)), (bool) od.getProperty ("stereo", true),
-                                   jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)), od.getProperty ("nome", "").toString() });
+                                   jlimit (-60.0f, 12.0f, (float) od.getProperty ("volume_db", 0.0)), od.getProperty ("nome", "").toString(), (bool) od.getProperty ("bloccata", false) });
     p.nextFxId = jmax (1, (int) v.getProperty ("prossimo_effetto", 1));
     p.liveSnapshot = v.getProperty ("plugin_live", "").toString();
     p.currentPage = jmax (0, (int) v.getProperty ("pagina_attiva", 0));

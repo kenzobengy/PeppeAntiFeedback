@@ -9,6 +9,7 @@ struct ExportOptions
     juce::int64 start = 0, end = 0;
     juce::File folder;
     bool stems = true, als = true, mix = true;
+    bool live10 = false;        // progetto per Ableton 10 e successivi
     bool mixMono = false;
     bool mp3 = false;
     int mp3Kbps = 320;
@@ -77,8 +78,8 @@ private:
     Project& project;
     juce::int64 selS, selE;
     juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
-    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox;
-    juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als, per Live 12)") },
+    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox, liveBox;
+    juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als)") },
                        tMix { TR ("Mix completo in un file") }, tZip { TR ("Crea anche un file ZIP della cartella") };
     void updateFolderText();
     bool hasFx = false;

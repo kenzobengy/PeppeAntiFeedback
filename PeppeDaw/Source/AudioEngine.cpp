@@ -573,6 +573,20 @@ void AudioEngine::reopenMidi()
 
 void AudioEngine::midiTick()
 {
+    // plugin che danno numeri impossibili: resta scritto nel registro (una volta ogni tanto)
+    if (project != nullptr && ++badTick >= 100)
+    {
+        badTick = 0;
+        for (size_t i = 0; i < rt.size() && i < project->tracks.size(); ++i)
+        {
+            int b = rt[i]->badAudio.exchange (0);
+            String who = b > 0 ? "EQ " : "";
+            if (auto& c = rt[i]->chain; c != nullptr)
+                for (size_t s = 0; s < 4; ++s)
+                    if (const int k = c->bad[s].exchange (0); k > 0) { b += k; who << project->tracks[i].plugins[s].activeName() << " "; }
+            if (b > 0) Diag::log ("Suono non valido azzerato: traccia " + project->tracks[i].name + ", " + who + "(" + String (b) + " blocchi)");
+        }
+    }
     const auto now = Time::getMillisecondCounter();
     if (midiTries > 0)
     {
@@ -770,6 +784,14 @@ float AudioEngine::getInputLevel (int track) const
     return track >= 0 && track < (int) rt.size() ? rt[(size_t) track]->level.load() : 0.0f;
 }
 
+int AudioEngine::getSignalState (int track) const
+{
+    if (track < 0 || track >= (int) rt.size()) return 1;
+    auto& t = *rt[(size_t) track];
+    if (t.quietSec.load() < 2.0f && (t.hadSignal.load() || recording.load())) return t.hadSignal.load() ? 2 : 1;
+    return t.hadSignal.load() ? 1 : 0;
+}
+
 float AudioEngine::getOutputLevel (int track) const
 {
     // niente blocco: l'elenco cambia solo su questo stesso thread, e bloccare farebbe saltare l'audio
@@ -904,6 +926,7 @@ bool AudioEngine::record()
 void AudioEngine::startRecordingNow()
 {
     recordStart = position.load();
+    for (auto& t : rt) { t->hadSignal = false; t->quietSec = 0.0f; }     // la spia riparte: conta quello che si registra ora
     recording = true;
     playing = true;
 }
@@ -1121,6 +1144,20 @@ void AudioEngine::renderClip (ClipRt& c, int64 pos, int n, float* l, float* r)
     FloatVectorOperations::add (r + off, cr, len);
 }
 
+// numeri impossibili (NaN, infinito o oltre 120 dB): un plugin che sbaglia non deve ammutolire tutta l'uscita
+static bool isBad (const float* x, int n)
+{
+    uint32 worst = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        uint32 b;
+        std::memcpy (&b, x + i, 4);
+        b &= 0x7fffffffu;
+        worst = b > worst ? b : worst;
+    }
+    return worst >= 0x49742400u;      // 1000000.0f
+}
+
 // catena: INGRESSO -> (EQ) -> 1 -> 2 -> 3 -> 4 -> USCITA, l'EQ puo stare in qualsiasi punto
 void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
 {
@@ -1135,7 +1172,11 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
     float* r = trackBuf.getWritePointer (1);
     for (int s = 0; s <= 4; ++s)
     {
-        if (eqPos == s) ch.eq.process (l, r, n);
+        if (eqPos == s)
+        {
+            ch.eq.process (l, r, n);
+            if (isBad (l, n) || isBad (r, n)) { FloatVectorOperations::clear (l, n); FloatVectorOperations::clear (r, n); ch.eq.reset(); ++tr.badAudio; }
+        }
         if (s == 4) break;
         auto* p = ch.slot[(size_t) s].get();
         if (p == nullptr) continue;
@@ -1167,6 +1208,17 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
             if (! p->isSuspended()) p->processBlock (view, midi);
             if (timed) ch.ticks[(size_t) s] += Time::getHighResolutionTicks() - t0;
             Diag::audioSpot() = nullptr;
+        }
+        if (isBad (pluginBuf.getReadPointer (0), n) || (chs > 1 && isBad (pluginBuf.getReadPointer (1), n)))
+        {
+            // silenzio per questo blocco e il plugin riparte da zero (al piu dieci volte al secondo)
+            pluginBuf.clear (0, n);
+            const int every = jmax (1, (int) (curRate * 0.1 / n));
+            if (ch.bad[(size_t) s]++ % every == 0)
+            {
+                const ScopedLock pl (p->getCallbackLock());
+                p->reset();
+            }
         }
         FloatVectorOperations::copy (l, pluginBuf.getReadPointer (0), n);
         FloatVectorOperations::copy (r, pluginBuf.getReadPointer (chs > 1 ? 1 : 0), n);
@@ -1272,6 +1324,11 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
             if (pvLeft <= 0) { trackMidi.addEvent (MidiMessage::noteOff (pvCh, pvNote), n - 1); pvTrack = -1; }
         }
         tr.level = jmax (peak, tr.level.load() * 0.85f);
+        if (! offline)
+        {
+            if (peak > 0.002f) { tr.hadSignal = true; tr.quietSec = 0.0f; }      // -54 dB: sopra il fruscio di un ingresso vuoto
+            else tr.quietSec = tr.quietSec.load() + (float) (n / jmax (1.0, curRate));
+        }
 
         // registrazione pulita (prima dei plugin)
         if (rec && srcL != nullptr && tr.writer != nullptr && ! (bridge && project->recMode == 1))
@@ -1496,6 +1553,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         // volume di ogni uscita e master della sala
         for (int c = 0; c < jmin (numOut, maxOutChannels); ++c)
         {
+            if (out[c] != nullptr && isBad (out[c], n)) FloatVectorOperations::clear (out[c], n);
             const float g1 = chanMode[(size_t) c] == 0 ? 0.0f : outGain[(size_t) c] * rehMaster;
             const float g0 = lastOutGain[(size_t) c];
             lastOutGain[(size_t) c] = g1;
@@ -1657,6 +1715,9 @@ void AudioEngine::processDevice (const float* const* in, int numIn, float* const
         }
         done += len;
     }
+
+    // ultima protezione, su ogni uscita e in ogni modalita
+    for (int c = 0; c < numOut; ++c) if (out[c] != nullptr && isBad (out[c], n)) FloatVectorOperations::clear (out[c], n);
 
     if (fake)
         for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) FloatVectorOperations::clear (out[c], n);

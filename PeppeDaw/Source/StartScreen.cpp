@@ -40,7 +40,7 @@ StartScreen::StartScreen()
     bNew.onClick = [this] { showNewPanel (true); };
     bOpen.onClick = [this] {
         chooser = std::make_unique<FileChooser> (TR ("Apri progetto"),
-                    parentFolder, "*.pdaw");
+                    parentFolder, "*.pdaw;*.zip");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
             if (f.existsAsFile() && onOpen) onOpen (f);

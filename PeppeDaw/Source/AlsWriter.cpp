@@ -58,15 +58,16 @@ bool AlsWriter::isSafe (const XmlElement& e)
     return true;
 }
 
-bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, double rate, double bpm, int sigNum, int sigDen, String& error)
+bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, double rate, double bpm, int sigNum, int sigDen, String& error, bool live10)
 {
     error = TR ("Impossibile scrivere il progetto Ableton.");
-    auto doc = parseXML (String::fromUTF8 (BinaryData::ableton12_xml, BinaryData::ableton12_xmlSize));
+    auto doc = parseXML (live10 ? String::fromUTF8 (BinaryData::ableton10_xml, BinaryData::ableton10_xmlSize)
+                                : String::fromUTF8 (BinaryData::ableton12_xml, BinaryData::ableton12_xmlSize));
     auto* set = doc != nullptr ? doc->getChildByName ("LiveSet") : nullptr;
     auto* list = set != nullptr ? set->getChildByName ("Tracks") : nullptr;
     if (list == nullptr) return false;
     const auto audioModel = std::make_unique<XmlElement> (*list->getChildByName ("AudioTrack"));
-    const auto midiModel = std::make_unique<XmlElement> (*list->getChildByName ("MidiTrack"));
+    const auto midiModel = live10 ? nullptr : std::make_unique<XmlElement> (*list->getChildByName ("MidiTrack"));
     list->deleteAllChildElements();
 
     Setter s;
@@ -74,6 +75,7 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
     const auto wav = als.getParentDirectory();
     for (auto& tr : tracks)
     {
+        if (live10 && tr.midi) continue;
         auto* t = new XmlElement (tr.midi ? *midiModel : *audioModel);
         list->addChildElement (t);
         t->setAttribute ("Id", id++);
@@ -94,9 +96,31 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
         if (! tr.midi)
         {
             const auto f = wav.getChildFile (tr.file);
-            s.set (*c, "SampleRef/FileRef/RelativePath", tr.file);
-            s.set (*c, "SampleRef/FileRef/Path", f.getFullPathName().replaceCharacter ('\\', '/'));
-            s.set (*c, "SampleRef/FileRef/OriginalFileSize", String (f.getSize()));
+            if (live10)
+            {
+                // il file sta accanto al .als: nessuna cartella nel percorso relativo
+                s.set (*c, "SampleRef/FileRef/Name", tr.file);
+                s.set (*c, "SampleRef/FileRef/SearchHint/FileSize", String (f.getSize()));
+                s.set (*c, "ScrollerTimePreserver/RightTime", num (beats));
+                if (auto* hint = at (*c, "SampleRef/FileRef/SearchHint/PathHint"))
+                {
+                    int k = 0;
+                    for (auto& dir : StringArray::fromTokens (wav.getFullPathName().replaceCharacter ('\\', '/'), "/", ""))
+                    {
+                        if (dir.isEmpty()) continue;
+                        auto* e = hint->createNewChildElement ("RelativePathElement");
+                        e->setAttribute ("Id", k++);
+                        e->setAttribute ("Dir", dir);
+                    }
+                }
+                else s.ok = false;
+            }
+            else
+            {
+                s.set (*c, "SampleRef/FileRef/RelativePath", tr.file);
+                s.set (*c, "SampleRef/FileRef/Path", f.getFullPathName().replaceCharacter ('\\', '/'));
+                s.set (*c, "SampleRef/FileRef/OriginalFileSize", String (f.getSize()));
+            }
             s.set (*c, "SampleRef/LastModDate", String (f.getLastModificationTime().toMilliseconds() / 1000));
             s.set (*c, "SampleRef/DefaultDuration", String (tr.lengthSamples));
             s.set (*c, "SampleRef/DefaultSampleRate", String ((int) rate));
@@ -137,9 +161,10 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
 
     // tempo e misura: nel comando e nella sua automazione di partenza
     const int sig = (sigNum - 1) + 99 * (int) std::round (std::log2 ((double) sigDen));
-    s.set (*set, "MainTrack/DeviceChain/Mixer/Tempo/Manual", num (bpm));
-    s.set (*set, "MainTrack/DeviceChain/Mixer/TimeSignature/Manual", String (sig));
-    if (auto* env = at (*set, "MainTrack/AutomationEnvelopes/Envelopes"))
+    const String main (live10 ? "MasterTrack/" : "MainTrack/");
+    s.set (*set, main + "DeviceChain/Mixer/Tempo/Manual", num (bpm));
+    s.set (*set, main + "DeviceChain/Mixer/TimeSignature/Manual", String (sig));
+    if (auto* env = at (*set, main + "AutomationEnvelopes/Envelopes"))
         for (auto* e : env->getChildIterator())
             if (auto* ev = at (*e, "Automation/Events"))
                 for (auto* x : ev->getChildIterator())

@@ -6,6 +6,7 @@
 #include "EqEditor.h"
 #include "Templates.h"
 #include "ProjectFiles.h"
+#include "ProjectPack.h"
 #include "PluginFix.h"
 #include "Diag.h"
 
@@ -230,7 +231,7 @@ public:
         arm.setVisible (! track().fx);
         input.setVisible (! track().fx);
         arm.setTooltip (TR ("Arma la traccia per la registrazione"));
-        mon.setTooltip (TR ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)"));
+        mon.setTooltip (TR ("Ascolto dal vivo: spento registri senza sentire. Il Mute invece zittisce tutta la traccia."));
 
         input.onChange = [this] {
             if (track().midi)
@@ -830,7 +831,8 @@ public:
     }
 
     ComboBox input, midiCh;
-    TextButton arm { "R" }, mute { "M" }, mon { "IN" }, menuBtn { "..." };
+    TextButton arm { "R" }, mute { "M" }, menuBtn { "..." };
+    SpeakerButton mon;
     SoloButton solo;
 
 private:
@@ -3108,12 +3110,31 @@ void ProjectView::collectAll()
                                 TR ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche una chiavetta USB), "
                                                   "con l'elenco dei plugin usati, per aprirlo su un altro computer Windows o Mac."),
                                 MessageBoxIconType::InfoIcon, this);
-    aw->addComboBox ("zip", { TR ("Solo la cartella"), TR ("Cartella e anche un file ZIP") }, "ZIP");
+    const auto bytes = ProjectPack::audioBytes (project);
+    const bool big = bytes > (int64) 900 << 20;
+    if (bytes > 0)
+        aw->addTextBlock (TR ("Registrazioni: ") + File::descriptionOfSizeInBytes (bytes)
+                          + (big ? TR (". \xc3\x88 un progetto grande: per mandarlo a qualcuno conviene dividerlo in parti.") : String (".")));
+    aw->addComboBox ("zip", { TR ("Solo la cartella"), TR ("Cartella e anche un file ZIP"), TR ("Da mandare: compresso e diviso in parti") }, TR ("Come"));
+    aw->addComboBox ("mb", { TR ("Parti da 900 MB al massimo"), TR ("Parti da 1900 MB (Telegram)"), TR ("Parti da 450 MB"), TR ("Parti da 95 MB"), TR ("Parti da 24 MB (e-mail)") }, TR ("Dimensione"));
+    auto* how = aw->getComboBoxComponent ("zip");
+    auto* mb = aw->getComboBoxComponent ("mb");
+    if (big) how->setSelectedItemIndex (2, dontSendNotification);
+    mb->setEnabled (how->getSelectedItemIndex() == 2);
+    mb->setTooltip (TR ("Le registrazioni si comprimono senza perdere niente: chi riceve il progetto riottiene gli stessi identici file."));
+    how->onChange = [how, mb] { mb->setEnabled (how->getSelectedItemIndex() == 2); };
     aw->addButton (TR ("Scegli la cartella..."), 1, KeyPress (KeyPress::returnKey));
     aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
         if (r != 1) return;
-        const bool zip = aw->getComboBoxComponent ("zip") != nullptr && aw->getComboBoxComponent ("zip")->getSelectedItemIndex() == 1;
+        const int kind = aw->getComboBoxComponent ("zip")->getSelectedItemIndex();
+        const bool zip = kind == 1;
+        if (kind == 2)
+        {
+            const int sizes[] = { 900, 1900, 450, 95, 24 };
+            packProject ((int64) sizes[jlimit (0, 4, aw->getComboBoxComponent ("mb")->getSelectedItemIndex())] * 1000000);
+            return;
+        }
         chooser = std::make_unique<FileChooser> (TR ("Dove copiare il progetto"), File::getSpecialLocation (File::userDesktopDirectory));
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, zip] (const FileChooser& fc) {
             auto dir = fc.getResult();
@@ -3138,6 +3159,35 @@ void ProjectView::collectAll()
             pdaw.getParentDirectory().revealToUser();
         });
     }), true);
+}
+
+void ProjectView::packProject (int64 maxBytes)
+{
+    chooser = std::make_unique<FileChooser> (TR ("Dove mettere i file da mandare"), File::getSpecialLocation (File::userDesktopDirectory));
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, maxBytes] (const FileChooser& fc) {
+        const auto dir = fc.getResult();
+        if (! dir.isDirectory()) return;
+        engine.capturePluginStates();
+        struct Result { Project copy; Array<File> zips; String error; bool ok = false; };
+        auto res = std::make_shared<Result>();
+        res->copy = project;
+        auto* job = new PackJob (TR ("Preparo i file da mandare..."),
+            [res, dir, maxBytes] (ProjectPack::Progress p) { res->ok = ProjectPack::create (res->copy, dir, maxBytes, res->zips, p, res->error); },
+            [res, dir] (bool) {
+                if (! res->ok)
+                {
+                    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Raccogli tutto"), res->error);
+                    return;
+                }
+                String msg;
+                for (auto& z : res->zips) msg << z.getFileName() << "   (" << File::descriptionOfSizeInBytes (z.getSize()) << ")\n";
+                msg << TR ("\nManda tutti i file. Chi li riceve li mette nella stessa cartella e in PalcoDaw preme Apri e sceglie uno qualsiasi dei file, senza estrarlo: le registrazioni tornano identiche.")
+                    << TR ("\n\nIl progetto aperto resta questo.");
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Raccogli tutto"), msg);
+                dir.revealToUser();
+            });
+        job->launchThread();
+    });
 }
 
 void ProjectView::showInfo()

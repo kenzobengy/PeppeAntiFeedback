@@ -218,3 +218,61 @@ void look::addIconItems (PopupMenu& m, int firstId, const Track& t)
         m.addItem (std::move (it));
     }
 }
+
+//==============================================================================
+void SpeakerButton::paintButton (Graphics& g, bool over, bool down)
+{
+    const bool on = getToggleState();
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (on ? buttonOnColourId : buttonColourId), over, down);
+    const float h = jmin (18.0f, (float) jmin (getWidth(), getHeight()) - 8.0f);
+    const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (h * 1.15f, h);
+    g.setColour (on ? findColour (textColourOnId) : col::dim);
+    const float x = r.getX(), y = r.getY();
+    Path p;
+    p.startNewSubPath (x, y + h * 0.33f);
+    p.lineTo (x + h * 0.24f, y + h * 0.33f);
+    p.lineTo (x + h * 0.55f, y + h * 0.06f);
+    p.lineTo (x + h * 0.55f, y + h * 0.94f);
+    p.lineTo (x + h * 0.24f, y + h * 0.67f);
+    p.lineTo (x, y + h * 0.67f);
+    p.closeSubPath();
+    g.fillPath (p);
+    const PathStrokeType pen (jmax (1.5f, h * 0.1f), PathStrokeType::curved, PathStrokeType::rounded);
+    if (on)
+    {
+        Path w;
+        for (float k : { 0.22f, 0.42f }) w.addCentredArc (x + h * 0.6f, y + h * 0.5f, h * k, h * k, 0.0f, 0.75f, 2.39f, true);
+        g.strokePath (w, pen);
+    }
+    else
+    {
+        Path cross;
+        cross.startNewSubPath (x + h * 0.72f, y + h * 0.32f); cross.lineTo (x + h * 1.1f, y + h * 0.68f);
+        cross.startNewSubPath (x + h * 1.1f, y + h * 0.32f);  cross.lineTo (x + h * 0.72f, y + h * 0.68f);
+        g.strokePath (cross, pen);
+    }
+}
+
+void RecLed::set (int s)
+{
+    const bool on = s != Empty || Time::getMillisecondCounter() / 400 % 2 == 0;
+    if (s != state)
+        setTooltip (s == Empty ? TR ("R \xc3\xa8 acceso ma non arriva nessun segnale: la traccia verrebbe vuota")
+                  : s == Quiet ? TR ("Il segnale \xc3\xa8 arrivato, in questo momento c'\xc3\xa8 silenzio")
+                  : s == Signal ? TR ("Arriva il segnale da registrare") : TR ("R spento: questa traccia non si registra"));
+    if (s == state && on == lit) return;
+    state = s; lit = on;
+    repaint();
+}
+
+void RecLed::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (10.0f, 10.0f);
+    const auto c = state == Signal ? col::red : state == Quiet ? col::red.withAlpha (0.35f)
+                 : state == Empty && lit ? Colour (0xffffa31a) : col::bg;
+    if ((state == Signal || (state == Empty && lit))) { g.setColour (c.withAlpha (0.3f)); g.fillEllipse (r.expanded (2.5f)); }
+    g.setColour (c);
+    g.fillEllipse (r);
+    g.setColour (col::dim.withAlpha (0.6f));
+    g.drawEllipse (r, 1.0f);
+}

@@ -1,0 +1,1223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Ableton MajorVersion="5" MinorVersion="10.0_377" SchemaChangeCount="3" Creator="Ableton Live 10.1.30" Revision="fc0fea66dc1b6378c41d79c15fae47660f1ff244">
+ <LiveSet>
+  <NextPointeeId Value="20582" />
+  <OverwriteProtectionNumber Value="2561" />
+  <LomId Value="0" />
+  <LomIdView Value="0" />
+  <Tracks>
+   <AudioTrack Id="8">
+    <LomId Value="0" />
+    <LomIdView Value="0" />
+    <IsContentSelected Value="false" />
+    <EnvelopeModePreferred Value="false" />
+    <TrackDelay>
+     <Value Value="0" />
+     <IsValueSampleBased Value="false" />
+    </TrackDelay>
+    <Name>
+     <EffectiveName Value="" />
+     <UserName Value="" />
+     <Annotation Value="" />
+     <MemorizedFirstClipName Value="" />
+    </Name>
+    <ColorIndex Value="146" />
+    <AutomationEnvelopes>
+     <Envelopes />
+    </AutomationEnvelopes>
+    <TrackGroupId Value="-1" />
+    <TrackUnfolded Value="true" />
+    <DevicesListWrapper LomId="0" />
+    <ClipSlotsListWrapper LomId="0" />
+    <ViewData Value="{}" />
+    <SavedPlayingSlot Value="-1" />
+    <SavedPlayingOffset Value="0" />
+    <Freeze Value="false" />
+    <VelocityDetail Value="0" />
+    <NeedArrangerRefreeze Value="true" />
+    <PostProcessFreezeClips Value="0" />
+    <DeviceChain>
+     <AutomationLanes>
+      <AutomationLanes>
+       <AutomationLane Id="0">
+        <SelectedDevice Value="6" />
+        <SelectedEnvelope Value="2" />
+        <IsContentSelected Value="false" />
+        <LaneHeight Value="68" />
+       </AutomationLane>
+      </AutomationLanes>
+      <AreAdditionalAutomationLanesFolded Value="false" />
+     </AutomationLanes>
+     <ClipEnvelopeChooserViewState>
+      <SelectedDevice Value="6" />
+      <SelectedEnvelope Value="2" />
+      <PreferModulationVisible Value="false" />
+     </ClipEnvelopeChooserViewState>
+     <AudioInputRouting>
+      <Target Value="AudioIn/None" />
+      <UpperDisplayString Value="No Input" />
+      <LowerDisplayString Value="" />
+     </AudioInputRouting>
+     <MidiInputRouting>
+      <Target Value="MidiIn/External.All/-1" />
+      <UpperDisplayString Value="Ext: All Ins" />
+      <LowerDisplayString Value="" />
+     </MidiInputRouting>
+     <AudioOutputRouting>
+      <Target Value="AudioOut/Master" />
+      <UpperDisplayString Value="Master" />
+      <LowerDisplayString Value="" />
+     </AudioOutputRouting>
+     <MidiOutputRouting>
+      <Target Value="MidiOut/None" />
+      <UpperDisplayString Value="None" />
+      <LowerDisplayString Value="" />
+     </MidiOutputRouting>
+     <Mixer>
+      <LomId Value="0" />
+      <LomIdView Value="0" />
+      <IsExpanded Value="true" />
+      <On>
+       <LomId Value="0" />
+       <Manual Value="true" />
+       <AutomationTarget Id="8630">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <MidiCCOnOffThresholds>
+        <Min Value="64" />
+        <Max Value="127" />
+       </MidiCCOnOffThresholds>
+      </On>
+      <ParametersListWrapper LomId="0" />
+      <LastSelectedTimeableIndex Value="2" />
+      <LastSelectedClipEnvelopeIndex Value="2" />
+      <LastPresetRef>
+       <Value />
+      </LastPresetRef>
+      <LockedScripts />
+      <IsFolded Value="false" />
+      <ShouldShowPresetName Value="false" />
+      <UserName Value="" />
+      <Annotation Value="" />
+      <SourceContext>
+       <Value />
+      </SourceContext>
+      <Sends />
+      <Speaker>
+       <LomId Value="0" />
+       <Manual Value="true" />
+       <AutomationTarget Id="8635">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <MidiCCOnOffThresholds>
+        <Min Value="64" />
+        <Max Value="127" />
+       </MidiCCOnOffThresholds>
+      </Speaker>
+      <SoloSink Value="false" />
+      <PanMode Value="0" />
+      <Pan>
+       <LomId Value="0" />
+       <Manual Value="0" />
+       <MidiControllerRange>
+        <Min Value="-1" />
+        <Max Value="1" />
+       </MidiControllerRange>
+       <AutomationTarget Id="8636">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <ModulationTarget Id="8637">
+        <LockEnvelope Value="0" />
+       </ModulationTarget>
+      </Pan>
+      <SplitStereoPanL>
+       <LomId Value="0" />
+       <Manual Value="-1" />
+       <MidiControllerRange>
+        <Min Value="-1" />
+        <Max Value="1" />
+       </MidiControllerRange>
+       <AutomationTarget Id="16159">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <ModulationTarget Id="16160">
+        <LockEnvelope Value="0" />
+       </ModulationTarget>
+      </SplitStereoPanL>
+      <SplitStereoPanR>
+       <LomId Value="0" />
+       <Manual Value="1" />
+       <MidiControllerRange>
+        <Min Value="-1" />
+        <Max Value="1" />
+       </MidiControllerRange>
+       <AutomationTarget Id="16161">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <ModulationTarget Id="16162">
+        <LockEnvelope Value="0" />
+       </ModulationTarget>
+      </SplitStereoPanR>
+      <Volume>
+       <LomId Value="0" />
+       <Manual Value="1" />
+       <MidiControllerRange>
+        <Min Value="0.0003162277571" />
+        <Max Value="1.99526238" />
+       </MidiControllerRange>
+       <AutomationTarget Id="8638">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <ModulationTarget Id="8639">
+        <LockEnvelope Value="0" />
+       </ModulationTarget>
+      </Volume>
+      <ViewStateSesstionTrackWidth Value="93" />
+      <CrossFadeState>
+       <LomId Value="0" />
+       <Manual Value="1" />
+       <AutomationTarget Id="8640">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+      </CrossFadeState>
+      <SendsListWrapper LomId="0" />
+     </Mixer>
+     <MainSequencer>
+      <LomId Value="0" />
+      <LomIdView Value="0" />
+      <IsExpanded Value="true" />
+      <On>
+       <LomId Value="0" />
+       <Manual Value="true" />
+       <AutomationTarget Id="8641">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <MidiCCOnOffThresholds>
+        <Min Value="64" />
+        <Max Value="127" />
+       </MidiCCOnOffThresholds>
+      </On>
+      <ParametersListWrapper LomId="0" />
+      <LastSelectedTimeableIndex Value="0" />
+      <LastSelectedClipEnvelopeIndex Value="0" />
+      <LastPresetRef>
+       <Value />
+      </LastPresetRef>
+      <LockedScripts />
+      <IsFolded Value="false" />
+      <ShouldShowPresetName Value="false" />
+      <UserName Value="" />
+      <Annotation Value="" />
+      <SourceContext>
+       <Value />
+      </SourceContext>
+      <ClipSlotList>
+       <ClipSlot Id="0">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="1">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="2">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="3">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="4">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="5">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="6">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="7">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+      </ClipSlotList>
+      <MonitoringEnum Value="1" />
+      <Sample>
+       <ArrangerAutomation>
+        <Events>
+         <AudioClip Id="0" Time="0">
+          <LomId Value="0" />
+          <LomIdView Value="0" />
+          <CurrentStart Value="0" />
+          <CurrentEnd Value="79.25" />
+          <Loop>
+           <LoopStart Value="0" />
+           <LoopEnd Value="79.25" />
+           <StartRelative Value="0" />
+           <LoopOn Value="false" />
+           <OutMarker Value="132.69777774309026" />
+           <HiddenLoopStart Value="0" />
+           <HiddenLoopEnd Value="132.69777774309026" />
+          </Loop>
+          <Name Value="" />
+          <Annotation Value="" />
+          <ColorIndex Value="20" />
+          <LaunchMode Value="0" />
+          <LaunchQuantisation Value="0" />
+          <TimeSignature>
+           <TimeSignatures>
+            <RemoteableTimeSignature Id="0">
+             <Numerator Value="4" />
+             <Denominator Value="4" />
+             <Time Value="0" />
+            </RemoteableTimeSignature>
+           </TimeSignatures>
+          </TimeSignature>
+          <Envelopes>
+           <Envelopes />
+          </Envelopes>
+          <ScrollerTimePreserver>
+           <LeftTime Value="0" />
+           <RightTime Value="132.69777777777779" />
+          </ScrollerTimePreserver>
+          <TimeSelection>
+           <AnchorTime Value="0" />
+           <OtherTime Value="0" />
+          </TimeSelection>
+          <Legato Value="false" />
+          <Ram Value="false" />
+          <GrooveSettings>
+           <GrooveId Value="-1" />
+          </GrooveSettings>
+          <Disabled Value="false" />
+          <VelocityAmount Value="0" />
+          <FollowTime Value="4" />
+          <FollowActionA Value="0" />
+          <FollowActionB Value="0" />
+          <FollowChanceA Value="1" />
+          <FollowChanceB Value="0" />
+          <Grid>
+           <FixedNumerator Value="1" />
+           <FixedDenominator Value="16" />
+           <GridIntervalPixel Value="20" />
+           <Ntoles Value="2" />
+           <SnapToGrid Value="true" />
+           <Fixed Value="false" />
+          </Grid>
+          <FreezeStart Value="0" />
+          <FreezeEnd Value="0" />
+          <IsWarped Value="true" />
+          <SampleRef>
+           <FileRef>
+            <HasRelativePath Value="true" />
+            <RelativePathType Value="3" />
+            <RelativePath />
+            <Name Value="" />
+            <Type Value="1" />
+            <Data />
+            <RefersToFolder Value="false" />
+            <SearchHint>
+             <PathHint />
+             <FileSize Value="0" />
+             <Crc Value="0" />
+             <MaxCrcSize Value="0" />
+             <HasExtendedInfo Value="false" />
+            </SearchHint>
+            <LivePackName Value="" />
+            <LivePackId Value="" />
+           </FileRef>
+           <LastModDate Value="1614424992" />
+           <SourceContext />
+           <SampleUsageHint Value="0" />
+           <DefaultDuration Value="3821696" />
+           <DefaultSampleRate Value="48000" />
+          </SampleRef>
+          <Onsets>
+           <UserOnsets />
+           <HasUserOnsets Value="false" />
+          </Onsets>
+          <WarpMode Value="0" />
+          <GranularityTones Value="30" />
+          <GranularityTexture Value="65" />
+          <FluctuationTexture Value="25" />
+          <TransientResolution Value="6" />
+          <TransientLoopMode Value="2" />
+          <TransientEnvelope Value="100" />
+          <ComplexProFormants Value="100" />
+          <ComplexProEnvelope Value="128" />
+          <Sync Value="true" />
+          <HiQ Value="true" />
+          <Fade Value="true" />
+          <Fades>
+           <FadeInLength Value="0" />
+           <FadeOutLength Value="0" />
+           <ClipFadesAreInitialized Value="true" />
+           <CrossfadeInState Value="0" />
+           <FadeInCurveSkew Value="0" />
+           <FadeInCurveSlope Value="0" />
+           <FadeOutCurveSkew Value="0" />
+           <FadeOutCurveSlope Value="0" />
+           <IsDefaultFadeIn Value="true" />
+           <IsDefaultFadeOut Value="true" />
+          </Fades>
+          <PitchCoarse Value="0" />
+          <PitchFine Value="0" />
+          <SampleVolume Value="1" />
+          <MarkerDensity Value="2" />
+          <AutoWarpTolerance Value="4" />
+          <WarpMarkers>
+           <WarpMarker Id="0" SecTime="0" BeatTime="0" />
+           <WarpMarker Id="1" SecTime="0.0187499999999999993" BeatTime="0.03125" />
+          </WarpMarkers>
+          <SavedWarpMarkersForStretched />
+          <MarkersGenerated Value="false" />
+          <IsSongTempoMaster Value="false" />
+         </AudioClip>
+        </Events>
+        <AutomationTransformViewState>
+         <IsTransformPending Value="false" />
+         <TimeAndValueTransforms />
+        </AutomationTransformViewState>
+       </ArrangerAutomation>
+      </Sample>
+      <VolumeModulationTarget Id="8642">
+       <LockEnvelope Value="0" />
+      </VolumeModulationTarget>
+      <TranspositionModulationTarget Id="8643">
+       <LockEnvelope Value="0" />
+      </TranspositionModulationTarget>
+      <GrainSizeModulationTarget Id="8644">
+       <LockEnvelope Value="0" />
+      </GrainSizeModulationTarget>
+      <FluxModulationTarget Id="8645">
+       <LockEnvelope Value="0" />
+      </FluxModulationTarget>
+      <SampleOffsetModulationTarget Id="8646">
+       <LockEnvelope Value="0" />
+      </SampleOffsetModulationTarget>
+      <PitchViewScrollPosition Value="-1073741824" />
+      <SampleOffsetModulationScrollPosition Value="-1073741824" />
+      <Recorder>
+       <IsArmed Value="false" />
+       <TakeCounter Value="20" />
+      </Recorder>
+     </MainSequencer>
+     <FreezeSequencer>
+      <LomId Value="0" />
+      <LomIdView Value="0" />
+      <IsExpanded Value="true" />
+      <On>
+       <LomId Value="0" />
+       <Manual Value="true" />
+       <AutomationTarget Id="8647">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <MidiCCOnOffThresholds>
+        <Min Value="64" />
+        <Max Value="127" />
+       </MidiCCOnOffThresholds>
+      </On>
+      <ParametersListWrapper LomId="0" />
+      <LastSelectedTimeableIndex Value="0" />
+      <LastSelectedClipEnvelopeIndex Value="0" />
+      <LastPresetRef>
+       <Value />
+      </LastPresetRef>
+      <LockedScripts />
+      <IsFolded Value="false" />
+      <ShouldShowPresetName Value="false" />
+      <UserName Value="" />
+      <Annotation Value="" />
+      <SourceContext>
+       <Value />
+      </SourceContext>
+      <ClipSlotList>
+       <ClipSlot Id="0">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="1">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="2">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="3">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="4">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="5">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="6">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+       <ClipSlot Id="7">
+        <LomId Value="0" />
+        <ClipSlot>
+         <Value />
+        </ClipSlot>
+        <HasStop Value="true" />
+        <NeedRefreeze Value="true" />
+       </ClipSlot>
+      </ClipSlotList>
+      <MonitoringEnum Value="1" />
+      <Sample>
+       <ArrangerAutomation>
+        <Events />
+        <AutomationTransformViewState>
+         <IsTransformPending Value="false" />
+         <TimeAndValueTransforms />
+        </AutomationTransformViewState>
+       </ArrangerAutomation>
+      </Sample>
+      <VolumeModulationTarget Id="8648">
+       <LockEnvelope Value="0" />
+      </VolumeModulationTarget>
+      <TranspositionModulationTarget Id="8649">
+       <LockEnvelope Value="0" />
+      </TranspositionModulationTarget>
+      <GrainSizeModulationTarget Id="8650">
+       <LockEnvelope Value="0" />
+      </GrainSizeModulationTarget>
+      <FluxModulationTarget Id="8651">
+       <LockEnvelope Value="0" />
+      </FluxModulationTarget>
+      <SampleOffsetModulationTarget Id="8652">
+       <LockEnvelope Value="0" />
+      </SampleOffsetModulationTarget>
+      <PitchViewScrollPosition Value="-1073741824" />
+      <SampleOffsetModulationScrollPosition Value="-1073741824" />
+      <Recorder>
+       <IsArmed Value="false" />
+       <TakeCounter Value="2" />
+      </Recorder>
+     </FreezeSequencer>
+     <DeviceChain>
+      <Devices />
+     </DeviceChain>
+    </DeviceChain>
+   </AudioTrack>
+  </Tracks>
+  <MasterTrack>
+   <LomId Value="0" />
+   <LomIdView Value="0" />
+   <IsContentSelected Value="false" />
+   <EnvelopeModePreferred Value="false" />
+   <TrackDelay>
+    <Value Value="0" />
+    <IsValueSampleBased Value="false" />
+   </TrackDelay>
+   <Name>
+    <EffectiveName Value="Master" />
+    <UserName Value="" />
+    <Annotation Value="" />
+    <MemorizedFirstClipName Value="" />
+   </Name>
+   <ColorIndex Value="146" />
+   <AutomationEnvelopes>
+    <Envelopes>
+     <AutomationEnvelope Id="0">
+      <EnvelopeTarget>
+       <PointeeId Value="10" />
+      </EnvelopeTarget>
+      <Automation>
+       <Events>
+        <EnumEvent Id="0" Time="-63072000" Value="201" />
+       </Events>
+       <AutomationTransformViewState>
+        <IsTransformPending Value="false" />
+        <TimeAndValueTransforms />
+       </AutomationTransformViewState>
+      </Automation>
+     </AutomationEnvelope>
+     <AutomationEnvelope Id="1">
+      <EnvelopeTarget>
+       <PointeeId Value="8" />
+      </EnvelopeTarget>
+      <Automation>
+       <Events>
+        <FloatEvent Id="20" Time="-63072000" Value="100" />
+       </Events>
+       <AutomationTransformViewState>
+        <IsTransformPending Value="false" />
+        <TimeAndValueTransforms />
+       </AutomationTransformViewState>
+      </Automation>
+     </AutomationEnvelope>
+    </Envelopes>
+   </AutomationEnvelopes>
+   <TrackGroupId Value="-1" />
+   <TrackUnfolded Value="false" />
+   <DevicesListWrapper LomId="0" />
+   <ClipSlotsListWrapper LomId="0" />
+   <ViewData Value="{}" />
+   <DeviceChain>
+    <AutomationLanes>
+     <AutomationLanes>
+      <AutomationLane Id="0">
+       <SelectedDevice Value="1" />
+       <SelectedEnvelope Value="3" />
+       <IsContentSelected Value="false" />
+       <LaneHeight Value="85" />
+      </AutomationLane>
+     </AutomationLanes>
+     <AreAdditionalAutomationLanesFolded Value="false" />
+    </AutomationLanes>
+    <ClipEnvelopeChooserViewState>
+     <SelectedDevice Value="0" />
+     <SelectedEnvelope Value="0" />
+     <PreferModulationVisible Value="false" />
+    </ClipEnvelopeChooserViewState>
+    <AudioInputRouting>
+     <Target Value="AudioIn/External/S0" />
+     <UpperDisplayString Value="Ext. In" />
+     <LowerDisplayString Value="1/2" />
+    </AudioInputRouting>
+    <MidiInputRouting>
+     <Target Value="MidiIn/External.All/-1" />
+     <UpperDisplayString Value="Ext: All Ins" />
+     <LowerDisplayString Value="" />
+    </MidiInputRouting>
+    <AudioOutputRouting>
+     <Target Value="AudioOut/External/S0" />
+     <UpperDisplayString Value="Ext. Out" />
+     <LowerDisplayString Value="1/2" />
+    </AudioOutputRouting>
+    <MidiOutputRouting>
+     <Target Value="MidiOut/None" />
+     <UpperDisplayString Value="None" />
+     <LowerDisplayString Value="" />
+    </MidiOutputRouting>
+    <Mixer>
+     <LomId Value="0" />
+     <LomIdView Value="0" />
+     <IsExpanded Value="true" />
+     <On>
+      <LomId Value="0" />
+      <Manual Value="true" />
+      <AutomationTarget Id="1">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <MidiCCOnOffThresholds>
+       <Min Value="64" />
+       <Max Value="127" />
+      </MidiCCOnOffThresholds>
+     </On>
+     <ParametersListWrapper LomId="0" />
+     <LastSelectedTimeableIndex Value="3" />
+     <LastSelectedClipEnvelopeIndex Value="0" />
+     <LastPresetRef>
+      <Value />
+     </LastPresetRef>
+     <LockedScripts />
+     <IsFolded Value="false" />
+     <ShouldShowPresetName Value="false" />
+     <UserName Value="" />
+     <Annotation Value="" />
+     <SourceContext>
+      <Value />
+     </SourceContext>
+     <Sends />
+     <Speaker>
+      <LomId Value="0" />
+      <Manual Value="true" />
+      <AutomationTarget Id="2">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <MidiCCOnOffThresholds>
+       <Min Value="64" />
+       <Max Value="127" />
+      </MidiCCOnOffThresholds>
+     </Speaker>
+     <SoloSink Value="false" />
+     <PanMode Value="0" />
+     <Pan>
+      <LomId Value="0" />
+      <Manual Value="0" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="3">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="4">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </Pan>
+     <SplitStereoPanL>
+      <LomId Value="0" />
+      <Manual Value="-1" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="16175">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="16176">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </SplitStereoPanL>
+     <SplitStereoPanR>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="16177">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="16178">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </SplitStereoPanR>
+     <Volume>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <MidiControllerRange>
+       <Min Value="0.0003162277571" />
+       <Max Value="1.99526238" />
+      </MidiControllerRange>
+      <AutomationTarget Id="5">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="6">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </Volume>
+     <ViewStateSesstionTrackWidth Value="93" />
+     <CrossFadeState>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <AutomationTarget Id="7">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+     </CrossFadeState>
+     <SendsListWrapper LomId="0" />
+     <Tempo>
+      <LomId Value="0" />
+      <Manual Value="100" />
+      <MidiControllerRange>
+       <Min Value="60" />
+       <Max Value="200" />
+      </MidiControllerRange>
+      <AutomationTarget Id="8">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="9">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </Tempo>
+     <TimeSignature>
+      <LomId Value="0" />
+      <Manual Value="201" />
+      <AutomationTarget Id="10">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+     </TimeSignature>
+     <GlobalGrooveAmount>
+      <LomId Value="0" />
+      <Manual Value="100" />
+      <MidiControllerRange>
+       <Min Value="0" />
+       <Max Value="131.25" />
+      </MidiControllerRange>
+      <AutomationTarget Id="11">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="12">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </GlobalGrooveAmount>
+     <CrossFade>
+      <LomId Value="0" />
+      <Manual Value="0" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="13">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="14">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </CrossFade>
+     <TempoAutomationViewBottom Value="60" />
+     <TempoAutomationViewTop Value="200" />
+    </Mixer>
+    <FreezeSequencer>
+     <AudioSequencer Id="0">
+      <LomId Value="0" />
+      <LomIdView Value="0" />
+      <IsExpanded Value="true" />
+      <On>
+       <LomId Value="0" />
+       <Manual Value="true" />
+       <AutomationTarget Id="15">
+        <LockEnvelope Value="0" />
+       </AutomationTarget>
+       <MidiCCOnOffThresholds>
+        <Min Value="64" />
+        <Max Value="127" />
+       </MidiCCOnOffThresholds>
+      </On>
+      <ParametersListWrapper LomId="0" />
+      <LastSelectedTimeableIndex Value="0" />
+      <LastSelectedClipEnvelopeIndex Value="0" />
+      <LastPresetRef>
+       <Value />
+      </LastPresetRef>
+      <LockedScripts />
+      <IsFolded Value="false" />
+      <ShouldShowPresetName Value="false" />
+      <UserName Value="" />
+      <Annotation Value="" />
+      <SourceContext>
+       <Value />
+      </SourceContext>
+      <ClipSlotList />
+      <MonitoringEnum Value="1" />
+      <Sample>
+       <ArrangerAutomation>
+        <Events />
+        <AutomationTransformViewState>
+         <IsTransformPending Value="false" />
+         <TimeAndValueTransforms />
+        </AutomationTransformViewState>
+       </ArrangerAutomation>
+      </Sample>
+      <VolumeModulationTarget Id="16">
+       <LockEnvelope Value="0" />
+      </VolumeModulationTarget>
+      <TranspositionModulationTarget Id="17">
+       <LockEnvelope Value="0" />
+      </TranspositionModulationTarget>
+      <GrainSizeModulationTarget Id="18">
+       <LockEnvelope Value="0" />
+      </GrainSizeModulationTarget>
+      <FluxModulationTarget Id="19">
+       <LockEnvelope Value="0" />
+      </FluxModulationTarget>
+      <SampleOffsetModulationTarget Id="20">
+       <LockEnvelope Value="0" />
+      </SampleOffsetModulationTarget>
+      <PitchViewScrollPosition Value="-1073741824" />
+      <SampleOffsetModulationScrollPosition Value="-1073741824" />
+      <Recorder>
+       <IsArmed Value="false" />
+       <TakeCounter Value="1" />
+      </Recorder>
+     </AudioSequencer>
+    </FreezeSequencer>
+    <DeviceChain>
+     <Devices />
+    </DeviceChain>
+   </DeviceChain>
+  </MasterTrack>
+  <PreHearTrack>
+   <LomId Value="0" />
+   <LomIdView Value="0" />
+   <IsContentSelected Value="false" />
+   <EnvelopeModePreferred Value="false" />
+   <TrackDelay>
+    <Value Value="0" />
+    <IsValueSampleBased Value="false" />
+   </TrackDelay>
+   <Name>
+    <EffectiveName Value="Master" />
+    <UserName Value="" />
+    <Annotation Value="" />
+    <MemorizedFirstClipName Value="" />
+   </Name>
+   <ColorIndex Value="0" />
+   <AutomationEnvelopes>
+    <Envelopes />
+   </AutomationEnvelopes>
+   <TrackGroupId Value="-1" />
+   <TrackUnfolded Value="false" />
+   <DevicesListWrapper LomId="0" />
+   <ClipSlotsListWrapper LomId="0" />
+   <ViewData Value="{}" />
+   <DeviceChain>
+    <AutomationLanes>
+     <AutomationLanes>
+      <AutomationLane Id="0">
+       <SelectedDevice Value="0" />
+       <SelectedEnvelope Value="0" />
+       <IsContentSelected Value="false" />
+       <LaneHeight Value="85" />
+      </AutomationLane>
+     </AutomationLanes>
+     <AreAdditionalAutomationLanesFolded Value="false" />
+    </AutomationLanes>
+    <ClipEnvelopeChooserViewState>
+     <SelectedDevice Value="0" />
+     <SelectedEnvelope Value="0" />
+     <PreferModulationVisible Value="false" />
+    </ClipEnvelopeChooserViewState>
+    <AudioInputRouting>
+     <Target Value="AudioIn/External/S0" />
+     <UpperDisplayString Value="Ext. In" />
+     <LowerDisplayString Value="1/2" />
+    </AudioInputRouting>
+    <MidiInputRouting>
+     <Target Value="MidiIn/External.All/-1" />
+     <UpperDisplayString Value="Ext: All Ins" />
+     <LowerDisplayString Value="" />
+    </MidiInputRouting>
+    <AudioOutputRouting>
+     <Target Value="AudioOut/External/S0" />
+     <UpperDisplayString Value="Ext. Out" />
+     <LowerDisplayString Value="1/2" />
+    </AudioOutputRouting>
+    <MidiOutputRouting>
+     <Target Value="MidiOut/None" />
+     <UpperDisplayString Value="None" />
+     <LowerDisplayString Value="" />
+    </MidiOutputRouting>
+    <Mixer>
+     <LomId Value="0" />
+     <LomIdView Value="0" />
+     <IsExpanded Value="true" />
+     <On>
+      <LomId Value="0" />
+      <Manual Value="true" />
+      <AutomationTarget Id="21">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <MidiCCOnOffThresholds>
+       <Min Value="64" />
+       <Max Value="127" />
+      </MidiCCOnOffThresholds>
+     </On>
+     <ParametersListWrapper LomId="0" />
+     <LastSelectedTimeableIndex Value="0" />
+     <LastSelectedClipEnvelopeIndex Value="0" />
+     <LastPresetRef>
+      <Value />
+     </LastPresetRef>
+     <LockedScripts />
+     <IsFolded Value="false" />
+     <ShouldShowPresetName Value="false" />
+     <UserName Value="" />
+     <Annotation Value="" />
+     <SourceContext>
+      <Value />
+     </SourceContext>
+     <Sends />
+     <Speaker>
+      <LomId Value="0" />
+      <Manual Value="true" />
+      <AutomationTarget Id="22">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <MidiCCOnOffThresholds>
+       <Min Value="64" />
+       <Max Value="127" />
+      </MidiCCOnOffThresholds>
+     </Speaker>
+     <SoloSink Value="false" />
+     <PanMode Value="0" />
+     <Pan>
+      <LomId Value="0" />
+      <Manual Value="0" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="23">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="24">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </Pan>
+     <SplitStereoPanL>
+      <LomId Value="0" />
+      <Manual Value="-1" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="16179">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="16180">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </SplitStereoPanL>
+     <SplitStereoPanR>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <MidiControllerRange>
+       <Min Value="-1" />
+       <Max Value="1" />
+      </MidiControllerRange>
+      <AutomationTarget Id="16181">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="16182">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </SplitStereoPanR>
+     <Volume>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <MidiControllerRange>
+       <Min Value="0.0003162277571" />
+       <Max Value="1.99526238" />
+      </MidiControllerRange>
+      <AutomationTarget Id="25">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+      <ModulationTarget Id="26">
+       <LockEnvelope Value="0" />
+      </ModulationTarget>
+     </Volume>
+     <ViewStateSesstionTrackWidth Value="74" />
+     <CrossFadeState>
+      <LomId Value="0" />
+      <Manual Value="1" />
+      <AutomationTarget Id="27">
+       <LockEnvelope Value="0" />
+      </AutomationTarget>
+     </CrossFadeState>
+     <SendsListWrapper LomId="0" />
+    </Mixer>
+    <DeviceChain>
+     <Devices />
+    </DeviceChain>
+   </DeviceChain>
+  </PreHearTrack>
+  <SendsPre />
+  <SceneNames>
+   <Scene Id="0" Value=" 1">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="1" Value=" 2">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="2" Value=" 3">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="3" Value=" 4">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="4" Value=" 5">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="5" Value=" 6">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="6" Value=" 7">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+   <Scene Id="7" Value=" 8">
+    <Annotation Value="" />
+    <ColorIndex Value="0" />
+    <LomId Value="0" />
+    <ClipSlotsListWrapper LomId="0" />
+   </Scene>
+  </SceneNames>
+  <Transport>
+   <PhaseNudgeTempo Value="10" />
+   <LoopOn Value="false" />
+   <LoopStart Value="392" />
+   <LoopLength Value="112" />
+   <LoopIsSongStart Value="false" />
+   <CurrentTime Value="383.89531249999999" />
+   <PunchIn Value="true" />
+   <PunchOut Value="false" />
+   <MetronomeTickDuration Value="0" />
+   <DrawMode Value="false" />
+  </Transport>
+  <SongMasterValues>
+   <SessionScrollerPos X="0" Y="0" />
+  </SongMasterValues>
+  <GlobalQuantisation Value="4" />
+  <AutoQuantisation Value="0" />
+  <Grid>
+   <FixedNumerator Value="1" />
+   <FixedDenominator Value="16" />
+   <GridIntervalPixel Value="20" />
+   <Ntoles Value="2" />
+   <SnapToGrid Value="true" />
+   <Fixed Value="false" />
+  </Grid>
+  <ScaleInformation>
+   <RootNote Value="0" />
+   <Name Value="Major" />
+  </ScaleInformation>
+  <SmpteFormat Value="0" />
+  <TimeSelection>
+   <AnchorTime Value="0" />
+   <OtherTime Value="0" />
+  </TimeSelection>
+  <SequencerNavigator>
+   <BeatTimeHelper>
+    <CurrentZoom Value="0.424000820992302518" />
+   </BeatTimeHelper>
+   <ScrollerPos X="-38" Y="0" />
+   <ClientSize X="1292" Y="623" />
+  </SequencerNavigator>
+  <ViewStateLaunchPanel Value="false" />
+  <ViewStateEnvelopePanel Value="false" />
+  <ViewStateSamplePanel Value="true" />
+  <ContentSplitterProperties>
+   <Open Value="true" />
+   <Size Value="35" />
+  </ContentSplitterProperties>
+  <ViewStateFxSlotCount Value="4" />
+  <ViewStateSessionMixerHeight Value="120" />
+  <Locators>
+   <Locators />
+  </Locators>
+  <DetailClipKeyMidis />
+  <TracksListWrapper LomId="0" />
+  <VisibleTracksListWrapper LomId="0" />
+  <ReturnTracksListWrapper LomId="0" />
+  <ScenesListWrapper LomId="0" />
+  <CuePointsListWrapper LomId="0" />
+  <ChooserBar Value="0" />
+  <Annotation Value="" />
+  <SoloOrPflSavedValue Value="true" />
+  <SoloInPlace Value="true" />
+  <CrossfadeCurve Value="2" />
+  <LatencyCompensation Value="2" />
+  <HighlightedTrackIndex Value="0" />
+  <GroovePool>
+   <Grooves />
+  </GroovePool>
+  <AutomationMode Value="false" />
+  <SnapAutomationToGrid Value="true" />
+  <ArrangementOverdub Value="false" />
+  <ColorSequenceIndex Value="6" />
+  <AutoColorPickerForPlayerAndGroupTracks>
+   <NextColorIndex Value="15" />
+  </AutoColorPickerForPlayerAndGroupTracks>
+  <AutoColorPickerForReturnAndMasterTracks>
+   <NextColorIndex Value="4" />
+  </AutoColorPickerForReturnAndMasterTracks>
+  <ViewData Value="{}" />
+  <MidiFoldIn Value="false" />
+  <MidiPrelisten Value="false" />
+  <UseWarperLegacyHiQMode Value="false" />
+  <VideoWindowRect Top="-2147483648" Left="-2147483648" Bottom="-2147483648" Right="-2147483648" />
+  <ShowVideoWindow Value="true" />
+  <TrackHeaderWidth Value="93" />
+  <ViewStateArrangerHasDetail Value="true" />
+  <ViewStateSessionHasDetail Value="true" />
+  <ViewStateDetailIsSample Value="false" />
+  <ViewStates>
+   <SessionIO Value="1" />
+   <SessionSends Value="1" />
+   <SessionReturns Value="1" />
+   <SessionMixer Value="1" />
+   <SessionTrackDelay Value="0" />
+   <SessionCrossFade Value="0" />
+   <SessionShowOverView Value="0" />
+   <ArrangerIO Value="1" />
+   <ArrangerReturns Value="1" />
+   <ArrangerMixer Value="1" />
+   <ArrangerTrackDelay Value="0" />
+   <ArrangerShowOverView Value="1" />
+  </ViewStates>
+ </LiveSet>
+</Ableton>

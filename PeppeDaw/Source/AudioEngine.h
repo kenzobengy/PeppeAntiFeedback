@@ -13,6 +13,7 @@ struct Chain
 {
     std::array<std::unique_ptr<juce::AudioProcessor>, 4> slot;
     std::array<std::atomic<bool>, 4> bypass {};
+    std::array<std::atomic<int>, 4> bad {};                 // blocchi rovinati da questo plugin (azzerati)
     std::array<float, 4> mix { 1.0f, 1.0f, 1.0f, 1.0f };   // dissolvenza del bypass (solo thread audio)
     TrackEq eq;
     std::atomic<int> eqPos { 0 };
@@ -105,6 +106,8 @@ public:
     juce::StringArray getInputNames() const;
     juce::StringArray getOutputNames() const;
     float getInputLevel (int track) const;
+    // registrazione: 0 = non arriva niente (e non e mai arrivato), 1 = e arrivato ma ora c'e silenzio, 2 = arriva
+    int getSignalState (int track) const;
     bool getClip (int track) const;
     void resetClip (int track);
     static constexpr int peakStep = 512;
@@ -210,6 +213,9 @@ private:
         float accPeak = 0.0f;
         int accN = 0;
         std::atomic<int> midiActivity { 0 };
+        std::atomic<bool> hadSignal { false };   // e arrivato qualcosa (da quando si registra)
+        std::atomic<float> quietSec { 0.0f };    // da quanto non arriva niente
+        std::atomic<int> badAudio { 0 };         // blocchi con numeri impossibili, azzerati
         int previewOff = 0;                      // nota di prova da chiudere (nota + 1)
         float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
         std::array<float, maxOutChannels> lastSend {};
@@ -239,6 +245,7 @@ private:
     std::uint64_t midiStamp = 0;
     juce::uint32 midiCheckAt = 0, midiBusyAt = 0, midiReopenAt = 0;
     int midiTries = 0;
+    int badTick = 0;
 
     void renderTracks (const float* const* in, int numIn, float* const* out, int numOut, int n, int midiOffset,
                        juce::int64 pos, bool play, bool rec, bool offline, juce::AudioBuffer<float>& master,

@@ -302,7 +302,7 @@ function makeStrips(){
   const M=$("mix"),x=M.scrollLeft;M.textContent="";strips=[];
   const add=s=>{strips.push(s);M.append(s)};
   if(tab==="U"){
-    S.out.forEach((o,i)=>add(strip("o",{key:"out"+i,f:FV,src:["o",i],name:()=>S.out[i][0]+(S.out[i][3]?"":" (non presente)"),get:()=>S.out[i][1],can:()=>S.out[i][3],cmd:v=>({c:"out",i:i,n:S.out[i][0],v:v})})));
+    S.out.forEach((o,i)=>add(strip("o",{key:"out"+i,f:FV,src:["o",i],name:()=>S.out[i][0]+(S.out[i][3]?"":" (non presente)"),get:()=>S.out[i][1],can:()=>S.out[i][3]&&!S.out[i][4],cmd:v=>({c:"out",i:i,n:S.out[i][0],v:v})})));
     add(master("MASTER"));return}
   S.tr.forEach((t,i)=>{
     if(tab[0]==="f"&&t.k==="f")return;
@@ -321,7 +321,7 @@ function makeStrips(){
     if(o.fx){const b=el("button");b.onclick=()=>send({c:"fx",...id(),f:o.fid,pre:!o.fx()[2]});b.sy=()=>{b.textContent=o.fx()[2]?"PRE":"POST"};r2.append(b);bs.push(b)}
     else{const e=el("button","eq","EQ"),p=el("button","","PLUGIN");e.onclick=()=>openEq(i);e.sy=()=>e.classList.toggle("on",T().eq.on);p.onclick=()=>openPl(i);p.style.fontSize="12px";r2.append(e,p);bs.push(e)}
     const bt=el("div","bt");bt.append(r1,r2);if(bl)s.append(...bl.els);s.append(bt);add(s)});
-  if(tab[0]==="o"){const i=+tab.slice(1);add(strip("o",{key:"out"+i,f:FV,src:["o",i],name:()=>"TUTTA "+S.out[i][0],get:()=>S.out[i][1],can:()=>S.out[i][3],cmd:v=>({c:"out",i:i,n:S.out[i][0],v:v})}))}
+  if(tab[0]==="o"){const i=+tab.slice(1);add(strip("o",{key:"out"+i,f:FV,src:["o",i],name:()=>"TUTTA "+S.out[i][0],get:()=>S.out[i][1],can:()=>S.out[i][3]&&!S.out[i][4],cmd:v=>({c:"out",i:i,n:S.out[i][0],v:v})}))}
   else if(tab==="v"&&S.mode!=="b")add(master("MASTER"));
   M.scrollLeft=x;
 }

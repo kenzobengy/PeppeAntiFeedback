@@ -363,7 +363,7 @@ bool ExportWorker::writeAls (double outRate)
         tracks.push_back (ti);
     }
     auto f = opt.folder.getChildFile (File::createLegalFileName (project.name) + ".als");
-    if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen, result)) return false;
+    if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen, result, opt.live10)) return false;
     return true;
 }
 
@@ -385,6 +385,12 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     versionBox.addItem (TR ("Pulite (senza plugin)"), 1);
     versionBox.addItem (TR ("Con i plugin"), 2);
     versionBox.setSelectedId (1, dontSendNotification);
+    liveBox.addItem (TR ("Ableton 12"), 1);
+    liveBox.addItem (TR ("Ableton 10 e successivi"), 2);
+    liveBox.setSelectedId (engine.settings().getIntValue ("esporta_ableton", 1) == 2 ? 2 : 1, dontSendNotification);
+    liveBox.setTooltip (TR ("Ableton 10 e successivi: dentro il progetto ci sono le tracce audio; le MIDI restano file .mid nella stessa cartella, da trascinare dentro."));
+    liveBox.onChange = [this] { engine.settings().setValue ("esporta_ableton", liveBox.getSelectedId()); };
+    addAndMakeVisible (liveBox);
     versionBox.setEnabled (hasFx);
     if (! hasFx) versionBox.setTooltip (TR ("Ci sono solo le registrazioni pulite"));
     addAndMakeVisible (folderPath);
@@ -392,7 +398,7 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     note.setColour (Label::textColourId, col::dim);
     note.setFont (FontOptions (13.0f));
     note.setText (TR ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
-                                    "le tracce MIDI escono come file .mid e dentro il progetto Ableton. "
+                                    "le tracce MIDI escono come file .mid e, per Ableton 12, anche dentro il progetto. "
                                     "Il mix passa da plugin, EQ, volumi e pan, senza metronomo. "
                                     "Tutto va in una cartella dedicata, che resta anche se chiudi il progetto, con lo ZIP se vuoi. "
                                     "Nel progetto Ableton i REC sono spenti e le tracce audio non hanno ingressi."), dontSendNotification);
@@ -462,6 +468,7 @@ void ExportPanel::updateEnabled()
     const bool markers = rangeBox.getSelectedId() == 3;
     fromBox.setEnabled (markers); toBox.setEnabled (markers);
     tAls.setEnabled (tStems.getToggleState());
+    liveBox.setEnabled (tStems.getToggleState() && tAls.getToggleState());
     const bool mix = tMix.getToggleState();
     mixBox.setEnabled (mix); formatBox.setEnabled (mix);
     kbpsBox.setEnabled (mix && formatBox.getSelectedItemIndex() == 1);
@@ -497,6 +504,7 @@ void ExportPanel::doExport()
     o.zip = tZip.getToggleState();
     o.useFx = hasFx && versionBox.getSelectedId() == 2;
     o.als = o.stems && tAls.getToggleState();
+    o.live10 = liveBox.getSelectedId() == 2;
     o.mix = tMix.getToggleState();
     o.mixMono = mixBox.getSelectedItemIndex() == 1;
     o.mp3 = formatBox.getSelectedItemIndex() == 1;
@@ -543,7 +551,11 @@ void ExportPanel::resized()
         r.removeFromTop (8);
     }
     tStems.setBounds (r.removeFromTop (30));
-    tAls.setBounds (r.removeFromTop (30).withTrimmedLeft (24));
+    {
+        auto rr = r.removeFromTop (34).withTrimmedLeft (24);
+        tAls.setBounds (rr.removeFromLeft (230));
+        liveBox.setBounds (rr.reduced (0, 3));
+    }
     {
         auto rr = r.removeFromTop (34).withTrimmedLeft (24);
         lVersion.setBounds (rr.removeFromLeft (126));

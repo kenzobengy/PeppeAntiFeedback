@@ -179,6 +179,7 @@ private:
     void templatePicked (int r, const juce::Array<juce::File>& files);
     void saveAs();
     void collectAll();
+    void packProject (juce::int64 maxBytes);
     void showInfo();
     void switchStudio();
     void clearSolos();

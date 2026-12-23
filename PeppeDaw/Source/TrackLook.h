@@ -30,6 +30,27 @@ namespace look
     void addIconItems (juce::PopupMenu& m, int firstId, const Track& t);
 }
 
+// ascolto dal vivo: altoparlante acceso = esce, barrato = non esce (ma se R e acceso si registra lo stesso)
+class SpeakerButton : public juce::TextButton
+{
+public:
+    SpeakerButton() { setClickingTogglesState (true); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override;
+};
+
+// lucina di registrazione. Rossa: il segnale arriva. Rossa fioca: e arrivato, ora c'e silenzio.
+// Arancione che lampeggia: R e acceso ma non arriva niente, la traccia verrebbe vuota
+class RecLed : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    enum State { Off = -1, Empty = 0, Quiet = 1, Signal = 2 };
+    void set (int newState);          // da chiamare di continuo: qui dentro si lampeggia
+    void paint (juce::Graphics& g) override;
+private:
+    int state = Off;
+    bool lit = true;
+};
+
 // iconcina accanto al nome (non prende i clic)
 class TrackIcon : public juce::Component
 {

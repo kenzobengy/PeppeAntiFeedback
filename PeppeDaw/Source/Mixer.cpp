@@ -246,7 +246,7 @@ void MixerPanel::toggleOutputLink (int oi)
                 }
             t.setSendBal (o.first, 0.0f);
         }
-        const OutputDef right { o.first + 1, false, o.volDb, o.name.isNotEmpty() ? o.name + " R" : String() };
+        const OutputDef right { o.first + 1, false, o.volDb, o.name.isNotEmpty() ? o.name + " R" : String(), o.locked };
         if (o.name.isNotEmpty()) o.name += " L";
         o.stereo = false;
         project.outputs.insert (project.outputs.begin() + oi + 1, right);
@@ -785,9 +785,10 @@ public:
         addAndMakeVisible (solo);
         setupBtn (arm, col::red, [this] (bool v) { track().arm = v; changed(); });
         setupBtn (mon, col::green.darker (0.2f), [this] (bool v) { track().monitor = v; changed(); });
-        mon.setTooltip (TR ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)"));
+        mon.setTooltip (TR ("Ascolto dal vivo: spento registri senza sentire. Il Mute invece zittisce tutta la traccia."));
         mon.setVisible (mode != Mode::Bridge && ! track().fx);
         arm.setVisible (! track().fx);
+        if (! track().fx) addAndMakeVisible (led);
         if (track().fx) { input.setVisible (false); fxLabel.setText ("EFFETTO CONDIVISO", dontSendNotification); }
         fxLabel.setFont (FontOptions (11.0f, Font::bold));
         fxLabel.setJustificationType (Justification::centred);
@@ -984,6 +985,19 @@ public:
         g.setColour (look::trackColour (track()));
         g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
         drawMeter (g, meterArea, level);
+        if (! inArea.isEmpty())
+        {
+            // quello che arriva alla traccia, prima di tutto: si muove anche col Mute o con l'altoparlante spento
+            g.setColour (col::bg);
+            g.fillRect (inArea);
+            const float f = jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (inLevel, -60.0f) + 60.0f) / 60.0f);
+            g.setColour (col::accent);
+            g.fillRect (inArea.withTop (inArea.getBottom() - (int) ((float) inArea.getHeight() * f)));
+            if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (inArea, 1); }
+            g.setColour (col::dim);
+            g.setFont (FontOptions (9.0f, Font::bold));
+            g.drawText ("IN", inArea.expanded (6, 0).withY (inArea.getBottom() + 2).withHeight (11), Justification::centred);
+        }
         if (! clipArea.isEmpty())
         {
             g.setColour (clipOn ? col::red : col::bg);
@@ -1006,6 +1020,10 @@ public:
         if (std::abs (l - level) > 0.005f) { level = l; repaint (meterArea); }
         const bool c = mixer.engine.getClip (index);
         if (c != clipOn) { clipOn = c; repaint (clipArea); }
+        if (track().fx) return;
+        const float in = mixer.engine.getInputLevel (index);
+        if (std::abs (in - inLevel) > 0.002f) { inLevel = in; repaint (inArea); }
+        led.set (track().arm ? mixer.engine.getSignalState (index) : (int) RecLed::Off);
     }
 
     // la spia CLIP resta accesa: si spegne cliccandola
@@ -1044,6 +1062,7 @@ public:
         {
             mute.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 3).reduced (2));
             solo.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2).reduced (2));
+            led.setBounds (bottomBtns.removeFromLeft (16));
             arm.setBounds (bottomBtns.reduced (2));
         }
         else
@@ -1053,7 +1072,9 @@ public:
             solo.setBounds (b1.reduced (2));
             if (! track().fx)
             {
-                arm.setBounds (bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2).reduced (2));
+                auto ar = bottomBtns.removeFromLeft (bottomBtns.getWidth() / 2);
+                led.setBounds (ar.removeFromLeft (18));
+                arm.setBounds (ar.reduced (2));
                 mon.setBounds (bottomBtns.reduced (2));
             }
         }
@@ -1113,6 +1134,8 @@ public:
             r.removeFromTop (4);
         }
         meterArea = r.removeFromRight (12).withTrimmedBottom (22);
+        r.removeFromRight (4);
+        inArea = track().fx ? Rectangle<int>() : r.removeFromRight (6).withTrimmedBottom (22);
         r.removeFromRight (2);
         fader.setBounds (r);
     }
@@ -1139,14 +1162,16 @@ private:
     OwnedArray<TextButton> preBtns;
     std::vector<int> preFx;
     Label fxLabel;
-    Rectangle<int> meterArea, ledArea;
-    float level = 0.0f;
+    Rectangle<int> meterArea, inArea, ledArea;
+    float level = 0.0f, inLevel = 0.0f;
     bool clipOn = false;
     Rectangle<int> clipArea;
     int lastMidi = 0, midiBlink = 0;
 
 public:
-    TextButton mute { "M" }, arm { "R" }, mon { "IN" };
+    TextButton mute { "M" }, arm { "R" };
+    SpeakerButton mon;
+    RecLed led;
     SoloButton solo;
     int trackIndex() const { return index; }
     int heightNeeded() const { return preferredHeight(); }
@@ -1371,7 +1396,7 @@ public:
         menu.onClick = [this] {
             PopupMenu pm;
             pm.addItem (2, TR ("Rinomina..."));
-            pm.addItem (1, "Togli questa uscita");
+            pm.addItem (1, "Togli questa uscita", ! mixer.project.outputs[(size_t) index].locked);
             PopupMenu mv;
             const auto& od = mixer.project.outputs[(size_t) index];
             const int nDev = mixer.numOutputs();
@@ -1387,7 +1412,7 @@ public:
                     }
                 if (freeCh && c != od.first) mv.addItem (100 + c, od.stereo ? "Out " + String (c + 1) + "-" + String (c + 2) : "Out " + String (c + 1));
             }
-            pm.addSubMenu ("Sposta su...", mv, mv.getNumItems() > 0);
+            pm.addSubMenu ("Sposta su...", mv, mv.getNumItems() > 0 && ! od.locked);
             pm.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu), [this] (int r) {
                 auto& mx = mixer; const int i = index;
                 if (r == 1) MessageManager::callAsync ([&mx, i] { mx.removeOutput (i); });
@@ -1433,9 +1458,30 @@ public:
         addAndMakeVisible (name);
         addAndMakeVisible (kind);
         addAndMakeVisible (fader);
+        hold.setClickingTogglesState (true);
+        hold.setWantsKeyboardFocus (false);
+        hold.setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
+        hold.setTooltip ("Blocca il volume di questa uscita: non si sposta per sbaglio mentre suoni");
+        hold.onClick = [this] {
+            if (index < (int) mixer.project.outputs.size()) mixer.project.outputs[(size_t) index].locked = hold.getToggleState();
+            sync();
+            mixer.host.markDirty();
+        };
+        addAndMakeVisible (hold);
+        sync();
     }
 
-    void sync() { if (index < (int) mixer.project.outputs.size()) fader.setValue (mixer.project.outputs[(size_t) index].volDb, dontSendNotification); }
+    void sync()
+    {
+        if (index >= (int) mixer.project.outputs.size()) return;
+        auto& o = mixer.project.outputs[(size_t) index];
+        fader.setValue (o.volDb, dontSendNotification);
+        fader.setEnabled (! o.locked && ! missing);
+        fader.setAlpha (o.locked ? 0.55f : 1.0f);
+        lockBtn.setEnabled (! o.locked);
+        hold.setToggleState (o.locked, dontSendNotification);
+        hold.setButtonText (o.locked ? "Bloccato" : "Blocca");
+    }
 
     void paint (Graphics& g) override
     {
@@ -1462,6 +1508,8 @@ public:
         name.setBounds (nr);
         kind.setBounds (r.removeFromTop (16));
         if (lockBtn.isVisible()) { lockBtn.setBounds (r.removeFromTop (26).reduced (2, 2)); r.removeFromTop (2); }
+        hold.setBounds (r.removeFromTop (24).reduced (2, 1));
+        r.removeFromTop (2);
         meterArea = r.removeFromRight (18).withTrimmedBottom (22);
         fader.setBounds (r);
     }
@@ -1472,7 +1520,7 @@ private:
     MixerPanel& mixer;
     int index;
     Label name, kind;
-    TextButton menu;
+    TextButton menu, hold { "Blocca" };
     // pulsante con il disegno del lucchetto (chiuso = coppia unita, aperto = separate)
     struct LockButton : public TextButton
     {

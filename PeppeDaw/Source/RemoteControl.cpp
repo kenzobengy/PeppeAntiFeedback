@@ -96,7 +96,7 @@ String ProjectView::remoteState()
     if (project.mode == Mode::Rehearsal)
         for (auto& od : project.outputs)
             out.add (Array<var> { project.outputName (od), rnd (od.volDb), od.stereo,
-                                  od.first + (od.stereo ? 1 : 0) < engine.getOutputNames().size() });
+                                  od.first + (od.stereo ? 1 : 0) < engine.getOutputNames().size(), od.locked });
     o->setProperty ("out", out);
     Array<var> mk;
     for (auto& m : project.markers) mk.add (Array<var> { m.name, positionText (m.pos), rnd (m.pos / project.sampleRate) });
@@ -186,7 +186,7 @@ String ProjectView::remoteCommand (const var& v)
     {
         const int i = (int) v["i"];
         if (! isPositiveAndBelow (i, (int) project.outputs.size()) || project.outputName (project.outputs[(size_t) i]) != v["n"].toString()) return {};
-        project.outputs[(size_t) i].volDb = (float) num (v, "v", -60.0, 12.0, project.outputs[(size_t) i].volDb);
+        if (! project.outputs[(size_t) i].locked) project.outputs[(size_t) i].volDb = (float) num (v, "v", -60.0, 12.0, project.outputs[(size_t) i].volDb);
         return remoteTouched();
     }
 

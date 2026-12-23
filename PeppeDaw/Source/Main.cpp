@@ -1,4 +1,5 @@
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "ProjectPack.h"
 #include "Style.h"
 #include "AudioEngine.h"
 #include "StartScreen.h"
@@ -218,7 +219,7 @@ public:
 
     //==============================================================================
     // apertura da fuori: doppio clic su un .pdaw, file o cartella trascinati
-    static bool isProject (const File& f) { return f.hasFileExtension ("pdaw") && f.existsAsFile(); }
+    static bool isProject (const File& f) { return f.hasFileExtension ("pdaw;zip") && f.existsAsFile(); }
 
     static Array<File> projectsIn (const StringArray& paths)
     {
@@ -392,7 +393,7 @@ public:
 
     void chooseProject()
     {
-        chooser = std::make_unique<FileChooser> (TR ("Apri progetto"), project != nullptr && ! project->untitled ? project->folder : dawDocumentsFolder(), "*.pdaw");
+        chooser = std::make_unique<FileChooser> (TR ("Apri progetto"), project != nullptr && ! project->untitled ? project->folder : dawDocumentsFolder(), "*.pdaw;*.zip");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
             if (fc.getResult().existsAsFile()) openAsking (fc.getResult());
         });
@@ -593,8 +594,32 @@ public:
             w->setName (String (APP_NAME " ") + DAW_VERSION_TEXT);
     }
 
+    // progetto ricevuto compresso: si ricostruiscono le registrazioni, poi si apre
+    bool unpackFirst (const File& f)
+    {
+        const bool zip = f.hasFileExtension ("zip");
+        if (! zip && ! ProjectPack::isPacked (f.getParentDirectory())) return false;
+        struct Result { File pdaw; String error; bool ok = false; };
+        auto res = std::make_shared<Result>();
+        res->pdaw = f;
+        Component::SafePointer<MainComponent> sp (this);
+        auto* job = new PackJob (TR ("Apro il progetto compresso..."),
+            [res, f, zip] (ProjectPack::Progress p) {
+                res->ok = zip ? ProjectPack::openZip (f, dawDocumentsFolder(), res->pdaw, p, res->error)
+                              : ProjectPack::expandFolder (f.getParentDirectory(), p, res->error);
+            },
+            [res, sp] (bool) {
+                if (sp == nullptr) return;
+                if (res->ok) sp->openFile (res->pdaw);
+                else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Apri progetto"), res->error);
+            });
+        job->launchThread();
+        return true;
+    }
+
     void openFile (const File& f)
     {
+        if (unpackFirst (f)) return;
         Project p;
         const bool ok = Project::load (f, p);
        #if PALCO_STUDIO_FREE
