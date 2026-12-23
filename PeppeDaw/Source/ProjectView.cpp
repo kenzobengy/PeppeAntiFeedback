@@ -285,6 +285,7 @@ public:
             input.addItem (TR ("MIDI: tutti"), 1);
             auto devs = view.engine.getMidiInputs();
             for (int i = 0; i < devs.size(); ++i) input.addItem ("MIDI: " + devs[i].name, i + 2);
+            for (auto& b : view.engine.getBusyMidiInputs()) { input.addItem ("MIDI: " + b + TR (" (occupata da un altro programma)"), 900 + input.getNumItems()); input.setItemEnabled (899 + input.getNumItems(), false); }
         }
         else
         {
@@ -1256,6 +1257,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     rememberFiles();
     refreshTracks();
     deviceChanged();
+    engine.onMidiDevicesChanged = [this] { midiChanged(); };
     setViewMode (project.viewMode);
     noFocusOnButtons (*this);
     applyGraphicsSpeed();
@@ -1268,6 +1270,8 @@ ProjectView::~ProjectView()
     stressWindow.reset();
     stress.reset();
    #endif
+    engine.onMidiDevicesChanged = nullptr;
+    midiMonitor.reset();
     midiWindow.reset();
     stopTimer();
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
@@ -2563,6 +2567,80 @@ void ProjectView::fixRate()
     }), true);
 }
 
+// Controllo MIDI: cosa arriva da ogni tastiera o batteria, e quali sono occupate da altri programmi
+struct MidiPanel : public Component, private Timer
+{
+    explicit MidiPanel (AudioEngine& e) : engine (e)
+    {
+        again.setButtonText (TR ("Ricollega tutto"));
+        again.onClick = [this] { engine.refreshMidiDevices (true); if (engine.onMidiDevicesChanged) engine.onMidiDevicesChanged(); };
+        addAndMakeVisible (again);
+        setSize (620, 340);
+        startTimerHz (10);
+    }
+    void timerCallback() override { repaint(); }
+    void resized() override { again.setBounds (getLocalBounds().reduced (14).removeFromBottom (36).removeFromRight (170)); }
+    void paint (Graphics& g) override
+    {
+        g.fillAll (col::panel);
+        auto r = getLocalBounds().reduced (14);
+        r.removeFromBottom (46);
+        g.setColour (col::dim);
+        g.setFont (FontOptions (14.0f));
+        g.drawFittedText (TR ("Suona: qui si vede se le note arrivano al programma e da quale dispositivo."), r.removeFromTop (28), Justification::centredLeft, 2);
+        const auto list = engine.getMidiReport();
+        if (list.empty()) { g.setColour (col::text); g.setFont (FontOptions (16.0f)); g.drawText (TR ("Nessuna tastiera MIDI collegata"), r, Justification::centred); return; }
+        for (auto& m : list)
+        {
+            auto row = r.removeFromTop (48);
+            if (row.getHeight() < 40) break;
+            g.setColour (col::lift (0.05f));
+            g.fillRoundedRectangle (row.reduced (0, 2).toFloat(), 5.0f);
+            row.reduce (10, 5);
+            g.setColour (m.open ? col::green : col::red);
+            g.fillEllipse (row.removeFromLeft (12).withSizeKeepingCentre (10, 10).toFloat());
+            row.removeFromLeft (8);
+            g.setColour (col::text);
+            g.setFont (FontOptions (15.0f, Font::bold));
+            g.drawText (m.name, row.removeFromTop (19), Justification::centredLeft);
+            g.setColour (col::dim);
+            g.setFont (FontOptions (13.0f));
+            const auto t = ! m.open ? TR ("Occupata da un altro programma: chiudilo e si collega da sola")
+                           : m.notes + m.others > 0 ? TR ("Note arrivate: ") + String (m.notes) + (m.last.isNotEmpty() ? "   -   " + m.last : String())
+                           : m.sync > 0 ? TR ("Collegata, ma finora manda solo la sincronia: nessuna nota") : TR ("Collegata, nessuna nota arrivata");
+            g.drawText (t, row, Justification::centredLeft);
+        }
+    }
+    AudioEngine& engine;
+    TextButton again;
+};
+
+void ProjectView::showMidiPanel()
+{
+    if (midiMonitor == nullptr)
+    {
+        DialogWindow::LaunchOptions o;
+        o.content.setOwned (new MidiPanel (engine));
+        o.dialogTitle = TR ("Controllo MIDI");
+        o.dialogBackgroundColour = col::panel;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.componentToCentreAround = this;
+        midiMonitor.reset (o.create());
+    }
+    keepOnScreen (*midiMonitor);
+    midiMonitor->setVisible (true);
+    midiMonitor->toFront (true);
+}
+
+void ProjectView::midiChanged()
+{
+    for (auto& r : rows) r->refreshInputs();
+    mixer->refresh();
+    noFocusOnButtons (*mixer);
+}
+
 void ProjectView::showStress()
 {
    #if ! PALCO_STUDIO_FREE
@@ -2761,6 +2839,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
     else if (name == "Audio")
     {
         add (m, TR ("Scheda audio..."), [] (ProjectView& v) { if (v.onAudioSettings) v.onAudioSettings(); }, ok);
+        add (m, TR ("Controllo MIDI..."), [] (ProjectView& v) { v.showMidiPanel(); });
         m.addSeparator();
         const int bad = engine.plugins.known.getBlacklistedFiles().size();
         add (m, TR ("Cerca plugin nuovi"), [] (ProjectView& v) { v.scanPlugins(); }, ok);
@@ -3151,6 +3230,7 @@ bool ProjectView::keyPressed (const KeyPress& k)
 
 void ProjectView::timerCallback()
 {
+    if (const auto now = Time::getMillisecondCounter(); now - lastMidiTry > 3000) { lastMidiTry = now; engine.retryBusyMidi(); }
     const auto pos = engine.getPosition();
     timeLabel.setText (positionText (pos) + (project.showBars ? "   " + fmtTime (pos / project.sampleRate).dropLastCharacters (4) : String()),
                        dontSendNotification);

@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "Templates.h"
 #include "Lang.h"
 #include "ResourceCheck.h"
 #include "PluginChooser.h"
@@ -562,17 +563,62 @@ public:
         if (ps.disabled || ! loaded) m.addItem (6, TR ("Prova un'altra versione o scegli un sostituto..."));
         m.addItem (7, TR ("Sostituisci con..."));
         m.addItem (5, TR ("Rimuovi plugin"));
+        const auto presets = loaded ? PluginPresets::list (PluginPresets::describe (*mixer.engine.getPlugin (index, s)).name) : Array<File>();
+        m.addSeparator();
+        PopupMenu load, del;
+        for (int i = 0; i < presets.size(); ++i)
+        {
+            load.addItem (1000 + i, presets[i].getFileNameWithoutExtension());
+            del.addItem (5000 + i, presets[i].getFileNameWithoutExtension());
+        }
+        m.addSubMenu (TR ("Richiama un preset"), load, ! presets.isEmpty());
+        m.addItem (8, TR ("Salva come preset..."), loaded);
+        m.addSubMenu (TR ("Elimina un preset"), del, ! presets.isEmpty());
         auto sp = Component::SafePointer<ChainView> (this);
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp, s] (int r) {
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp, s, presets] (int r) {
             if (sp == nullptr || r == 0) return;
             auto& mx = sp->mixer;
             const int index = sp->index;
+            if (r == 8) sp->savePreset (s);
+            if (r >= 5000 && r - 5000 < presets.size()) presets[r - 5000].moveToTrash();
+            else if (r >= 1000 && r - 1000 < presets.size())
+                if (auto* p = mx.engine.getPlugin (index, s))
+                {
+                    String err;
+                    if (PluginPresets::load (*p, presets[r - 1000], err)) mx.host.markDirty();
+                    else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Preset", err);
+                }
             if (r == 3) mx.host.openPluginEditor (index, s);
             if (r == 4) { mx.engine.setBypass (index, s, ! sp->track().plugins[(size_t) s].bypass); mx.host.markDirty(); sp->sync(); }
             if (r == 5) { mx.host.closePluginEditors (index); mx.engine.removePlugin (index, s); mx.host.markDirty(); sp->sync(); }
             if (r == 6) mx.host.fixPlugins();
             if (r == 7) mx.choosePlugin (index, s);
         });
+    }
+
+    void savePreset (int s)
+    {
+        auto* aw = new AlertWindow (TR ("Salva come preset"), TR ("Nome del preset (es. Voce Peppe):"), MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor ("n", "");
+        aw->addButton (TR ("Salva"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
+        auto sp = Component::SafePointer<ChainView> (this);
+        aw->enterModalState (true, ModalCallbackFunction::create ([sp, s, aw] (int res) {
+            const auto n = aw->getTextEditorContents ("n").trim();
+            if (sp == nullptr || res != 1 || n.isEmpty()) return;
+            auto* p = sp->mixer.engine.getPlugin (sp->index, s);
+            if (p == nullptr) return;
+            const auto f = PluginPresets::folder (PluginPresets::describe (*p).name).getChildFile (File::createLegalFileName (n) + ".ppreset");
+            auto write = [sp, s, n] {
+                if (sp == nullptr) return;
+                String err;
+                if (auto* q = sp->mixer.engine.getPlugin (sp->index, s))
+                    if (! PluginPresets::save (*q, n, err)) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Preset", err);
+            };
+            if (! f.existsAsFile()) { write(); return; }
+            AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Preset", TR ("Esiste gi\xc3\xa0 un preset con questo nome. Lo sostituisco?"), TR ("S\xc3\xac"), "No", sp.getComponent(),
+                                          ModalCallbackFunction::create ([write] (int ok) { if (ok) write(); }));
+        }), true);
     }
 
     // trascinamento: posizione di arrivo nella catena
@@ -840,6 +886,7 @@ public:
         midiDev.addItem (TR ("MIDI: tutti i dispositivi"), 1);
         auto devs = mixer.engine.getMidiInputs();
         for (int i = 0; i < devs.size(); ++i) midiDev.addItem ("MIDI: " + devs[i].name, i + 2);
+        for (auto& b : mixer.engine.getBusyMidiInputs()) { midiDev.addItem ("MIDI: " + b + TR (" (occupata da un altro programma)"), 900 + midiDev.getNumItems()); midiDev.setItemEnabled (899 + midiDev.getNumItems(), false); }
         midiOut.clear (dontSendNotification);
         midiOut.addItem (TR ("Uscita MIDI: nessuna"), 1);
         auto outsM = mixer.engine.getMidiOutputs();

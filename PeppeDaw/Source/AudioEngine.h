@@ -131,8 +131,13 @@ public:
     {
         previewReq = ((juce::uint32) (track + 1) << 20) | ((juce::uint32) (channel & 15) << 16) | ((juce::uint32) pitch << 8) | (juce::uint32) juce::jlimit (1, 127, velocity);
     }
-    void refreshMidiDevices();
+    void refreshMidiDevices (bool reopenAll = false);
+    std::function<void()> onMidiDevicesChanged;               // tastiera accesa, spenta, collegata o liberata
+    void retryBusyMidi();
+    struct MidiInfo { juce::String name, last; int notes = 0, others = 0, sync = 0; bool open = true; };
+    std::vector<MidiInfo> getMidiReport();
     juce::Array<juce::MidiDeviceInfo> getMidiInputs() const   { return midiInInfo; }
+    juce::StringArray getBusyMidiInputs() const               { return midiBusy; }
     juce::Array<juce::MidiDeviceInfo> getMidiOutputs() const  { return juce::MidiOutput::getAvailableDevices(); }
 
     // riascolto su un'altra scheda (Bridge)
@@ -225,7 +230,11 @@ private:
         std::unique_ptr<juce::MidiInput> device;
         juce::MidiMessageCollector collector;
         juce::MidiBuffer block;
+        int notes = 0, others = 0, sync = 0;          // per il controllo MIDI (sotto midiLock)
+        juce::MidiMessage last { 0xf8 };
     };
+    void closeMidi (std::vector<std::unique_ptr<MidiIn>>&);
+    juce::MidiDeviceListConnection midiWatch;
 
     void renderTracks (const float* const* in, int numIn, float* const* out, int numOut, int n, int midiOffset,
                        juce::int64 pos, bool play, bool rec, bool offline, juce::AudioBuffer<float>& master,
@@ -273,6 +282,7 @@ private:
 
     std::vector<std::unique_ptr<MidiIn>> midiIns;
     juce::Array<juce::MidiDeviceInfo> midiInInfo;
+    juce::StringArray midiBusy;                       // tastiere che un altro programma tiene occupate
     juce::CriticalSection midiLock;
     std::map<juce::String, std::unique_ptr<juce::MidiOutput>> midiOuts;
     juce::Array<juce::MidiDeviceInfo> midiOutInfo;

@@ -107,6 +107,7 @@ AudioEngine::AudioEngine()
     deviceManager.initialise (256, 256, saved.get(), true);
     deviceManager.addAudioCallback (this);
     refreshMidiDevices();
+    midiWatch = MidiDeviceListConnection::make ([this] { refreshMidiDevices(); if (onMidiDevicesChanged) onMidiDevicesChanged(); });
 }
 
 AudioEngine::~AudioEngine()
@@ -116,9 +117,10 @@ AudioEngine::~AudioEngine()
     deviceManager.removeAudioCallback (this);
     saveDeviceState();
     {
-        const ScopedLock ml (midiLock);
-        for (auto& m : midiIns) if (m->device) m->device->stop();
-        midiIns.clear();
+        midiWatch = {};
+        std::vector<std::unique_ptr<MidiIn>> gone;
+        { const ScopedLock ml (midiLock); std::swap (gone, midiIns); }
+        closeMidi (gone);
     }
     midiOuts.clear();
     {
@@ -503,43 +505,97 @@ void AudioEngine::updateTrackFlags()
 }
 
 //==============================================================================
-void AudioEngine::refreshMidiDevices()
+// la chiusura aspetta che il driver finisca: mai tenendo il blocco, che al driver serve per consegnare le note
+void AudioEngine::closeMidi (std::vector<std::unique_ptr<MidiIn>>& gone)
 {
-    auto avail = MidiInput::getAvailableDevices();
+    for (auto& m : gone) if (m->device) m->device->stop();
+    gone.clear();
+}
+
+void AudioEngine::refreshMidiDevices (bool reopenAll)
+{
+    const auto avail = MidiInput::getAvailableDevices();
+    std::vector<std::unique_ptr<MidiIn>> gone;
     {
         const ScopedLock ml (midiLock);
-        // chiude i dispositivi scollegati e apre quelli nuovi
         for (int i = (int) midiIns.size(); --i >= 0;)
         {
             bool still = false;
             for (auto& a : avail) if (a.identifier == midiIns[(size_t) i]->info.identifier) still = true;
-            if (! still) { if (midiIns[(size_t) i]->device) midiIns[(size_t) i]->device->stop(); midiIns.erase (midiIns.begin() + i); }
+            if (still && ! reopenAll) continue;
+            gone.push_back (std::move (midiIns[(size_t) i]));
+            midiIns.erase (midiIns.begin() + i);
         }
-        for (auto& a : avail)
+    }
+    closeMidi (gone);
+    StringArray busy;
+    for (auto& a : avail)
+    {
+        bool have = false;
+        for (auto& m : midiIns) if (m->info.identifier == a.identifier) have = true;    // l'elenco cambia solo su questo thread
+        if (have) continue;
+        auto mi = std::make_unique<MidiIn>();
+        mi->info = a;
+        mi->collector.reset (curRate);
+        mi->device = MidiInput::openDevice (a.identifier, this);
+        if (mi->device == nullptr) { busy.add (a.name); continue; }                      // occupato da un altro programma
+        auto* dev = mi->device.get();
         {
-            bool have = false;
-            for (auto& m : midiIns) if (m->info.identifier == a.identifier) have = true;
-            if (have) continue;
-            auto mi = std::make_unique<MidiIn>();
-            mi->info = a;
-            mi->collector.reset (curRate);
-            mi->device = MidiInput::openDevice (a.identifier, this);
-            if (mi->device == nullptr) continue;   // occupato da un altro programma
-            mi->device->start();
+            const ScopedLock ml (midiLock);
             midiIns.push_back (std::move (mi));
         }
-        midiInInfo.clearQuick();
-        for (auto& m : midiIns) midiInInfo.add (m->info);
+        dev->start();
+        Diag::log ("MIDI aperto: " + a.name);
     }
+    if (busy != midiBusy) for (auto& b : busy) Diag::log ("MIDI occupato da un altro programma: " + b);
+    midiBusy = busy;
+    midiInInfo.clearQuick();
+    for (auto& m : midiIns) midiInInfo.add (m->info);
     midiOutInfo = MidiOutput::getAvailableDevices();
     updateTrackFlags();
+}
+
+// una tastiera occupata si puo liberare quando l'altro programma si chiude: si riprova da soli
+void AudioEngine::retryBusyMidi()
+{
+    if (midiBusy.isEmpty() || isRecording()) return;
+    const int before = midiBusy.size();
+    refreshMidiDevices();
+    if (midiBusy.size() != before && onMidiDevicesChanged) onMidiDevicesChanged();
+}
+
+std::vector<AudioEngine::MidiInfo> AudioEngine::getMidiReport()
+{
+    std::vector<MidiInfo> v;
+    {
+        const ScopedLock ml (midiLock);
+        for (auto& m : midiIns)
+        {
+            MidiInfo i;
+            i.name = m->info.name; i.notes = m->notes; i.others = m->others; i.sync = m->sync;
+            const auto& l = m->last;
+            if (l.isNoteOn()) i.last = TR ("nota ") + String (l.getNoteNumber()) + " (" + MidiMessage::getMidiNoteName (l.getNoteNumber(), true, true, 3) + ")"
+                                       + TR (", forza ") + String ((int) l.getVelocity()) + TR (", canale ") + String (l.getChannel());
+            else if (l.isController()) i.last = TR ("comando ") + String (l.getControllerNumber()) + " = " + String (l.getControllerValue()) + TR (", canale ") + String (l.getChannel());
+            v.push_back (i);
+        }
+    }
+    for (auto& b : midiBusy) { MidiInfo i; i.name = b; i.open = false; v.push_back (i); }
+    return v;
 }
 
 void AudioEngine::handleIncomingMidiMessage (MidiInput* src, const MidiMessage& m)
 {
     const ScopedLock ml (midiLock);
     for (auto& mi : midiIns)
-        if (mi->device.get() == src) { mi->collector.addMessageToQueue (m); break; }
+        if (mi->device.get() == src)
+        {
+            if (m.getRawDataSize() > 0 && m.getRawData()[0] >= 0xf8) { ++mi->sync; break; }      // sincronia e segnali di presenza: non sono note
+            if (m.isNoteOn()) ++mi->notes; else if (! m.isNoteOff()) ++mi->others;
+            if (m.isNoteOn() || m.isController()) mi->last = m;
+            mi->collector.addMessageToQueue (m);
+            break;
+        }
 }
 
 MidiOutput* AudioEngine::midiOutput (int index)

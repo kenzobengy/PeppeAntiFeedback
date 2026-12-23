@@ -154,3 +154,60 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
     if (missing > 0) report << "  Plugin non trovati su questo computer: " << missing;
     return true;
 }
+
+//==============================================================================
+PluginDescription PluginPresets::describe (AudioProcessor& p)
+{
+    if (auto* i = dynamic_cast<AudioPluginInstance*> (&p)) return i->getPluginDescription();
+    PluginDescription d;
+    d.name = p.getName();
+    return d;
+}
+
+File PluginPresets::folder (const String& plugin)
+{
+    return dawDocumentsFolder().getChildFile ("Preset plugin").getChildFile (File::createLegalFileName (plugin.trim()));
+}
+
+Array<File> PluginPresets::list (const String& plugin)
+{
+    auto out = folder (plugin).findChildFiles (File::findFiles, false, "*.ppreset");
+    out.sort();
+    return out;
+}
+
+bool PluginPresets::save (AudioProcessor& p, const String& name, String& error)
+{
+    const auto n = File::createLegalFileName (name.trim());
+    if (n.isEmpty()) { error = TR ("Nome non valido"); return false; }
+    const auto d = describe (p);
+    MemoryBlock mb;
+    p.getStateInformation (mb);
+    auto* o = new DynamicObject();
+    o->setProperty ("formato", "PalcoDawPresetPlugin");
+    o->setProperty ("plugin", d.name);
+    o->setProperty ("tipo", d.pluginFormatName);
+    o->setProperty ("stato", mb.toBase64Encoding());
+    o->setProperty ("parametri", PluginHost::snapshotParams (p));
+    auto dir = folder (d.name);
+    dir.createDirectory();
+    if (! dir.getChildFile (n + ".ppreset").replaceWithText (JSON::toString (var (o)))) { error = TR ("Impossibile scrivere il preset"); return false; }
+    return true;
+}
+
+bool PluginPresets::load (AudioProcessor& p, const File& f, String& error)
+{
+    const auto v = JSON::parse (f.loadFileAsString());
+    const auto d = describe (p);
+    MemoryBlock mb;
+    if (v.getProperty ("plugin", {}).toString() != d.name) { error = TR ("Preset non valido"); return false; }
+    if (v.getProperty ("tipo", {}).toString() == d.pluginFormatName && mb.fromBase64Encoding (v.getProperty ("stato", {}).toString()) && mb.getSize() > 0)
+    {
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        return true;
+    }
+    // stesso plugin in un altro formato (AU e VST3): si copiano i parametri per nome
+    if (PluginHost::applyParams (p, v.getProperty ("parametri", {}).toString()) > 0) return true;
+    error = TR ("Preset non valido");
+    return false;
+}

@@ -24,6 +24,8 @@ public:
 
     void refreshTracks();
     void deviceChanged();
+    void midiChanged();
+    void showMidiPanel();
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -225,6 +227,8 @@ private:
     std::unique_ptr<StressTest> stress;          // prova di tenuta (Bridge)
    #endif
     std::unique_ptr<juce::DialogWindow> stressWindow;
+    std::unique_ptr<juce::DialogWindow> midiMonitor;
+    juce::uint32 lastMidiTry = 0;
     juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };
 
