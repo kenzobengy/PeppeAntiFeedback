@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Style.h"
 #include "AudioEngine.h"
+#include "Lang.h"
 
 // Finestra "Scegli plugin": ricerca, preferiti, ultimi usati, categorie, produttori, nascosti.
 // Se un plugin c'e sia VST3 sia AU, compare solo il VST3 (progetti uguali su Mac e Windows).
@@ -61,7 +62,7 @@ private:
             if (sel) g.fillAll (col::accent.withAlpha (0.45f));
             g.setColour (col::text);
             g.setFont (juce::FontOptions (15.0f));
-            g.drawText (items[row], 10, 0, w - 14, h, juce::Justification::centredLeft, true);
+            g.drawText (TR (items[row].toRawUTF8()), 10, 0, w - 14, h, juce::Justification::centredLeft, true);
         }
         void listBoxItemClicked (int row, const juce::MouseEvent& e) override
         {
@@ -71,6 +72,6 @@ private:
             if (owner.view == 3 && (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 600)) owner.groupMenu (name);
         }
     } groupModel { *this };
-    juce::TextButton bInsert { "Inserisci" }, bScan { "Cerca plugin installati..." }, bCancel { "Annulla" }, bNewCat { "+ Nuova categoria" };
+    juce::TextButton bInsert { TR ("Inserisci") }, bScan { TR ("Cerca plugin installati...") }, bCancel { TR ("Annulla") }, bNewCat { TR ("+ Nuova categoria") };
     juce::Label hint;
 };

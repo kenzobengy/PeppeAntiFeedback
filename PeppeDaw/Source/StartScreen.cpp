@@ -1,5 +1,6 @@
 #include "StartScreen.h"
 #include "PluginHost.h"
+#include "Lang.h"
 
 using namespace juce;
 
@@ -8,16 +9,27 @@ static const int bitsList[] = { 16, 24, 32 };
 
 StartScreen::StartScreen()
 {
-    title.setText (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dontSendNotification);
+    title.setText (String (APP_NAME " ") + DAW_VERSION_TEXT, dontSendNotification);
     title.setFont (FontOptions (34.0f, Font::bold));
+   #if PALCO_STUDIO_FREE
+    subtitle.setText (TR ("Daw leggera per registrare, montare e mixare"), dontSendNotification);
+    addAndMakeVisible (bLang);
+    bLang.onClick = [this] {
+        PopupMenu m;
+        const String names[] = { TR ("Come il sistema"), "Italiano", "English" };
+        for (int i = 0; i < 3; ++i) m.addItem (1 + i, names[i], true, languageChoice == i);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bLang), [this] (int r) { if (r > 0 && onLanguage) onLanguage (r - 1); });
+    };
+   #else
     subtitle.setText ("Daw leggera per il palco, la sala prove e lo studio", dontSendNotification);
+   #endif
     footer.setText (String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia"), dontSendNotification);
     footer.setFont (FontOptions (12.0f));
     footer.setColour (Label::textColourId, col::dim.withAlpha (0.7f));
     footer.setJustificationType (Justification::centredRight);
     subtitle.setFont (FontOptions (17.0f));
     subtitle.setColour (Label::textColourId, col::dim);
-    recentTitle.setText ("Progetti recenti", dontSendNotification);
+    recentTitle.setText (TR ("Progetti recenti"), dontSendNotification);
     recentTitle.setFont (FontOptions (17.0f, Font::bold));
     recentTitle.setColour (Label::textColourId, col::accent);
     for (auto* c : { (Component*) &title, (Component*) &subtitle, (Component*) &footer, (Component*) &recentTitle, (Component*) &bNew,
@@ -27,7 +39,7 @@ StartScreen::StartScreen()
 
     bNew.onClick = [this] { showNewPanel (true); };
     bOpen.onClick = [this] {
-        chooser = std::make_unique<FileChooser> ("Apri progetto",
+        chooser = std::make_unique<FileChooser> (TR ("Apri progetto"),
                     parentFolder, "*.pdaw");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
@@ -40,24 +52,26 @@ StartScreen::StartScreen()
     };
     bTheme.onClick = [this] {
         PopupMenu m;
-        const char* names[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
+        const String names[] = { TR ("Scuro"), TR ("Chiaro"), TR ("Sole (contrasto massimo)") };
         for (int i = 0; i < 3; ++i) m.addItem (1 + i, names[i], true, col::theme == i);
         m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bTheme), [this] (int r) { if (r > 0 && onTheme) onTheme (r - 1); });
     };
     bAudio.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
     bInfo.onClick = [this] {
         const bool dbg = isDebug && isDebug();
-        auto* aw = new AlertWindow ("Informazioni",
-            String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + String::fromUTF8 ("\n\xc2\xa9 2026 Giuseppe Madonia\n\n"
+        auto* aw = new AlertWindow (TR ("Informazioni"),
+            String (APP_NAME " ") + DAW_VERSION_TEXT + String::fromUTF8 ("\n\xc2\xa9 2026 Giuseppe Madonia\n\n"
+           #if ! PALCO_STUDIO_FREE
             "Tre modalit\xc3\xa0:\n"
             "Bridge Mixer: ponte tra mixer digitale e computer (In N -> plugin -> Out N)\n"
             "Rehearsal Room: sala prove, ogni traccia va alle uscite con le sue manopole\n"
             "Studio: registrazione e modifica delle tracce\n\n"
-            "Diagnostica: ") + (dbg ? "modalita debug ACCESA" : "registro normale"),
+           #endif
+            ) + TR ("Diagnostica: ") + (dbg ? TR ("modalita debug ACCESA") : TR ("registro normale")),
             MessageBoxIconType::InfoIcon, this);
         aw->addButton ("OK", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
-        aw->addButton (dbg ? "Spegni debug" : "Accendi debug", 1);
-        aw->addButton ("Crea rapporto per l'assistenza", 2);
+        aw->addButton (dbg ? TR ("Spegni debug") : TR ("Accendi debug"), 1);
+        aw->addButton (TR ("Crea rapporto per l'assistenza"), 2);
         aw->enterModalState (true, ModalCallbackFunction::create ([this, dbg] (int r) {
             if (r == 1 && setDebug) setDebug (! dbg);
             if (r == 2 && onReport) onReport();
@@ -66,11 +80,11 @@ StartScreen::StartScreen()
 
     // ---- pannello nuovo progetto
     addChildComponent (newPanel);
-    nTitle.setText ("NUOVO PROGETTO", dontSendNotification);
+    nTitle.setText (TR ("NUOVO PROGETTO"), dontSendNotification);
     nTitle.setFont (FontOptions (20.0f, Font::bold));
     nTitle.setColour (Label::textColourId, col::accent);
-    lName.setText ("Nome", dontSendNotification);
-    lFolder.setText ("Cartella", dontSendNotification);
+    lName.setText (TR ("Nome"), dontSendNotification);
+    lFolder.setText (TR ("Cartella"), dontSendNotification);
     lMode.setText (String::fromUTF8 ("Modalit\xc3\xa0"), dontSendNotification);
     modeBox.addItem ("Bridge Mixer  (ponte con il mixer dal vivo)", 1);
     modeBox.addItem ("Rehearsal Room  (sala prove)", 2);
@@ -91,16 +105,16 @@ StartScreen::StartScreen()
     newPanel.addChildComponent (outsBox);
     modeInfo.setColour (Label::textColourId, col::dim);
     modeInfo.setJustificationType (Justification::topLeft);
-    lRate.setText ("Frequenza", dontSendNotification);
-    lBits.setText ("Bit", dontSendNotification);
-    lTracks.setText ("Tracce", dontSendNotification);
+    lRate.setText (TR ("Frequenza"), dontSendNotification);
+    lBits.setText (TR ("Bit"), dontSendNotification);
+    lTracks.setText (TR ("Tracce"), dontSendNotification);
     for (auto* l : { &lName, &lFolder, &lMode, &modeInfo, &lRate, &lBits, &lTracks, &resInfo, &folderPath })
     { l->setFont (FontOptions (16.0f)); newPanel.addAndMakeVisible (*l); }
     resInfo.setJustificationType (Justification::topLeft);
     resInfo.setColour (Label::textColourId, col::orange);
     folderPath.setColour (Label::textColourId, col::dim);
     nameEd.setFont (FontOptions (17.0f));
-    rateBox.addItemList ({ "44,1 kHz", "48 kHz", "88,2 kHz", "96 kHz" }, 1);
+    rateBox.addItemList ({ TR ("44,1 kHz"), "48 kHz", TR ("88,2 kHz"), "96 kHz" }, 1);
     bitsBox.addItemList ({ "16 bit", "24 bit", "32 bit float" }, 1);
     tracksSl.setRange (1, 64, 1);
     tracksSl.setTextBoxStyle (Slider::TextBoxRight, false, 70, 28);
@@ -110,10 +124,14 @@ StartScreen::StartScreen()
                      (Component*) &bUseSuggested })
         newPanel.addAndMakeVisible (c);
 
+   #if PALCO_STUDIO_FREE
+    // c'e solo lo Studio: niente da scegliere
+    for (auto* c : { (Component*) &lMode, (Component*) &modeBox, (Component*) &modeInfo }) newPanel.removeChildComponent (c);
+   #endif
     parentFolder = dawDocumentsFolder();
     updateModeInfo();
     bFolder.onClick = [this] {
-        chooser = std::make_unique<FileChooser> ("Cartella dei progetti", parentFolder);
+        chooser = std::make_unique<FileChooser> (TR ("Cartella dei progetti"), parentFolder);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
             if (f.isDirectory()) { parentFolder = f; folderPath.setText (f.getFullPathName(), dontSendNotification); }
@@ -184,7 +202,7 @@ void StartScreen::showNewPanel (bool show)
 {
     newPanel.setVisible (show);
     for (auto* c : { (Component*) &bNew, (Component*) &bOpen, (Component*) &bOpenRecent, (Component*) &recentList,
-                     (Component*) &bAudio, (Component*) &bTheme, (Component*) &bInfo, (Component*) &recentTitle })
+                     (Component*) &bAudio, (Component*) &bTheme, (Component*) &bLang, (Component*) &bInfo, (Component*) &recentTitle })
         c->setVisible (! show);
     if (! show) return;
 
@@ -192,7 +210,7 @@ void StartScreen::showNewPanel (bool show)
     for (auto* c : { (Component*) &lName, (Component*) &nameEd, (Component*) &lFolder, (Component*) &bFolder, (Component*) &folderPath })
         c->setVisible (false);
     fillOutputs();
-    resInfo.setText ("Controllo del computer in corso...", dontSendNotification);
+    resInfo.setText (TR ("Controllo del computer in corso..."), dontSendNotification);
     repaint();
     suggestion = runResourceCheck (getCardRate ? getCardRate() : 0.0);
     resInfo.setText (suggestion.description, dontSendNotification);
@@ -204,7 +222,7 @@ void StartScreen::create()
 {
     // progetto nuovo: sta nella cartella di lavoro finche non lo salvi
     Project p;
-    p.name = "Senza titolo";
+    p.name = TR ("Senza titolo");
     p.folder = PluginHost::dataFolder().getChildFile ("Lavoro").getChildFile ("Nuovo " + Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
     p.untitled = true;
     p.sampleRate = rates[jlimit (0, 3, rateBox.getSelectedItemIndex())];
@@ -223,7 +241,7 @@ void StartScreen::create()
     for (int i = 0; i < nt; ++i)
     {
         Track t;
-        t.name = "Traccia " + String (i + 1);
+        t.name = TR ("Traccia ") + String (i + 1);
         p.setupTrackForMode (t, i);   // ingresso corrispondente, se esiste
         p.tracks.push_back (t);
     }
@@ -250,8 +268,9 @@ void StartScreen::resized()
     footer.setBounds (getLocalBounds().removeFromBottom (24).reduced (16, 2));
     r.removeFromTop (16);
     auto left = r.removeFromLeft (jmin (320, r.getWidth() / 3));
-    for (auto* b : { &bNew, &bOpen, &bAudio, &bTheme, &bInfo })
+    for (auto* b : { &bNew, &bOpen, &bAudio, &bTheme, &bLang, &bInfo })
     {
+        if (b->getParentComponent() == nullptr) continue;
         b->setBounds (left.removeFromTop (64).reduced (0, 6));
         left.removeFromTop (6);
     }
@@ -272,6 +291,7 @@ void StartScreen::resized()
         c.setBounds (rr.reduced (0, 4));
         q.removeFromTop (4);
     };
+   #if ! PALCO_STUDIO_FREE
     row (lMode, modeBox);
     {
         auto rr = q.removeFromTop (36);
@@ -279,6 +299,7 @@ void StartScreen::resized()
         modeInfo.setBounds (rr);
         q.removeFromTop (4);
     }
+   #endif
     row (lRate, rateBox);
     row (lBits, bitsBox);
     row (lTracks, tracksSl);

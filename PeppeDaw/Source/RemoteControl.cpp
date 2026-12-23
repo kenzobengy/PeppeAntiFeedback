@@ -282,15 +282,6 @@ void ProjectView::remoteFlushUi()
     remoteSyncEqWindows();
 }
 
-void ProjectView::applySoundcheck (bool on)
-{
-    engine.setSoundcheck (on);
-    bSoundcheck.setToggleState (on, dontSendNotification);
-    banner.setVisible (on);
-    if (on) banner.toFront (false);
-    resized();
-}
-
 // valore scritto dal plugin, con l'unita di misura solo se manca
 static String paramText (AudioProcessorParameter& p, float val)
 {

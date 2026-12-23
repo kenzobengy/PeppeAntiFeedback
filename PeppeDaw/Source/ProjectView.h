@@ -7,8 +7,11 @@
 #include "AudioEngine.h"
 #include "Mixer.h"
 #include "AudioImporter.h"
-#include "StressTest.h"
+#if ! PALCO_STUDIO_FREE
+ #include "StressTest.h"
+#endif
 #include "Buttons.h"
+#include "Lang.h"
 
 // Vista del progetto: barre di comando + timeline + mixer (quattro modi di vista)
 class ProjectView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener,
@@ -40,7 +43,12 @@ public:
     void remoteFlushUi();
     void setRemoteStatus (bool on, int clients);
     void showStress();
+   #if PALCO_STUDIO_FREE
+    bool stressRunning() const { return false; }
+   #else
     bool stressRunning() const { return stress != nullptr && stress->isRunning(); }
+   #endif
+    std::function<void (int)> onLanguage;                 // StudioFree: cambio di lingua
     std::function<void (int)> onTheme;                    // cambio di tema: la finestra si ricostruisce, l'audio no
     void takeStateFrom (ProjectView& old);                // zoom, posizione e "annulla" passano alla vista nuova
     bool keepSoundcheck = false;
@@ -110,6 +118,14 @@ public:
     void chooseImport (int track, juce::int64 at);
     void showNote (const juce::String& text);
 
+   #if PALCO_STUDIO_FREE
+    // editor delle note MIDI e importazione dei .mid
+    void openMidiEditor (int track, int clip);
+    void newMidiClip (int track, juce::int64 at);
+    void chooseMidi (int track, juce::int64 at);
+    void importMidi (const juce::File& f, int track, juce::int64 at);
+   #endif
+
     AudioEngine& engine;
     Project& project;
 
@@ -122,6 +138,7 @@ private:
     class ScanJob;
     class WorkJob;
     class RubberBand;
+    class MidiWindow;
 
     void timerCallback() override;
     void scrollBarMoved (juce::ScrollBar*, double newStart) override;
@@ -164,7 +181,7 @@ private:
     void noFocusOnButtons (juce::Component& c);
 
     // riga 1: Salva, trasporto, tempo e metronomo (gli altri comandi sono nella barra dei menu)
-    juce::TextButton bSave { "Salva" };
+    juce::TextButton bSave { TR ("Salva") };
     juce::Label nameLabel, status;
     juce::TextButton cpuBtn;
     int uiHz = 30;
@@ -176,9 +193,9 @@ private:
     // riga 2: vista e strumenti della modalita
     juce::TextButton bViews[2];
     LensButton bZoomOut { false }, bZoomIn { true };
-    juce::TextButton bSplit { "Dividi" }, bUndo { "Annulla" }, bRedo { "Ripeti" }, bSoundcheck { "SOUNDCHECK" },
-                     bNoSolo { "Togli tutti i Solo" }, bStudio { "Passa a Studio" };
-    juce::TextButton bSnap { "Blocca griglia" };
+    juce::TextButton bSplit { TR ("Dividi") }, bUndo { lang::undoWord() }, bRedo { TR ("Ripeti") }, bSoundcheck { "SOUNDCHECK" },
+                     bNoSolo { TR ("Togli tutti i Solo") }, bStudio { "Passa a Studio" };
+    juce::TextButton bSnap { TR ("Blocca griglia") };
     juce::Label banner;
     int topH = 100;                                  // altezza delle due righe
 
@@ -197,10 +214,14 @@ private:
     juce::OwnedArray<PluginWindow> pluginWindows;
     juce::OwnedArray<EqWindow> eqWindows;
     void closeEqWindow (EqWindow* w);
+    std::unique_ptr<juce::DocumentWindow> midiWindow;
+    void placeMidi (const juce::File& f, int track, juce::int64 at, bool fileTempo);
     void keepWindowsOnTop();
     void updateWindowTitles();
     bool wasForeground = false;
+   #if ! PALCO_STUDIO_FREE
     std::unique_ptr<StressTest> stress;          // prova di tenuta (Bridge)
+   #endif
     std::unique_ptr<juce::DialogWindow> stressWindow;
     juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };

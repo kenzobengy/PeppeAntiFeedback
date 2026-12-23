@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "Lang.h"
 #include "Diag.h"
 #include <cmath>
 #include <map>
@@ -8,9 +9,13 @@ using namespace juce;
 static PropertiesFile::Options propOptions()
 {
     PropertiesFile::Options o;
-    o.applicationName = "PalcoDawLite";
+    o.applicationName = APP_DATA;
     o.filenameSuffix = ".settings";
-    o.folderName = "PalcoDawLite";
+   #if JUCE_LINUX && PALCO_STUDIO_FREE
+    o.folderName = ".config/" APP_DATA;       // non una cartella in vista nella home
+   #else
+    o.folderName = APP_DATA;
+   #endif
     o.osxLibrarySubFolder = "Application Support";
     return o;
 }
@@ -34,7 +39,7 @@ bool SecondOutput::open (const String& type, const String& name, double r, Strin
     setup.useDefaultOutputChannels = true;
     error = manager.setAudioDeviceSetup (setup, true);
     auto* d = manager.getCurrentAudioDevice();
-    if (error.isNotEmpty() || d == nullptr) { if (error.isEmpty()) error = "Scheda non disponibile"; return false; }
+    if (error.isNotEmpty() || d == nullptr) { if (error.isEmpty()) error = TR ("Scheda non disponibile"); return false; }
     if (std::abs (d->getCurrentSampleRate() - r) > 1.0)
     {
         error = "La seconda scheda non lavora a " + String (r / 1000.0, 1) + " kHz";
@@ -91,7 +96,7 @@ AudioEngine::AudioEngine()
     readThread.startThread();
     writeThread.startThread();
     props = std::make_unique<PropertiesFile> (propOptions());
-    if (! props->containsKey ("audio"))
+    if (! PALCO_STUDIO_FREE && ! props->containsKey ("audio"))
     {
         // la prima volta riprende la scheda audio scelta in Peppe Daw
         auto o = propOptions(); o.applicationName = "PeppeDaw"; o.folderName = "PeppeDaw";
@@ -611,7 +616,7 @@ String AudioEngine::deviceDescription() const
     if (auto* d = deviceManager.getCurrentAudioDevice())
         return d->getTypeName() + ": " + d->getName() + "   " + String (d->getCurrentSampleRate() / 1000.0, 1)
                + " kHz   buffer " + String (d->getCurrentBufferSizeSamples());
-    return "Nessuna scheda audio";
+    return TR ("Nessuna scheda audio");
 }
 
 StringArray AudioEngine::getInputNames() const
@@ -1108,6 +1113,15 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
     std::array<float, maxOutChannels> chanPeak {};
     for (auto& b : fxIn) b.clear (0, n);
     bool monoReady = false;
+    if (! offline)
+        if (const auto q = previewReq.exchange (0))
+        {
+            // la nota di prima si chiude subito
+            if (pvTrack >= 0 && pvTrack < (int) rt.size()) rt[(size_t) pvTrack]->previewOff = pvNote + 1;
+            pvTrack = (int) (q >> 20) - 1; pvCh = (int) ((q >> 16) & 15); if (pvCh == 0) pvCh = 16;
+            pvNote = (int) ((q >> 8) & 127); pvVel = (uint8) (q & 127);
+            pvStart = pvLeft = (int) (curRate * 0.25);
+        }
 
     // prima le tracce, poi gli effetti condivisi (che ricevono le mandate)
     for (int pass = 0; pass < 2; ++pass)
@@ -1156,6 +1170,13 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
                 }
             }
             if (! trackMidi.isEmpty()) ++tr.midiActivity;
+        }
+        if (tr.previewOff > 0) { for (int c = 1; c <= 16; ++c) trackMidi.addEvent (MidiMessage::noteOff (c, tr.previewOff - 1), 0); tr.previewOff = 0; }
+        if (isMidi && ! offline && &tr == rt[(size_t) jlimit (0, (int) rt.size() - 1, pvTrack)].get() && pvTrack >= 0)
+        {
+            if (pvLeft == pvStart) trackMidi.addEvent (MidiMessage::noteOn (pvCh, pvNote, pvVel), 0);
+            pvLeft -= n;
+            if (pvLeft <= 0) { trackMidi.addEvent (MidiMessage::noteOff (pvCh, pvNote), n - 1); pvTrack = -1; }
         }
         tr.level = jmax (peak, tr.level.load() * 0.85f);
 

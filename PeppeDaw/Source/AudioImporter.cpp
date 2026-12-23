@@ -1,4 +1,5 @@
 #include "AudioImporter.h"
+#include "Lang.h"
 #include "MfDecoder.h"
 #include "Diag.h"
 #include <numeric>
@@ -22,7 +23,7 @@ String AudioImporter::wildcard()
 String AudioImporter::cannotOpenText (const File& f)
 {
     return "\"" + f.getFileName() + "\"\n\n"
-           + String::fromUTF8 ("Questo file su questo computer non si apre: pu\xc3\xb2 essere rovinato, protetto dalla copia "
+           + TR ("Questo file su questo computer non si apre: pu\xc3\xb2 essere rovinato, protetto dalla copia "
                                "o in un formato non supportato. Convertilo in WAV o MP3 e riprova.");
 }
 
@@ -131,7 +132,7 @@ struct SincResampler
 static File uniqueAudio (const Project& project, const String& base, StringArray& used)
 {
     auto name = File::createLegalFileName (base).trim();
-    if (name.isEmpty()) name = "Audio importato";
+    if (name.isEmpty()) name = TR ("Audio importato");
     auto f = project.audioFolder().getChildFile (name + ".wav");
     for (int k = 2; f.exists() || used.contains (f.getFileName()); ++k) f = project.audioFolder().getChildFile (name + " (" + String (k) + ").wav");
     used.add (f.getFileName());
@@ -146,7 +147,7 @@ AudioImporter::Result AudioImporter::import (AudioFormatManager& formats, const 
     const auto src = info.decoded != File() ? info.decoded : f;
     std::unique_ptr<AudioFormatReader> r (formats.createReaderFor (src));
     if (! info.ok || r == nullptr) { res.error = cannotOpenText (f); return res; }
-    if (! project.audioFolder().createDirectory()) { res.error = "Impossibile creare la cartella Audio del progetto."; return res; }
+    if (! project.audioFolder().createDirectory()) { res.error = TR ("Impossibile creare la cartella Audio del progetto."); return res; }
 
     const bool sameRate = std::abs (info.rate - project.sampleRate) < 0.5;
     const auto base = f.getFileNameWithoutExtension();
@@ -158,7 +159,7 @@ AudioImporter::Result AudioImporter::import (AudioFormatManager& formats, const 
     if (sameRate && mode == AsIs && info.channels <= 2 && info.decoded == File() && f.hasFileExtension ("wav;wave;bwf"))
     {
         outFiles.push_back (uniqueAudio (project, base, used));
-        if (! f.copyFileTo (outFiles[0])) return fail ("Impossibile copiare il file nella cartella del progetto (spazio su disco?).");
+        if (! f.copyFileTo (outFiles[0])) return fail (TR ("Impossibile copiare il file nella cartella del progetto (spazio su disco?)."));
         res.files.add ("Audio/" + outFiles[0].getFileName());
         res.length = info.length;
         res.ok = true;
@@ -174,9 +175,9 @@ AudioImporter::Result AudioImporter::import (AudioFormatManager& formats, const 
     {
         outFiles.push_back (uniqueAudio (project, base + (numFiles == 2 ? (k == 0 ? " L" : " R") : ""), used));
         std::unique_ptr<OutputStream> os (outFiles.back().createOutputStream().release());
-        if (os == nullptr) return fail ("Impossibile scrivere nella cartella del progetto.");
+        if (os == nullptr) return fail (TR ("Impossibile scrivere nella cartella del progetto."));
         auto* w = wav.createWriterFor (os.get(), project.sampleRate, (unsigned int) outCh, project.bits, {}, 0);
-        if (w == nullptr) return fail ("Impossibile creare il file WAV.");
+        if (w == nullptr) return fail (TR ("Impossibile creare il file WAV."));
         os.release();
         writers.emplace_back (w);
     }
@@ -198,7 +199,7 @@ AudioImporter::Result AudioImporter::import (AudioFormatManager& formats, const 
     };
 
     const int block = 16384;
-    const String diskErr = "Errore nella scrittura del file (spazio su disco?).";
+    const String diskErr = TR ("Errore nella scrittura del file (spazio su disco?).");
     if (sameRate)
     {
         AudioBuffer<float> b (2, block);

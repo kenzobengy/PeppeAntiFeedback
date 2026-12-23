@@ -3,11 +3,23 @@
 #include "AudioEngine.h"
 #include "StartScreen.h"
 #include "ProjectView.h"
-#include "RemotePanel.h"
+#if ! PALCO_STUDIO_FREE
+ #include "RemotePanel.h"
+#endif
 #include "SystemProbe.h"
 #include "Diag.h"
+#include "MidiEditor.h"
+#include "Lang.h"
 
 using namespace juce;
+
+#if PALCO_STUDIO_FREE
+ #define REPORT_NOTE TR ("\n\nPuoi allegarlo quando segnali il problema: contiene registri, impostazioni e progetto, senza audio.")
+ #define REPORT_NOTE2 REPORT_NOTE
+#else
+ #define REPORT_NOTE "\n\nMandalo in chat."
+ #define REPORT_NOTE2 "\n\nMandalo in chat: contiene registri, impostazioni e progetto, senza audio."
+#endif
 
 // Contenuto della finestra: menu iniziale oppure progetto aperto
 class MainComponent : public Component, public FileDragAndDropTarget, public MenuBarModel
@@ -15,6 +27,7 @@ class MainComponent : public Component, public FileDragAndDropTarget, public Men
 public:
     MainComponent()
     {
+        lang::init (engine.settings().getIntValue ("lingua", 0));
         setTheme (engine.settings().getIntValue ("tema", 0));
         recent.restoreFromString (engine.settings().getValue ("recenti"));
         recent.removeNonExistentFiles();
@@ -26,7 +39,9 @@ public:
         addChildComponent (*menuBar);
        #endif
         addChildComponent (dropHint);
+       #if ! PALCO_STUDIO_FREE
         remote.onChanged = [this] { if (view) view->setRemoteStatus (remote.isOn(), remote.numClients()); };
+       #endif
         setSize (1200, 760);
         Diag::log ("Scheda audio: " + engine.deviceDescription());
         // dopo una chiusura brutta: ripristino del lavoro e rapporto
@@ -93,8 +108,8 @@ public:
             f = std::make_unique<Fake> (engine, env ("PALCO_FAKEAUDIO").getIntValue());
             f->startThread (Thread::Priority::highest);
         }
+       #if ! PALCO_STUDIO_FREE
         if (act == "stress") Timer::callAfterDelay (2200, [this] { if (view) view->showStress(); });
-        if (act == "report") Timer::callAfterDelay (2200, [this] { createReport(); });
         if (act == "remote")
             Timer::callAfterDelay (2200, [this] {
                 engine.settings().setValue ("telecomando_pin", "123456");
@@ -102,6 +117,8 @@ public:
                 remote.setOn (true, err);
                 if (getenv ("PALCO_PANEL") != nullptr) remote.showPanel (this);
             });
+       #endif
+        if (act == "report") Timer::callAfterDelay (2200, [this] { createReport(); });
         if (out.isEmpty()) return;        // senza foto resta aperto (prove con mouse e tastiera simulati)
         Timer::callAfterDelay (3200, [this, out, act] {
             Component* c = getTopLevelComponent();
@@ -134,6 +151,8 @@ public:
         start->setRecent (recent.getAllFilenames());
         Component::SafePointer<MainComponent> sp (this);
         start->onTheme = [sp] (int t) { MessageManager::callAsync ([sp, t] { if (sp != nullptr) sp.getComponent()->changeTheme (t); }); };
+        start->onLanguage = [sp] (int l) { MessageManager::callAsync ([sp, l] { if (sp != nullptr) sp.getComponent()->changeLanguage (l); }); };
+        start->languageChoice = engine.settings().getIntValue ("lingua", 0);
         start->setVisible (view == nullptr);
         start->setBounds (getLocalBounds());
     }
@@ -152,12 +171,40 @@ public:
         setTheme (t);
         engine.settings().setValue ("tema", t);
         engine.settings().saveIfNeeded();
+        rebuildWindow();
+    }
+
+    void changeLanguage (int l)
+    {
+        if (engine.isRecording() || engine.isCounting()) return;
+        engine.settings().setValue ("lingua", l);
+        engine.settings().saveIfNeeded();
+        lang::init (l);
+        rebuildWindow();
+        menuItemsChanged();
+        if (view == nullptr) return;
+        updateTitle();
+    }
+
+    void updateTitle()
+    {
+        if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
+            w->setName (String (APP_NAME " ") + DAW_VERSION_TEXT + "  -  "
+                        + (project->untitled ? String (TR ("nuovo progetto, non ancora salvato")) : project->projectFile().getFullPathName()));
+    }
+
+    void rebuildWindow()
+    {
+       #if ! PALCO_STUDIO_FREE
         remote.closePanel();
+       #endif
         makeStart();
         if (view)
         {
             // si ricostruisce solo la finestra: il suono e il soundcheck continuano
+           #if ! PALCO_STUDIO_FREE
             remote.setView (nullptr);
+           #endif
             view->keepSoundcheck = true;
             auto old = std::move (view);
             createView (old.get());
@@ -212,16 +259,16 @@ public:
         if (auto* w = getTopLevelComponent()) w->toFront (true);
         if (list.isEmpty())
         {
-            if (! paths.isEmpty()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Apri progetto", "Qui non c'e un progetto di PalcoDaw (file .pdaw).");
+            if (! paths.isEmpty()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Apri progetto"), TR ("Qui non c'e un progetto di PalcoDaw (file .pdaw)."));
             return;
         }
         if (list.size() == 1) { openAsking (list[0]); return; }
-        auto* aw = new AlertWindow ("Apri progetto", String::fromUTF8 ("Ci sono pi\xc3\xb9 progetti: quale apro?"), MessageBoxIconType::QuestionIcon, this);
+        auto* aw = new AlertWindow (TR ("Apri progetto"), TR ("Ci sono pi\xc3\xb9 progetti: quale apro?"), MessageBoxIconType::QuestionIcon, this);
         StringArray names;
         for (auto& f : list) names.add (f.getFileNameWithoutExtension() + "   (" + f.getParentDirectory().getFileName() + ")");
         aw->addComboBox ("p", names);
-        aw->addButton ("Apri", 1, KeyPress (KeyPress::returnKey));
-        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->addButton (TR ("Apri"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, list] (int r) {
             if (r == 1) openAsking (list[jlimit (0, list.size() - 1, aw->getComboBoxComponent ("p")->getSelectedItemIndex())]);
         }), true);
@@ -232,7 +279,7 @@ public:
         if (! ready) { pendingOpen = f; return; }
         if (engine.isRecording() || engine.isCounting())
         {
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Apri progetto", String::fromUTF8 ("C'\xc3\xa8 una registrazione in corso: fermala, poi apri l'altro progetto."));
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Apri progetto"), TR ("C'\xc3\xa8 una registrazione in corso: fermala, poi apri l'altro progetto."));
             return;
         }
         if (project != nullptr && ! project->untitled && project->projectFile() == f) return;     // e gia aperto
@@ -264,7 +311,7 @@ public:
             g.fillPath (d);
             g.setColour (col::text);
             g.setFont (FontOptions (28.0f, Font::bold));
-            g.drawText ("Rilascia per aprire il progetto", getLocalBounds(), Justification::centred);
+            g.drawText (TR ("Rilascia per aprire il progetto"), getLocalBounds(), Justification::centred);
         }
     };
 
@@ -272,8 +319,8 @@ public:
     // barra dei menu: le voci del progetto le riempie ProjectView
     StringArray getMenuBarNames() override
     {
-        if (view) return { "File", "Modifica", "Traccia", "Audio", "Vista", "Aiuto" };
-        return { "File", "Audio", "Vista", "Aiuto" };
+        if (view) return { "File", TR ("Modifica"), TR ("Traccia"), "Audio", TR ("Vista"), TR ("Aiuto") };
+        return { "File", "Audio", TR ("Vista"), TR ("Aiuto") };
     }
 
     PopupMenu getMenuForIndex (int, const String& name) override
@@ -291,8 +338,8 @@ public:
         };
         if (name == "File")
         {
-            add (m, 9001, "Nuovo progetto", [] (MainComponent& c) { c.newProject(); }, ok);
-            add (m, 9002, "Apri...", [] (MainComponent& c) { c.chooseProject(); }, ok);
+            add (m, 9001, TR ("Nuovo progetto"), [] (MainComponent& c) { c.newProject(); }, ok);
+            add (m, 9002, TR ("Apri..."), [] (MainComponent& c) { c.chooseProject(); }, ok);
             PopupMenu r;
             const auto names = recent.getAllFilenames();
             for (int i = 0; i < names.size(); ++i)
@@ -300,17 +347,23 @@ public:
                 const File f (names[i]);
                 add (r, 9100 + i, f.getFileNameWithoutExtension(), [f] (MainComponent& c) { c.openAsking (f); }, ok && f.existsAsFile());
             }
-            m.addSubMenu ("Progetti recenti", r, names.size() > 0);
+            m.addSubMenu (TR ("Progetti recenti"), r, names.size() > 0);
             if (view) m.addSeparator();
         }
         if (view) { view->fillMenu (name, m); return m; }
-        if (name == "Audio") add (m, 9201, "Scheda audio...", [] (MainComponent& c) { c.showAudioSettings(); });
-        if (name == "Vista")
+        if (name == "Audio") add (m, 9201, TR ("Scheda audio..."), [] (MainComponent& c) { c.showAudioSettings(); });
+        if (name == TR ("Vista"))
         {
-            const char* names[] = { "Aspetto scuro", "Aspetto chiaro", "Aspetto sole (contrasto massimo)" };
+            const String names[] = { TR ("Aspetto scuro"), TR ("Aspetto chiaro"), TR ("Aspetto sole (contrasto massimo)") };
             for (int i = 0; i < 3; ++i) add (m, 9301 + i, names[i], [i] (MainComponent& c) { c.changeTheme (i); }, true, col::theme == i);
+           #if PALCO_STUDIO_FREE
+            m.addSeparator();
+            const int cur = engine.settings().getIntValue ("lingua", 0);
+            const String langs[] = { TR ("Come il sistema"), "Italiano", "English" };
+            for (int i = 0; i < 3; ++i) add (m, 9311 + i, langs[i], [i] (MainComponent& c) { c.changeLanguage (i); }, true, cur == i);
+           #endif
         }
-        if (name == "Aiuto") add (m, 9401, "Crea rapporto per l'assistenza", [] (MainComponent& c) { c.createReport(); });
+        if (name == TR ("Aiuto")) add (m, 9401, TR ("Crea rapporto per l'assistenza"), [] (MainComponent& c) { c.createReport(); });
         return m;
     }
     void menuItemSelected (int, int) override {}          // ogni voce ha la sua azione
@@ -327,7 +380,7 @@ public:
 
     void chooseProject()
     {
-        chooser = std::make_unique<FileChooser> ("Apri progetto", project != nullptr && ! project->untitled ? project->folder : dawDocumentsFolder(), "*.pdaw");
+        chooser = std::make_unique<FileChooser> (TR ("Apri progetto"), project != nullptr && ! project->untitled ? project->folder : dawDocumentsFolder(), "*.pdaw");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc) {
             if (fc.getResult().existsAsFile()) openAsking (fc.getResult());
         });
@@ -377,9 +430,9 @@ public:
         if (names.isEmpty()) return;
         Diag::log ("Plugin nuovi trovati: " + names.joinIntoString (", "));
         if (view) { engine.syncChains(); view->modelChanged(); }
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plugin",
-            (names.size() == 1 ? String ("Trovato 1 nuovo plugin:\n") : "Trovati " + String (names.size()) + " nuovi plugin:\n")
-            + names.joinIntoString ("\n"));
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Plugin"),
+            (names.size() == 1 ? String (TR ("Trovato 1 nuovo plugin:\n")) : TR ("Trovati ") + String (names.size()) + TR (" nuovi plugin:\n"))
+            + (names.size() <= 14 ? names.joinIntoString ("\n") : names.joinIntoString ("\n", 0, 12) + "\n...  (+" + String (names.size() - 12) + ")"));
     }
 
     // chiede se salvare le modifiche, poi esegue then (chiusura, uscita...)
@@ -387,12 +440,12 @@ public:
     {
         if (view == nullptr || project == nullptr || ! project->dirty) { then(); return; }
         engine.stop();
-        auto* aw = new AlertWindow ("Modifiche non salvate",
-                                    String::fromUTF8 ("Il progetto ha modifiche non salvate.") + (project->untitled ? String::fromUTF8 ("\nNon \xc3\xa8 ancora mai stato salvato: senza salvare si perdono anche le registrazioni.") : String()),
+        auto* aw = new AlertWindow (TR ("Modifiche non salvate"),
+                                    TR ("Il progetto ha modifiche non salvate.") + (project->untitled ? TR ("\nNon \xc3\xa8 ancora mai stato salvato: senza salvare si perdono anche le registrazioni.") : String()),
                                     MessageBoxIconType::WarningIcon, this);
-        aw->addButton ("Salva", 1, KeyPress (KeyPress::returnKey));
-        aw->addButton ("Non salvare", 2);
-        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->addButton (TR ("Salva"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("Non salvare"), 2);
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, then] (int r) {
             if (r == 2) { project->dirty = false; then(); return; }
             if (r == 1 && view != nullptr) view->saveCommand ([this, then] (File) { if (project) project->dirty = false; then(); });
@@ -405,24 +458,24 @@ public:
         auto backup = AudioEngine::backupFile();
         auto afterRestore = [this] {
             if (! Diag::previousSessionCrashed()) { nowReady(); return; }
-            auto* aw = new AlertWindow ("Diagnostica", String::fromUTF8 ("L'ultima volta il programma non si \xc3\xa8 chiuso correttamente.\nCreare il rapporto per l'assistenza?"),
+            auto* aw = new AlertWindow (TR ("Diagnostica"), TR ("L'ultima volta il programma non si \xc3\xa8 chiuso correttamente.\nCreare il rapporto per l'assistenza?"),
                                         MessageBoxIconType::QuestionIcon, nullptr);
-            aw->addButton (String::fromUTF8 ("S\xc3\xac, crea il rapporto"), 1);
+            aw->addButton (TR ("S\xc3\xac, crea il rapporto"), 1);
             aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
             aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
                 if (r != 1) { nowReady(); return; }
-                auto z = Diag::createReport (reportFiles(), "Rapporto dopo una chiusura non corretta");
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Rapporto", z.existsAsFile() ? "Rapporto creato sul desktop:\n" + z.getFileName() + "\n\nMandalo in chat." : String ("Rapporto non creato."));
+                auto z = Diag::createReport (reportFiles(), TR ("Rapporto dopo una chiusura non corretta"));
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Rapporto"), z.existsAsFile() ? TR ("Rapporto creato sul desktop:\n") + z.getFileName() + REPORT_NOTE : String (TR ("Rapporto non creato.")));
                 if (z.existsAsFile()) z.revealToUser();
                 nowReady();
             }), true);
         };
         cleanWorkFolder (backup);
         if (! backup.existsAsFile()) { afterRestore(); return; }
-        auto* aw = new AlertWindow ("Ripristino", String::fromUTF8 ("C'\xc3\xa8 del lavoro non salvato della sessione precedente.\nRipristinarlo?"),
+        auto* aw = new AlertWindow (TR ("Ripristino"), TR ("C'\xc3\xa8 del lavoro non salvato della sessione precedente.\nRipristinarlo?"),
                                     MessageBoxIconType::QuestionIcon, this);
-        aw->addButton (String::fromUTF8 ("S\xc3\xac, ripristina"), 1, KeyPress (KeyPress::returnKey));
-        aw->addButton ("No, scarta", 0, KeyPress (KeyPress::escapeKey));
+        aw->addButton (TR ("S\xc3\xac, ripristina"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("No, scarta"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, backup, afterRestore] (int r) {
             Project p;
             const bool ok = Project::load (backup, p);
@@ -468,10 +521,12 @@ public:
             f.replaceWithText (keep.joinIntoString ("\n"));
             extra.add (f);
         }
+       #if ! PALCO_STUDIO_FREE
         // ultime prove di tenuta
         auto tests = StressTest::folder().findChildFiles (File::findFiles, false, "Prova *");
         tests.sort();
         for (int i = jmax (0, tests.size() - 6); i < tests.size(); ++i) extra.add (tests[i]);
+       #endif
         return extra;
     }
 
@@ -480,12 +535,12 @@ public:
         auto extra = reportFiles();
         if (project) { engine.backupProject(); extra.add (AudioEngine::backupFile()); }
         String info;
-        info << "PalcoDaw Lite " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDescription() << "\n"
+        info << APP_NAME " " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDescription() << "\n"
              << "CPU audio: " << String (engine.getCpuLoad() * 100.0, 1) << "%   picchi: " << engine.getXRuns() << "\n";
         if (project) info << "Progetto: " << project->name << "  (" << Project::modeName (project->mode) << ")  " << project->folder.getFullPathName() << "\n";
         auto z = Diag::createReport (extra, info);
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Rapporto per l'assistenza",
-            z.existsAsFile() ? "Rapporto creato sul desktop:\n" + z.getFileName() + "\n\nMandalo in chat: contiene registri, impostazioni e progetto, senza audio." : String ("Rapporto non creato."));
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Rapporto per l'assistenza"),
+            z.existsAsFile() ? TR ("Rapporto creato sul desktop:\n") + z.getFileName() + REPORT_NOTE2 : String (TR ("Rapporto non creato.")));
         if (z.existsAsFile()) z.revealToUser();
     }
 
@@ -506,7 +561,9 @@ public:
     {
         if (view == nullptr) return;
         engine.stop();
+       #if ! PALCO_STUDIO_FREE
         remote.setView (nullptr);
+       #endif
         view.reset();
         const bool dropWork = project != nullptr && project->untitled && isWorkFolder (project->folder);
         const File work = project != nullptr ? project->folder : File();
@@ -521,14 +578,22 @@ public:
         start->setVisible (true);
         start->setRecent (recent.getAllFilenames());
         if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
-            w->setName (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT);
+            w->setName (String (APP_NAME " ") + DAW_VERSION_TEXT);
     }
 
     void openFile (const File& f)
     {
         Project p;
-        if (Project::load (f, p)) openProject (p);
-        else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PalcoDaw Lite", "Impossibile aprire il progetto.");
+        const bool ok = Project::load (f, p);
+       #if PALCO_STUDIO_FREE
+        if (ok && (p.mode != Mode::Studio || p.homeMode != Mode::Studio))
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, APP_NAME, TR ("Questo progetto \xc3\xa8 stato creato con un'altra modalit\xc3\xa0: qui si aprono solo i progetti Studio."));
+            return;
+        }
+       #endif
+        if (ok) openProject (p);
+        else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, APP_NAME, TR ("Impossibile aprire il progetto."));
     }
 
 private:
@@ -557,6 +622,9 @@ private:
         engine.setProject (project.get());
         Diag::log ("Progetto aperto: " + (project->untitled ? String ("(nuovo, non salvato)") : project->projectFile().getFullPathName())
                    + "  modalita " + Project::modeName (project->mode));
+       #if PALCO_STUDIO_FREE
+        MidiEditor::removeUnusedFiles (*project);
+       #endif
         if (! project->untitled) recent.addFile (project->projectFile());
         engine.settings().setValue ("recenti", recent.toString());
         engine.settings().saveIfNeeded();
@@ -566,15 +634,20 @@ private:
 
     void createView (ProjectView* from = nullptr)
     {
+       #if ! PALCO_STUDIO_FREE
         remote.setView (nullptr);
+       #endif
         view.reset();
         view = std::make_unique<ProjectView> (engine, *project);
         if (from != nullptr) view->takeStateFrom (*from);
         Component::SafePointer<MainComponent> sp (this);
         view->onTheme = [sp] (int t) { MessageManager::callAsync ([sp, t] { if (sp != nullptr) sp.getComponent()->changeTheme (t); }); };
+        view->onLanguage = [sp] (int l) { MessageManager::callAsync ([sp, l] { if (sp != nullptr) sp.getComponent()->changeLanguage (l); }); };
+       #if ! PALCO_STUDIO_FREE
         remote.setView (view.get());
         view->setRemoteStatus (remote.isOn(), remote.numClients());
         view->onRemote = [this] { remote.showPanel (this); };
+       #endif
         view->onHome = [this] { MessageManager::callAsync ([this] { requestClose ([this] { closeProject(); }); }); };
         view->onReport = [this] { createReport(); };
         view->onAudioSettings = [this] { showAudioSettings(); };
@@ -584,9 +657,7 @@ private:
         addAndMakeVisible (*view);
         menuItemsChanged();
         resized();
-        if (auto* w = dynamic_cast<DocumentWindow*> (getTopLevelComponent()))
-            w->setName (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT + "  -  "
-                        + (project->untitled ? String ("nuovo progetto, non ancora salvato") : project->projectFile().getFullPathName()));
+        updateTitle();
         view->grabKeyboardFocus();
     }
 
@@ -596,7 +667,7 @@ private:
         sel->setSize (600, 520);
         DialogWindow::LaunchOptions o;
         o.content.setOwned (sel);
-        o.dialogTitle = "Impostazioni audio";
+        o.dialogTitle = TR ("Impostazioni audio");
         o.dialogBackgroundColour = col::panel;
         o.escapeKeyTriggersCloseButton = true;
         o.useNativeTitleBar = true;
@@ -622,13 +693,15 @@ private:
     bool ready = false;
     std::unique_ptr<Project> project;
     std::unique_ptr<ProjectView> view;
+   #if ! PALCO_STUDIO_FREE
     RemoteManager remote { engine };       // ultimo: si spegne per primo
+   #endif
 };
 
 class PalcoDawApp : public JUCEApplication
 {
 public:
-    const String getApplicationName() override { return "PalcoDaw Lite"; }
+    const String getApplicationName() override { return APP_NAME; }
     const String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
     // una copia sola: il doppio clic su un progetto lo apre nella finestra che c'e gia.
     // (la ricerca protetta dei plugin invece lavora in un processo a parte)
@@ -659,7 +732,7 @@ public:
         }
         col::touch = SystemProbe::touchScreen();
         LookAndFeel::setDefaultLookAndFeel (&lnf);
-        Diag::init (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, dawDocumentsFolder());
+        Diag::init (String (APP_NAME " ") + DAW_VERSION_TEXT, dawDocumentsFolder());
         window = std::make_unique<MainWindow>();
         openFromCommandLine (cmd);
     }
@@ -684,7 +757,7 @@ public:
     class MainWindow : public DocumentWindow
     {
     public:
-        MainWindow() : DocumentWindow (String ("PalcoDaw Lite ") + DAW_VERSION_TEXT, col::bg, DocumentWindow::allButtons)
+        MainWindow() : DocumentWindow (String (APP_NAME " ") + DAW_VERSION_TEXT, col::bg, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);

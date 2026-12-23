@@ -1,5 +1,6 @@
 #pragma once
 #include "Style.h"
+#include "Lang.h"
 
 // Metronomo: un clic passa allo stato dopo. Spento, solo in REC (rosso), solo in PLAY (verde), in tutti e due (diviso)
 class MetroButton : public juce::Button
@@ -48,7 +49,7 @@ public:
         const auto label = area.removeFromBottom (11.0f);
         g.setColour (ink);
         g.setFont (FontOptions (9.5f, Font::bold));
-        g.drawText (rec && play ? "PLAY+REC" : rec ? "REC" : play ? "PLAY" : "spento", label, Justification::centred);
+        g.drawText (rec && play ? juce::String ("PLAY+REC") : rec ? juce::String ("REC") : play ? juce::String ("PLAY") : lang::offWord(), label, Justification::centred);
         static const Path icon = [] {
             Path p, l = Drawable::parseSVGPath ("M8.5 3H15.5L20 21H4Z M6 15H18 M12 15L18.5 5.5");
             PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, l, {}, 4.0f);
@@ -61,7 +62,7 @@ public:
 private:
     juce::String tip() const
     {
-        return juce::String ("Metronomo: ") + (rec && play ? "suona in PLAY e in REC" : rec ? "suona solo in REC" : play ? "suona solo in PLAY" : "spento") + ". Un clic per cambiare.";
+        return juce::String (TR ("Metronomo: ")) + (rec && play ? TR ("suona in PLAY e in REC") : rec ? TR ("suona solo in REC") : play ? TR ("suona solo in PLAY") : lang::offWord()) + TR (". Un clic per cambiare.");
     }
 };
 

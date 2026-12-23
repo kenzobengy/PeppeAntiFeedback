@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "Lang.h"
 #include "ResourceCheck.h"
 #include "PluginChooser.h"
 
@@ -75,13 +76,13 @@ BalanceSlider::BalanceSlider() : Slider (LinearHorizontal, NoTextBox)
     setPopupDisplayEnabled (true, false, nullptr);
     setWantsKeyboardFocus (false);
     textFromValueFunction = [] (double v) { return text (v); };
-    setTooltip ("Bilanciamento di questa traccia verso questa uscita: sinistra o destra. Doppio clic: centro.");
+    setTooltip (TR ("Bilanciamento di questa traccia verso questa uscita: sinistra o destra. Doppio clic: centro."));
 }
 
 String BalanceSlider::text (double v)
 {
     const int p = roundToInt (std::abs (v) * 100.0);
-    return p < 1 ? String ("Centro") : (v < 0 ? "Sinistra " : "Destra ") + String (p) + "%";
+    return p < 1 ? String (TR ("Centro")) : (v < 0 ? TR ("Sinistra ") : TR ("Destra ")) + String (p) + "%";
 }
 
 void BalanceSlider::paint (Graphics& g)
@@ -119,11 +120,11 @@ void MixerPanel::addOutput (Component* target)
     for (int c = 0; c < outs; ++c)
     {
         if (project.channelUsed (c)) continue;
-        m.addItem (1000 + c, "Out " + String (c + 1) + " singola  (" + names[c] + ")");
+        m.addItem (1000 + c, "Out " + String (c + 1) + TR (" singola  (") + names[c] + ")");
         if (c + 1 < outs && ! project.channelUsed (c + 1))
-            m.addItem (2000 + c, "Out " + String (c + 1) + "-" + String (c + 2) + " coppia stereo");
+            m.addItem (2000 + c, "Out " + String (c + 1) + "-" + String (c + 2) + TR (" coppia stereo"));
     }
-    if (outs == 0) m.addItem (-1, "Nessuna uscita attiva: controlla Audio", false);
+    if (outs == 0) m.addItem (-1, TR ("Nessuna uscita attiva: controlla Audio"), false);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this] (int r) {
         if (r < 1000) return;
         OutputDef o;
@@ -171,7 +172,7 @@ void MixerPanel::copyChainItem (int fromTrack, int fromDisp, int toTrack, int to
         String err;
         if (! engine.setPlugin (toTrack, slot, copy, err))
         {
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Copia plugin", "Impossibile copiare il plugin:\n" + err);
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Copia plugin"), TR ("Impossibile copiare il plugin:\n") + err);
             return;
         }
         engine.setBypass (toTrack, slot, bypass);
@@ -180,9 +181,9 @@ void MixerPanel::copyChainItem (int fromTrack, int fromDisp, int toTrack, int to
     };
     auto& occupied = dst.plugins[(size_t) slot];
     if (occupied.activeId().isEmpty()) { doCopy(); return; }
-    auto* aw = new AlertWindow ("Copia plugin", "Sostituire " + occupied.activeName() + " con la copia di " + copy.activeName() + "?",
+    auto* aw = new AlertWindow (TR ("Copia plugin"), TR ("Sostituire ") + occupied.activeName() + TR (" con la copia di ") + copy.activeName() + "?",
                                 MessageBoxIconType::QuestionIcon, this);
-    aw->addButton (String::fromUTF8 ("S\xc3\xac"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("S\xc3\xac"), 1, KeyPress (KeyPress::returnKey));
     aw->addButton ("No", 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([doCopy] (int r) { if (r == 1) doCopy(); }), true);
 }
@@ -200,7 +201,7 @@ void MixerPanel::choosePlugin (int track, int slot)
             sp->host.closePluginEditors (track);
             String err;
             if (! sp->engine.setPlugin (track, slot, ps, err))
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Plugin", "Impossibile caricare il plugin:\n" + err);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Plugin"), TR ("Impossibile caricare il plugin:\n") + err);
             sp->host.markDirty();
             sp->refresh();
         },
@@ -282,7 +283,7 @@ void MixerPanel::toggleOutputLink (int oi)
     aw->addButton ("Sinistro", 1);
     aw->addButton ("Destro", 2);
     aw->addButton ("Media", 3);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create (finish), true);
 }
 
@@ -321,7 +322,7 @@ void MixerPanel::renameOutput (int oi)
                                 + " (es. Cuffia batteria). Vuoto = nome normale:", MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("n", o.name);
     aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, oi] (int r) {
         if (r != 1 || oi >= (int) project.outputs.size()) return;
         project.outputs[(size_t) oi].name = aw->getTextEditorContents ("n").trim();
@@ -344,7 +345,7 @@ void MixerPanel::addEffect()
     Track t;
     t.fx = true;
     t.fxId = project.nextFxId++;
-    t.name = "Effetto " + String (t.fxId);
+    t.name = TR ("Effetto ") + String (t.fxId);
     t.input = -1;
     t.monitor = false;
     t.page = project.currentPage;
@@ -422,8 +423,8 @@ public:
 
     ChainView (MixerPanel& m, int idx) : mixer (m), index (idx)
     {
-        chainIn.setText (String::fromUTF8 ("INGRESSO \xe2\x86\x93"), dontSendNotification);
-        chainOut.setText (String::fromUTF8 ("\xe2\x86\x93 USCITA"), dontSendNotification);
+        chainIn.setText (TR ("INGRESSO \xe2\x86\x93"), dontSendNotification);
+        chainOut.setText (TR ("\xe2\x86\x93 USCITA"), dontSendNotification);
         for (auto* l : { &chainIn, &chainOut })
         {
             l->setFont (FontOptions (11.0f, Font::bold));
@@ -438,8 +439,8 @@ public:
             addAndMakeVisible (*rows[d]);
             up[d] = std::make_unique<ArrowButton> ("su", 0.75, col::accent);
             down[d] = std::make_unique<ArrowButton> ("giu", 0.25, col::accent);
-            up[d]->setTooltip ("Sposta prima nella catena (o trascina la riga)");
-            down[d]->setTooltip ("Sposta dopo nella catena (o trascina la riga)");
+            up[d]->setTooltip (TR ("Sposta prima nella catena (o trascina la riga)"));
+            down[d]->setTooltip (TR ("Sposta dopo nella catena (o trascina la riga)"));
             up[d]->onClick = [this, d] { move (d, d - 1); };
             down[d]->onClick = [this, d] { move (d, d + 1); };
             addAndMakeVisible (*up[d]);
@@ -469,13 +470,13 @@ public:
             auto& row = *rows[d];
             if (it < 0)
             {
-                row.text = t.eq.style == 0 ? "EQ avanzato" : "EQ";
+                row.text = t.eq.style == 0 ? TR ("EQ avanzato") : "EQ";
                 row.fill = t.eq.enabled ? col::green.withAlpha (0.35f) : col::bg;
                 row.ink = t.eq.enabled ? col::text : col::dim;
                 row.showPower = true;
                 row.power.setToggleState (t.eq.enabled, dontSendNotification);
                 row.power.setButtonText (t.eq.enabled ? "ON" : "OFF");
-                row.power.setTooltip ("Accende o spegne l'EQ interno");
+                row.power.setTooltip (TR ("Accende o spegne l'EQ interno"));
                 up[d]->setEnabled (d > 0);
                 down[d]->setEnabled (d < 4);
             }
@@ -484,12 +485,12 @@ public:
                 auto& ps = t.plugins[(size_t) it];
                 const bool loaded = mixer.engine.getPlugin (index, it) != nullptr;
                 String txt = String (it + 1) + "  ";
-                if (ps.activeId().isEmpty()) txt << "vuoto";
+                if (ps.activeId().isEmpty()) txt << (lang::english() ? "empty" : "vuoto");
                 else
                 {
                     txt << ps.activeName();
-                    if (ps.disabled) txt << (PluginHost::formatOf (ps.id) == "AudioUnit" ? " (solo Mac)" : " (disattivato)");
-                    else if (! loaded) txt << " (mancante)";
+                    if (ps.disabled) txt << (PluginHost::formatOf (ps.id) == "AudioUnit" ? TR (" (solo Mac)") : TR (" (disattivato)"));
+                    else if (! loaded) txt << TR (" (mancante)");
                 }
                 row.text = txt;
                 const bool grey = ps.disabled || (ps.activeId().isNotEmpty() && ! loaded);
@@ -499,7 +500,7 @@ public:
                 row.showPower = ps.activeId().isNotEmpty() && loaded;
                 row.power.setToggleState (! ps.bypass, dontSendNotification);
                 row.power.setButtonText (ps.bypass ? "OFF" : "ON");
-                row.power.setTooltip ("Bypass rapido del plugin (con una breve dissolvenza, niente clic)");
+                row.power.setTooltip (TR ("Bypass rapido del plugin (con una breve dissolvenza, niente clic)"));
                 up[d]->setEnabled (d > 0 && ps.activeId().isNotEmpty());
                 down[d]->setEnabled (d < 4 && ps.activeId().isNotEmpty());
             }
@@ -556,11 +557,11 @@ public:
         PopupMenu m;
         const bool loaded = mixer.engine.getPlugin (index, s) != nullptr;
         m.addSectionHeader ("Slot " + String (s + 1) + ": " + ps.activeName());
-        m.addItem (3, "Apri finestra del plugin", loaded);
-        m.addItem (4, ps.bypass ? "Riattiva (ON)" : "Bypass (OFF)", loaded);
-        if (ps.disabled || ! loaded) m.addItem (6, "Prova un'altra versione o scegli un sostituto...");
-        m.addItem (7, "Sostituisci con...");
-        m.addItem (5, "Rimuovi plugin");
+        m.addItem (3, TR ("Apri finestra del plugin"), loaded);
+        m.addItem (4, ps.bypass ? TR ("Riattiva (ON)") : "Bypass (OFF)", loaded);
+        if (ps.disabled || ! loaded) m.addItem (6, TR ("Prova un'altra versione o scegli un sostituto..."));
+        m.addItem (7, TR ("Sostituisci con..."));
+        m.addItem (5, TR ("Rimuovi plugin"));
         auto sp = Component::SafePointer<ChainView> (this);
         m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp, s] (int r) {
             if (sp == nullptr || r == 0) return;
@@ -645,7 +646,7 @@ public:
         const Mode mode = mixer.project.mode;
         name.setFont (FontOptions (15.0f, Font::bold));
         name.setJustificationType (Justification::centred);
-        name.setTooltip ("Clic per il menu della traccia");
+        name.setTooltip (TR ("Clic per il menu della traccia"));
         name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (nameBtn);
         addAndMakeVisible (name);
@@ -660,9 +661,9 @@ public:
             track().midiDevice = id >= 2 && id - 2 < devs.size() ? devs[id - 2].identifier : String();
             changed();
         };
-        midiCh.addItem ("Canale: All", 1);
-        for (int c = 1; c <= 16; ++c) midiCh.addItem ("Canale " + String (c), c + 1);
-        midiCh.setTooltip (String::fromUTF8 ("All = legge tutto quello che arriva. Un canale (es. 10 per la batteria) evita di mescolare pi\xc3\xb9 strumenti."));
+        midiCh.addItem (TR ("Canale: All"), 1);
+        for (int c = 1; c <= 16; ++c) midiCh.addItem (TR ("Canale ") + String (c), c + 1);
+        midiCh.setTooltip (TR ("All = legge tutto quello che arriva. Un canale (es. 10 per la batteria) evita di mescolare pi\xc3\xb9 strumenti."));
         midiCh.onChange = [this] { track().midiChannel = midiCh.getSelectedId() - 1; changed(); };
         midiOut.onChange = [this] {
             const int id = midiOut.getSelectedId();
@@ -678,7 +679,7 @@ public:
         output.onChange = [this] { track().output = output.getSelectedId() - 2; changed(); };
         // nel provino in Studio da Bridge o Sala prove tutto va al master: niente uscite dirette
         if (mode == Mode::Bridge || (mode == Mode::Studio && mixer.project.homeMode == Mode::Studio)) addAndMakeVisible (output);
-        toMaster.setButtonText ("anche al master");
+        toMaster.setButtonText (TR ("anche al master"));
         toMaster.onClick = [this] { track().toMaster = toMaster.getToggleState(); changed (false); };
         if (mode == Mode::Studio) addChildComponent (toMaster);
 
@@ -742,12 +743,12 @@ public:
         setupBtn (mute, col::orange.darker (0.2f), [this] (bool v) { track().mute = v; changed(); });
         solo.setClickingTogglesState (false);
         solo.setColour (TextButton::buttonOnColourId, Colour (0xffe8d44d).darker (0.2f));
-        solo.setTooltip ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo.");
+        solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
         solo.onSolo = [this] (bool ex) { mixer.host.soloClick (index, ex); };
         addAndMakeVisible (solo);
         setupBtn (arm, col::red, [this] (bool v) { track().arm = v; changed(); });
         setupBtn (mon, col::green.darker (0.2f), [this] (bool v) { track().monitor = v; changed(); });
-        mon.setTooltip ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)");
+        mon.setTooltip (TR ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)"));
         mon.setVisible (mode != Mode::Bridge && ! track().fx);
         arm.setVisible (! track().fx);
         if (track().fx) { input.setVisible (false); fxLabel.setText ("EFFETTO CONDIVISO", dontSendNotification); }
@@ -839,22 +840,22 @@ public:
     void refreshLists()
     {
         input.clear (dontSendNotification);
-        input.addItem ("In: nessuno", 1);
+        input.addItem (TR ("In: nessuno"), 1);
         auto ins = mixer.engine.getInputNames();
         for (int i = 0; i < ins.size(); ++i)
             input.addItem (track().stereo && i + 1 < ins.size() ? "In " + String (i + 1) + "-" + String (i + 2) + " (stereo)"
                                                                 : "In " + String (i + 1) + ": " + ins[i], i + 2);
         midiDev.clear (dontSendNotification);
-        midiDev.addItem ("MIDI: tutti i dispositivi", 1);
+        midiDev.addItem (TR ("MIDI: tutti i dispositivi"), 1);
         auto devs = mixer.engine.getMidiInputs();
         for (int i = 0; i < devs.size(); ++i) midiDev.addItem ("MIDI: " + devs[i].name, i + 2);
         midiOut.clear (dontSendNotification);
-        midiOut.addItem ("Uscita MIDI: nessuna", 1);
+        midiOut.addItem (TR ("Uscita MIDI: nessuna"), 1);
         auto outsM = mixer.engine.getMidiOutputs();
-        for (int i = 0; i < outsM.size(); ++i) midiOut.addItem ("Uscita MIDI: " + outsM[i].name, i + 2);
+        for (int i = 0; i < outsM.size(); ++i) midiOut.addItem (TR ("Uscita MIDI: ") + outsM[i].name, i + 2);
         output.clear (dontSendNotification);
-        if (mixer.project.mode == Mode::Studio) output.addItem ("Uscita: Master", 1);
-        else output.addItem ("Uscita: nessuna", 1);
+        if (mixer.project.mode == Mode::Studio) output.addItem (TR ("Uscita: Master"), 1);
+        else output.addItem (TR ("Uscita: nessuna"), 1);
         auto outs = mixer.engine.getOutputNames();
         for (int i = 0; i < outs.size(); ++i) output.addItem ("Out " + String (i + 1) + ": " + outs[i], i + 2);
     }
@@ -882,7 +883,7 @@ public:
         auto devs = mixer.engine.getMidiInputs();
         for (int i = 0; i < devs.size(); ++i) if (devs[i].identifier == t.midiDevice) md = i + 2;
         midiDev.setSelectedId (md, dontSendNotification);
-        if (t.midiDevice.isNotEmpty() && md == 1) midiDev.setText ("MIDI: non collegato", dontSendNotification);
+        if (t.midiDevice.isNotEmpty() && md == 1) midiDev.setText (TR ("MIDI: non collegato"), dontSendNotification);
         midiCh.setSelectedId (t.midiChannel + 1, dontSendNotification);
         int mo = 1;
         auto outsM = mixer.engine.getMidiOutputs();
@@ -1337,7 +1338,7 @@ public:
         kind.setColour (Label::textColourId, col::dim);
         menu.onClick = [this] {
             PopupMenu pm;
-            pm.addItem (2, "Rinomina...");
+            pm.addItem (2, TR ("Rinomina..."));
             pm.addItem (1, "Togli questa uscita");
             PopupMenu mv;
             const auto& od = mixer.project.outputs[(size_t) index];
@@ -1491,12 +1492,12 @@ public:
             addAndMakeVisible (*l);
         }
         lOut.setText (mode == Mode::Bridge ? "Riascolto su" : mode == Mode::Rehearsal ? "Ascolto quando passi in Studio"
-                      : mixer.project.homeMode == Mode::Bridge ? "Ascolto del provino" : "Uscita master",
+                      : mixer.project.homeMode == Mode::Bridge ? "Ascolto del provino" : TR ("Uscita master"),
                       dontSendNotification);
-        lMon.setText ("Ascolto (cuffie / aux)", dontSendNotification);
-        lMetro.setText ("Uscita metronomo", dontSendNotification);
-        lMetroVol.setText ("Volume metronomo", dontSendNotification);
-        lMode.setText ("Il master suona", dontSendNotification);
+        lMon.setText (TR ("Ascolto (cuffie / aux)"), dontSendNotification);
+        lMetro.setText (TR ("Uscita metronomo"), dontSendNotification);
+        lMetroVol.setText (TR ("Volume metronomo"), dontSendNotification);
+        lMode.setText (TR ("Il master suona"), dontSendNotification);
         const bool fullStudio = mode == Mode::Studio && mixer.project.homeMode == Mode::Studio;
         lMon.setVisible (fullStudio);
         lMode.setVisible (fullStudio);
@@ -1518,10 +1519,10 @@ public:
         };
         mon.onChange = [this] { mixer.project.monitorOut = mon.getSelectedId() <= 1 ? -1 : (mon.getSelectedId() - 2) * 2; save(); };
         metro.onChange = [this] { mixer.project.metroOut = metro.getSelectedId() <= 1 ? -1 : (metro.getSelectedId() - 2) * 2; save(); };
-        masterMode.addItemList ({ "Solo in riproduzione", "Sempre", "Spento" }, 1);
-        masterMode.setTooltip ("Solo in riproduzione: da fermo il master tace e senti solo le uscite dirette");
+        masterMode.addItemList ({ TR ("Solo in riproduzione"), TR ("Sempre"), TR ("Spento") }, 1);
+        masterMode.setTooltip (TR ("Solo in riproduzione: da fermo il master tace e senti solo le uscite dirette"));
         masterMode.onChange = [this] { mixer.project.masterMode = masterMode.getSelectedItemIndex(); save(); };
-        silence.setButtonText ("In Play silenzia ingressi dal vivo");
+        silence.setButtonText (TR ("In Play silenzia ingressi dal vivo"));
         silence.onClick = [this] { mixer.project.silenceLiveOnPlay = silence.getToggleState(); save(); };
         for (auto* c : { (Component*) &out, (Component*) &metro }) addAndMakeVisible (c);
         if (fullStudio) { addAndMakeVisible (mon); addAndMakeVisible (masterMode); }
@@ -1567,7 +1568,7 @@ public:
                 menu.addItem ((int) items.size(), t->getTypeName() + ": " + n);
             }
         }
-        if (items.empty()) menu.addItem (-1, "Nessuna altra scheda trovata", false);
+        if (items.empty()) menu.addItem (-1, TR ("Nessuna altra scheda trovata"), false);
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&out), [this, items] (int r) {
             auto& pr = mixer.project;
             if (r <= 0 || r > (int) items.size()) { refreshLists(); return; }
@@ -1578,7 +1579,7 @@ public:
             else
             {
                 pr.listenOnOtherDevice = false;
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Riascolto", "Impossibile usare quella scheda:\n" + err);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Riascolto", TR ("Impossibile usare quella scheda:\n") + err);
             }
             refreshLists();
             save();
@@ -1592,8 +1593,8 @@ public:
         out.clear (dontSendNotification);
         mon.clear (dontSendNotification);
         metro.clear (dontSendNotification);
-        mon.addItem ("Nessuno", 1);
-        metro.addItem (mixer.project.mode == Mode::Studio ? "Come il master" : mixer.project.mode == Mode::Bridge ? "Come il riascolto" : "Uscite 1-2", 1);
+        mon.addItem (TR ("Nessuno"), 1);
+        metro.addItem (mixer.project.mode == Mode::Studio ? TR ("Come il master") : mixer.project.mode == Mode::Bridge ? "Come il riascolto" : TR ("Uscite 1-2"), 1);
         for (int i = 0; i < pairs.size(); ++i)
         {
             out.addItem (pairs[i], i + 1);
@@ -1603,8 +1604,8 @@ public:
         auto& p = mixer.project;
         if (p.mode == Mode::Bridge)
         {
-            out.addItem ("Altra scheda (es. interna)...", 1000);
-            if (p.listenOnOtherDevice) out.setText ("Altra scheda: " + p.listenDeviceName, dontSendNotification);
+            out.addItem (TR ("Altra scheda (es. interna)..."), 1000);
+            if (p.listenOnOtherDevice) out.setText (TR ("Altra scheda: ") + p.listenDeviceName, dontSendNotification);
             else out.setSelectedId (jlimit (1, jmax (1, pairs.size()), p.listenOut / 2 + 1), dontSendNotification);
             fader.setValue (p.listenDb, dontSendNotification);
         }
@@ -1789,7 +1790,7 @@ void MixerPanel::renamePage (int page)
     auto* aw = new AlertWindow ("Pagina", "Nome della pagina:", MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("n", project.pageName (page));
     aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, page] (int res) {
         auto t = aw->getTextEditorContents ("n").trim();
         if (res != 1 || t.isEmpty()) return;
@@ -1811,7 +1812,7 @@ void MixerPanel::deletePage (int page)
 // Bridge: tre pagine, con le tracce divise secondo l'icona (cioe secondo il nome)
 void MixerPanel::makeBridgePages()
 {
-    project.pages = { "Voci", "Batteria", "Strumenti" };
+    project.pages = { TR ("Voci"), TR ("Batteria"), TR ("Strumenti") };
     for (auto& t : project.tracks) t.page = look::family (t);
     project.pageAll = true;
 }
@@ -1886,7 +1887,7 @@ void MixerPanel::moveTracksDialog()
         Component holder;
         Viewport view;
         ComboBox box;
-        TextButton bMove { "Sposta" }, bClose { "Chiudi" };
+        TextButton bMove { "Sposta" }, bClose { TR ("Chiudi") };
     };
     DialogWindow::LaunchOptions o;
     o.content.setOwned (new Panel (*this));
@@ -1930,7 +1931,7 @@ void MixerPanel::buildPageTabs()
     {
         int count = 0;
         for (auto& t : project.tracks) if (p < 0 || t.page == p) ++count;
-        auto* b = pageTabs.add (new TextButton ((p < 0 ? String ("Tutte") : project.pageName (p)) + " (" + String (count) + ")"));
+        auto* b = pageTabs.add (new TextButton ((p < 0 ? String (TR ("Tutte")) : project.pageName (p)) + " (" + String (count) + ")"));
         tabPages.push_back (p);
         tabClips.push_back (false);
         b->setRadioGroupId (701);

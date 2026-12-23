@@ -238,7 +238,7 @@ bool Project::saveTo (const File& target, bool backup) const
         o->setProperty ("nome_progetto", name);
     }
     o->setProperty ("formato", "PeppeDaw");
-    o->setProperty ("programma", "PalcoDaw Lite");
+    o->setProperty ("programma", APP_NAME);
     o->setProperty ("versione", 3);
     o->setProperty ("modalita", (int) mode);
     o->setProperty ("modalita_base", (int) homeMode);

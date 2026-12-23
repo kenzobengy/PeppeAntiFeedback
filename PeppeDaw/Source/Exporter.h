@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "AudioEngine.h"
 #include "Style.h"
+#include "Lang.h"
 
 struct ExportOptions
 {
@@ -50,7 +51,7 @@ class ExportJob : public juce::ThreadWithProgressWindow
 {
 public:
     ExportJob (AudioEngine& e, Project& p, const ExportOptions& o)
-        : ThreadWithProgressWindow ("Esportazione in corso...", true, true), worker (e, p, o) {}
+        : ThreadWithProgressWindow (TR ("Esportazione in corso..."), true, true), worker (e, p, o) {}
     void run() override
     {
         worker.run ([this] (double p, juce::String s) { if (p >= 0) setProgress (p); if (s.isNotEmpty()) setStatusMessage (s); },
@@ -77,11 +78,11 @@ private:
     juce::int64 selS, selE;
     juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
     juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox;
-    juce::ToggleButton tStems { "Tracce separate (WAV allineati)" }, tAls { "Progetto Ableton (.als, per Live 12)" },
-                       tMix { "Mix completo in un file" }, tZip { "Crea anche un file ZIP della cartella" };
+    juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als, per Live 12)") },
+                       tMix { TR ("Mix completo in un file") }, tZip { TR ("Crea anche un file ZIP della cartella") };
     void updateFolderText();
     bool hasFx = false;
-    juce::TextButton bFolder { "Scegli cartella..." }, bExport { "Esporta" }, bClose { "Chiudi" };
+    juce::TextButton bFolder { TR ("Scegli cartella...") }, bExport { TR ("Esporta") }, bClose { TR ("Chiudi") };
     juce::File folder;
     std::unique_ptr<juce::FileChooser> chooser;
 };

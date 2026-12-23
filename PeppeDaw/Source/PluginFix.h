@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Style.h"
 #include "AudioEngine.h"
+#include "Lang.h"
 
 // Plugin mancanti o dell'altro sistema (es. AU del Mac aperto su Windows):
 // prova reversibile di un'altra versione, poi decide l'utente
@@ -42,6 +43,6 @@ private:
     juce::Label title, warning;
     juce::Viewport viewport;
     juce::Component holder;
-    juce::TextButton bTry { "Prova" }, bConfirm { "Conferma" }, bClose { "Chiudi" };
+    juce::TextButton bTry { TR ("Prova") }, bConfirm { TR ("Conferma") }, bClose { TR ("Chiudi") };
     bool stage2 = false;
 };

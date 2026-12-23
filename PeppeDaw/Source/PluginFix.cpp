@@ -1,9 +1,10 @@
 #include "PluginFix.h"
+#include "Lang.h"
 
 using namespace juce;
 
-static String platformName() { return PluginSlot::thisPlatform() == "mac" ? "Mac" : "Windows"; }
-static String otherPlatformName() { return PluginSlot::thisPlatform() == "mac" ? "Windows" : "Mac"; }
+static String platformName() { const auto p = PluginSlot::thisPlatform(); return p == "mac" ? "Mac" : p == "linux" ? "Linux" : "Windows"; }
+static String otherPlatformName() { return PluginSlot::thisPlatform() == "mac" ? "Windows" : PluginSlot::thisPlatform() == "linux" ? TR ("Windows o Mac") : "Mac"; }
 
 bool PluginFixPanel::anyProblem (AudioEngine& e, const Project& p, bool includeDisabled)
 {
@@ -19,10 +20,10 @@ bool PluginFixPanel::anyProblem (AudioEngine& e, const Project& p, bool includeD
 
 PluginFixPanel::PluginFixPanel (AudioEngine& e, Project& p, std::function<void()> onChange) : engine (e), project (p), notify (std::move (onChange))
 {
-    title.setText ("Plugin da sistemare", dontSendNotification);
+    title.setText (TR ("Plugin da sistemare"), dontSendNotification);
     title.setFont (FontOptions (19.0f, Font::bold));
     addAndMakeVisible (title);
-    warning.setText (String::fromUTF8 ("Alcuni plugin non si possono caricare su questo computer. Puoi provare un'altra versione "
+    warning.setText (TR ("Alcuni plugin non si possono caricare su questo computer. Puoi provare un'altra versione "
                                        "(per esempio il VST3 al posto dell'AU del Mac) a tuo rischio: le impostazioni vengono riprese "
                                        "per nome, ma potrebbero non passare tutte. Dopo la prova decidi tu: tenerla, sostituire per sempre "
                                        "o tornare indietro. Lo stato originale resta salvato."), dontSendNotification);
@@ -43,17 +44,17 @@ PluginFixPanel::PluginFixPanel (AudioEngine& e, Project& p, std::function<void()
             it->hasOther = engine.plugins.findOtherFormat (ps.id, it->other);
             if (! it->hasOther && ps.usesAlt()) it->hasOther = engine.plugins.findOtherFormat (ps.alt.id, it->other);
             const auto fmt = PluginHost::formatOf (ps.activeId());
-            String why = fmt == "AudioUnit" && PluginSlot::thisPlatform() != "mac" ? "solo Mac (AU)" : "non installato qui";
-            if (ps.disabled) why = "lasciato disattivato";
+            String why = fmt == "AudioUnit" && PluginSlot::thisPlatform() != "mac" ? TR ("solo Mac (AU)") : TR ("non installato qui");
+            if (ps.disabled) why = TR ("lasciato disattivato");
             it->label = std::make_unique<Label>();
             it->label->setText (p.tracks[t].name + "  -  slot " + String (s + 1) + ":  " + ps.activeName() + "  (" + fmt + ", " + why + ")",
                                 dontSendNotification);
             it->label->setFont (FontOptions (15.0f, Font::bold));
             it->action = std::make_unique<ComboBox>();
-            if (it->hasOther) it->action->addItem ("Prova la versione " + it->other.pluginFormatName + " installata (a tuo rischio)", 1);
-            it->action->addItem ("Lascia disattivato (l'audio passa senza effetto)", 2);
-            it->action->addItem ("Scegli un altro plugin come sostituto...", 3);
-            it->action->addItem (String::fromUTF8 ("Lascia cos\xc3\xac"), 4);
+            if (it->hasOther) it->action->addItem (TR ("Prova la versione ") + it->other.pluginFormatName + TR (" installata (a tuo rischio)"), 1);
+            it->action->addItem (TR ("Lascia disattivato (l'audio passa senza effetto)"), 2);
+            it->action->addItem (TR ("Scegli un altro plugin come sostituto..."), 3);
+            it->action->addItem (TR ("Lascia cos\xc3\xac"), 4);
             it->action->setSelectedId (it->hasOther ? 1 : (ps.disabled ? 4 : 2), dontSendNotification);
             auto* raw = it.get();
             it->action->onChange = [this, raw] {
@@ -62,21 +63,21 @@ PluginFixPanel::PluginFixPanel (AudioEngine& e, Project& p, std::function<void()
                 auto types = engine.plugins.known.getTypes();
                 std::sort (types.begin(), types.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
                 for (int i = 0; i < types.size(); ++i) m.addItem (i + 1, types[i].name + "  (" + types[i].manufacturerName + ", " + types[i].pluginFormatName + ")");
-                if (types.isEmpty()) m.addItem (-1, "Nessun plugin: cerca prima i plugin installati", false);
+                if (types.isEmpty()) m.addItem (-1, TR ("Nessun plugin: cerca prima i plugin installati"), false);
                 m.showMenuAsync (PopupMenu::Options().withTargetComponent (raw->action.get()), [raw, types] (int r) {
                     if (r <= 0 || r > types.size()) { raw->action->setSelectedId (raw->hasOther ? 1 : 2, dontSendNotification); return; }
                     raw->chosen = types[r - 1];
                     raw->hasChosen = true;
-                    raw->action->changeItemText (3, "Sostituto: " + raw->chosen.name + " (" + raw->chosen.pluginFormatName + ")");
+                    raw->action->changeItemText (3, TR ("Sostituto: ") + raw->chosen.name + " (" + raw->chosen.pluginFormatName + ")");
                     raw->action->setSelectedId (3, dontSendNotification);
                 });
             };
             it->resultLabel = std::make_unique<Label>();
             it->resultLabel->setColour (Label::textColourId, col::dim);
             it->decision = std::make_unique<ComboBox>();
-            it->decision->addItem ("Tieni questa versione su " + platformName() + " (l'originale resta per il " + otherPlatformName() + ")", 1);
-            it->decision->addItem ("Sostituisci per sempre l'originale", 2);
-            it->decision->addItem ("Torna all'originale (slot disattivato, l'audio passa)", 3);
+            it->decision->addItem (TR ("Tieni questa versione su ") + platformName() + TR (" (l'originale resta per il ") + otherPlatformName() + ")", 1);
+            it->decision->addItem (TR ("Sostituisci per sempre l'originale"), 2);
+            it->decision->addItem (TR ("Torna all'originale (slot disattivato, l'audio passa)"), 3);
             it->decision->setSelectedId (1, dontSendNotification);
             holder.addAndMakeVisible (*it->label);
             holder.addAndMakeVisible (*it->action);
@@ -117,12 +118,12 @@ void PluginFixPanel::tryAll()
         {
             int n = 0;
             if (auto* inst = engine.getPlugin (it->track, it->slot)) n = PluginHost::applyParams (*inst, ps.params);
-            it->result = d->name + " (" + d->pluginFormatName + ") caricato. Impostazioni riprese per nome: " + String (n)
-                         + ". Ascolta e decidi:";
+            it->result = d->name + " (" + d->pluginFormatName + TR (") caricato. Impostazioni riprese per nome: ") + String (n)
+                         + TR (". Ascolta e decidi:");
         }
         else
         {
-            it->result = "Non si carica: " + err + ". Torno all'originale.";
+            it->result = TR ("Non si carica: ") + err + TR (". Torno all'originale.");
             ps.alt = it->backupAlt;
             ps.disabled = true;
             it->tried = false;

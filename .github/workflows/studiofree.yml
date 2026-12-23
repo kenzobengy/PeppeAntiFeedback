@@ -1,0 +1,159 @@
+name: StudioFree
+
+on:
+  push:
+    branches: [ main ]
+    # si compila solo quando sale il numero di versione (il codice e in comune con PalcoDaw Lite)
+    paths:
+      - 'PeppeDaw/VERSION_STUDIOFREE'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION_STUDIOFREE)" >> $GITHUB_ENV
+      - name: Scarica JUCE
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Correggi JUCE
+        run: python3 PeppeDaw/tools/correggi_juce.py JUCE
+      - name: Compila
+        run: |
+          cmake -S PeppeDaw -B build -DSTUDIO_FREE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 4
+      - name: Installer PKG
+        run: |
+          ROOT=pkgroot
+          mkdir -p "$ROOT/Applications"
+          cp -R build/PalcoDawLite-StudioFree_artefacts/Release/PalcoDawLite-StudioFree.app "$ROOT/Applications/"
+          # icona con tutte le misure (quella di JUCE ne ha solo due)
+          test -f "$ROOT/Applications/PalcoDawLite-StudioFree.app/Contents/Resources/Icon.icns"
+          cp PeppeDaw/Resources/icona.icns "$ROOT/Applications/PalcoDawLite-StudioFree.app/Contents/Resources/Icon.icns"
+          # chi ha anche PalcoDaw Lite continua ad aprire i .pdaw con quello
+          plutil -insert CFBundleDocumentTypes.0.LSHandlerRank -string Alternate "$ROOT/Applications/PalcoDawLite-StudioFree.app/Contents/Info.plist" || true
+          plutil -p "$ROOT/Applications/PalcoDawLite-StudioFree.app/Contents/Info.plist" | grep -A8 CFBundleDocumentTypes
+          codesign --force --deep -s - "$ROOT/Applications/PalcoDawLite-StudioFree.app"
+          pkgbuild --analyze --root "$ROOT" comp.plist
+          i=0
+          while plutil -extract $i xml1 -o /dev/null comp.plist 2>/dev/null; do
+            plutil -replace $i.BundleIsRelocatable -bool NO comp.plist
+            i=$((i+1))
+          done
+          pkgbuild --root "$ROOT" --component-plist comp.plist --identifier com.peppe.palcodawlite.studiofree \
+                   --version "$VER" --install-location / component.pkg
+          productbuild --package component.pkg PalcoDawLite-StudioFree_V${VER}_Mac.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf-mac
+          path: PalcoDawLite-StudioFree_V*_Mac.pkg
+          retention-days: 1
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        shell: bash
+        run: |
+          echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION_STUDIOFREE)" >> $GITHUB_ENV
+          echo "ARCHNAME=x64" >> $GITHUB_ENV
+      - name: Scarica JUCE
+        shell: bash
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Correggi JUCE
+        shell: bash
+        run: python PeppeDaw/tools/correggi_juce.py JUCE
+      - name: ASIO SDK
+        shell: bash
+        continue-on-error: true
+        run: |
+          /c/msys64/usr/bin/bash -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-asiosdk"
+          if [ -f /c/msys64/ucrt64/include/asiosdk/common/iasiodrv.h ]; then
+            echo "ASIO_DIR=C:/msys64/ucrt64/include/asiosdk" >> $GITHUB_ENV
+          fi
+      - name: Compila
+        shell: bash
+        run: |
+          if [ -n "$ASIO_DIR" ]; then EXTRA="-DASIO_SDK_DIR=$ASIO_DIR"; fi
+          cmake -S PeppeDaw -B build -DSTUDIO_FREE=ON -A x64 $EXTRA
+          cmake --build build --config Release --parallel 4
+      - name: Prova lettura M4A
+        shell: bash
+        continue-on-error: true
+        run: |
+          cmake -S PeppeDaw/tools -B provam4a -A x64 > /dev/null
+          cmake --build provam4a --config Release > /dev/null
+          ./provam4a/Release/prova_m4a.exe PeppeDaw/tools/prova.m4a
+      - name: Installer
+        shell: bash
+        run: |
+          mkdir -p PeppeDaw/pkg
+          cp build/PalcoDawLite-StudioFree_artefacts/Release/PalcoDawLite-StudioFree.exe PeppeDaw/pkg/
+          choco install innosetup -y --no-progress > /dev/null || true
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DPafVer=${VER}" "//DArch=${ARCHNAME}" PeppeDaw/installer_studiofree.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf-win
+          path: PeppeDaw/PalcoDawLite-StudioFree_V*_Setup.exe
+          retention-days: 1
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION_STUDIOFREE)" >> $GITHUB_ENV
+      - name: Librerie
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake g++ libasound2-dev libjack-jackd2-dev ladspa-sdk libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev python3-pil
+      - name: Scarica JUCE
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Correggi JUCE
+        run: python3 PeppeDaw/tools/correggi_juce.py JUCE
+      - name: Compila
+        run: |
+          cmake -S PeppeDaw -B build -DSTUDIO_FREE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 4
+      - name: Pacchetti
+        run: |
+          curl -sSfL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          PeppeDaw/tools/pacchetti_linux.sh build/PalcoDawLite-StudioFree_artefacts/Release/PalcoDawLite-StudioFree "$VER" . /tmp/appimagetool
+          sudo apt-get install -y -q ./*.deb
+          ldd /usr/bin/palcodawlite-studiofree | grep "not found" && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf-linux
+          path: |
+            *.deb
+            *.AppImage
+          retention-days: 1
+
+  release:
+    needs: [ mac, windows, linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION_STUDIOFREE)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: StudioFree-V${{ env.VER }}
+          name: PalcoDawLite - StudioFree V${{ env.VER }}
+          make_latest: false
+          files: |
+            dist/*.pkg
+            dist/*.exe
+            dist/*.deb
+            dist/*.AppImage

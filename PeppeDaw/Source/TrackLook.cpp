@@ -1,4 +1,5 @@
 #include "TrackLook.h"
+#include "Lang.h"
 #include <map>
 
 using namespace juce;
@@ -70,7 +71,7 @@ namespace
 }
 
 int look::numColours() { return numElementsInArray (cols); }
-String look::colourName (int i) { return cols[jlimit (0, numColours() - 1, i)].name; }
+String look::colourName (int i) { return TR (cols[jlimit (0, numColours() - 1, i)].name); }
 
 Colour look::colour (int i)
 {
@@ -86,7 +87,7 @@ Colour look::trackColour (const Track& t)
 }
 
 StringArray look::iconKeys() { StringArray r; for (auto& i : icons) r.add (i.key); return r; }
-String look::iconName (const String& key) { auto* i = find (key); return i != nullptr ? i->name : ""; }
+String look::iconName (const String& key) { auto* i = find (key); return i != nullptr ? TR (i->name) : String(); }
 
 String look::suggestIcon (const Track& t)
 {
@@ -196,7 +197,7 @@ void look::addColourItems (PopupMenu& m, int firstId, int ticked)
         PopupMenu::Item it (colourName (i));
         it.itemID = firstId + i;
         // la spunta coprirebbe il pallino: la scelta attuale si legge accanto al nome
-        if (i == ticked) it.text << "   (adesso)";
+        if (i == ticked) it.text << TR ("   (adesso)");
         if (i > 0) it.image = picture (im);
         m.addItem (std::move (it));
     }
@@ -205,13 +206,13 @@ void look::addColourItems (PopupMenu& m, int firstId, int ticked)
 void look::addIconItems (PopupMenu& m, int firstId, const Track& t)
 {
     const auto sug = suggestIcon (t);
-    m.addItem (firstId, "Automatica, dal nome" + (sug.isNotEmpty() ? " (" + iconName (sug) + ")" : String()), true, t.icon.isEmpty());
-    m.addItem (firstId + 1, "Nessuna", true, t.icon == "no");
+    m.addItem (firstId, TR ("Automatica, dal nome") + (sug.isNotEmpty() ? " (" + iconName (sug) + ")" : String()), true, t.icon.isEmpty());
+    m.addItem (firstId + 1, TR ("Nessuna"), true, t.icon == "no");
     m.addSeparator();
     int k = 2;
     for (auto& i : icons)
     {
-        PopupMenu::Item it (String (i.name) + (t.icon == i.key ? "   (adesso)" : ""));
+        PopupMenu::Item it (TR (i.name) + (t.icon == i.key ? TR ("   (adesso)") : ""));
         it.itemID = firstId + k++;
         it.image = picture (iconImage (i.key, col::text, 40));
         m.addItem (std::move (it));

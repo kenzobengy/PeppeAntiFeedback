@@ -126,6 +126,11 @@ public:
     void saveDeviceState();
 
     // MIDI
+    // nota di prova per l'editor: suona per un attimo nello strumento della traccia
+    void previewNote (int track, int channel, int pitch, int velocity)
+    {
+        previewReq = ((juce::uint32) (track + 1) << 20) | ((juce::uint32) (channel & 15) << 16) | ((juce::uint32) pitch << 8) | (juce::uint32) juce::jlimit (1, 127, velocity);
+    }
     void refreshMidiDevices();
     juce::Array<juce::MidiDeviceInfo> getMidiInputs() const   { return midiInInfo; }
     juce::Array<juce::MidiDeviceInfo> getMidiOutputs() const  { return juce::MidiOutput::getAvailableDevices(); }
@@ -199,6 +204,7 @@ private:
         float accPeak = 0.0f;
         int accN = 0;
         std::atomic<int> midiActivity { 0 };
+        int previewOff = 0;                      // nota di prova da chiudere (nota + 1)
         float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
         std::array<float, maxOutChannels> lastSend {};
         bool firstBlock = true;
@@ -251,6 +257,8 @@ private:
     juce::uint32 fakeSeed = 1;
     int xrunBase = 0;
     bool midiValid = false;
+    std::atomic<juce::uint32> previewReq { 0 };
+    int pvTrack = -1, pvNote = 0, pvCh = 1, pvLeft = 0, pvStart = 1; juce::uint8 pvVel = 100;      // solo thread audio
     std::vector<juce::AudioBuffer<float>> fxIn;               // ingressi degli effetti condivisi
     std::array<int, maxOutChannels> chanMode {};               // 0 non usata, 1 sinistra, 2 destra, 3 mono
     std::array<float, maxOutChannels> outGain {}, lastOutGain {};

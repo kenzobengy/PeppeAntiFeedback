@@ -1,4 +1,5 @@
 #include "Exporter.h"
+#include "Lang.h"
 #include "AlsWriter.h"
 extern "C" {
 #include "../ThirdParty/shine/layer3.h"
@@ -115,7 +116,7 @@ ExportWorker::ExportWorker (AudioEngine& e, Project& p, const ExportOptions& o) 
 
 void ExportJob::threadComplete (bool userPressedCancel)
 {
-    if (userPressedCancel) { worker.ok = false; worker.result = "Esportazione annullata."; }
+    if (userPressedCancel) { worker.ok = false; worker.result = TR ("Esportazione annullata."); }
     if (onDone) onDone (worker.ok, worker.result, worker.opt.folder);
     MessageManager::callAsync ([this] { delete this; });
 }
@@ -128,7 +129,7 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
     double outRate = opt.rate > 0 ? opt.rate : project.sampleRate;
     if (opt.stems && ! exportStems (outRate)) ok = false;
     if (opt.stems && ok && ! exportMidi()) ok = false;
-    if (threadShouldExit()) { result = "Esportazione annullata."; return; }
+    if (threadShouldExit()) { result = TR ("Esportazione annullata."); return; }
     if (opt.als && opt.stems && ok)
         if (! writeAls (outRate)) ok = false;
     if (opt.mix && ok)
@@ -140,18 +141,18 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
     }
     if (ok && opt.zip && ! threadShouldExit())
     {
-        setStatusMessage ("File ZIP...");
+        setStatusMessage (TR ("File ZIP..."));
         ZipFile::Builder b;
         for (auto& f : opt.folder.findChildFiles (File::findFiles, true))
             b.addFile (f, 6, opt.folder.getFileName() + "/" + f.getRelativePathFrom (opt.folder).replaceCharacter ('\\', '/'));
         auto z = opt.folder.getSiblingFile (opt.folder.getFileName() + ".zip");
         z.deleteFile();
         FileOutputStream os (z);
-        if (! os.openedOk() || ! b.writeToStream (os, nullptr)) { ok = false; result = "Impossibile creare il file ZIP."; }
+        if (! os.openedOk() || ! b.writeToStream (os, nullptr)) { ok = false; result = TR ("Impossibile creare il file ZIP."); }
     }
-    if (threadShouldExit()) result = "Esportazione annullata.";
-    else if (ok) result = "Esportazione completata in:\n" + opt.folder.getFullPathName() + (opt.zip ? "\n(e file ZIP accanto)" : "");
-    else if (result.isEmpty()) result = "Errore durante l'esportazione.";
+    if (threadShouldExit()) result = TR ("Esportazione annullata.");
+    else if (ok) result = TR ("Esportazione completata in:\n") + opt.folder.getFullPathName() + (opt.zip ? TR ("\n(e file ZIP accanto)") : "");
+    else if (result.isEmpty()) result = TR ("Errore durante l'esportazione.");
 }
 
 bool ExportWorker::exportStems (double outRate)
@@ -165,12 +166,12 @@ bool ExportWorker::exportStems (double outRate)
         bool has = false;
         for (auto& c : t.clips) if (c.start < opt.end && c.end() > opt.start) has = true;
         if (! has) continue;
-        setStatusMessage ("Traccia: " + t.name);
+        setStatusMessage (TR ("Traccia: ") + t.name);
         const int chans = t.stereo ? 2 : 1;
         auto name = String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".wav";
         auto file = opt.folder.getChildFile (name);
         auto writer = makeWav (file, outRate, chans, opt.bits);
-        if (writer == nullptr) { result = "Impossibile scrivere " + name; return false; }
+        if (writer == nullptr) { result = TR ("Impossibile scrivere ") + name; return false; }
 
         std::vector<std::unique_ptr<AudioFormatReader>> readers;
         for (auto& c : t.clips)
@@ -253,7 +254,7 @@ bool ExportWorker::exportMidi()
         auto name = String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".mid";
         if (! AudioEngine::saveMidiFile (opt.folder.getChildFile (name), ev, project.sampleRate, project.bpm, project.sigNum, project.sigDen))
         {
-            result = "Impossibile scrivere " + name;
+            result = TR ("Impossibile scrivere ") + name;
             return false;
         }
         midiTracks.push_back ((int) ti);
@@ -264,7 +265,7 @@ bool ExportWorker::exportMidi()
 
 bool ExportWorker::exportMix (double outRate)
 {
-    setStatusMessage ("Mix completo...");
+    setStatusMessage (TR ("Mix completo..."));
     const int chans = opt.mixMono ? 1 : 2;
     const auto base = File::createLegalFileName (project.name) + " - Mix" + (opt.mixMono ? " mono" : " stereo");
     std::unique_ptr<AudioFormatWriter> wav;
@@ -272,12 +273,12 @@ bool ExportWorker::exportMix (double outRate)
     if (opt.mp3)
     {
         mp3 = std::make_unique<Mp3Writer> (opt.folder.getChildFile (base + ".mp3"), (int) outRate, chans, opt.mp3Kbps);
-        if (! mp3->isOk()) { result = "Impossibile creare il file MP3."; return false; }
+        if (! mp3->isOk()) { result = TR ("Impossibile creare il file MP3."); return false; }
     }
     else
     {
         wav = makeWav (opt.folder.getChildFile (base + ".wav"), outRate, chans, opt.bits);
-        if (wav == nullptr) { result = "Impossibile creare il file del mix."; return false; }
+        if (wav == nullptr) { result = TR ("Impossibile creare il file del mix."); return false; }
     }
 
     engine.beginExport();
@@ -328,7 +329,7 @@ bool ExportWorker::exportMix (double outRate)
 
 bool ExportWorker::writeAls (double outRate)
 {
-    setStatusMessage ("Progetto Ableton...");
+    setStatusMessage (TR ("Progetto Ableton..."));
     std::vector<AlsWriter::TrackInfo> tracks;
     const int64 len = opt.end - opt.start;
     for (int i = 0; i < stemFiles.size(); ++i)
@@ -370,27 +371,27 @@ bool ExportWorker::writeAls (double outRate)
 ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engine (e), project (p), selS (s), selE (en)
 {
     auto label = [this] (Label& l, const String& t) { l.setText (t, dontSendNotification); l.setFont (FontOptions (16.0f)); addAndMakeVisible (l); };
-    label (lRange, "Intervallo");
-    label (lFrom, "Dal marker");
-    label (lTo, "al marker");
-    label (lFolder, "Cartella");
-    label (lRate, "Frequenza");
+    label (lRange, TR ("Intervallo"));
+    label (lFrom, TR ("Dal marker"));
+    label (lTo, TR ("al marker"));
+    label (lFolder, TR ("Cartella"));
+    label (lRate, TR ("Frequenza"));
     label (lBits, "Bit (WAV)");
     label (lMix, "Mix");
-    label (lFormat, "Formato mix");
-    label (lKbps, String::fromUTF8 ("Qualit\xc3\xa0 MP3"));
-    label (lVersion, "Versione tracce");
+    label (lFormat, TR ("Formato mix"));
+    label (lKbps, TR ("Qualit\xc3\xa0 MP3"));
+    label (lVersion, TR ("Versione tracce"));
     for (auto& t : project.tracks) for (auto& c : t.clips) if (c.fxFile.isNotEmpty()) hasFx = true;
-    versionBox.addItem ("Pulite (senza plugin)", 1);
-    versionBox.addItem ("Con i plugin", 2);
+    versionBox.addItem (TR ("Pulite (senza plugin)"), 1);
+    versionBox.addItem (TR ("Con i plugin"), 2);
     versionBox.setSelectedId (1, dontSendNotification);
     versionBox.setEnabled (hasFx);
-    if (! hasFx) versionBox.setTooltip ("Ci sono solo le registrazioni pulite");
+    if (! hasFx) versionBox.setTooltip (TR ("Ci sono solo le registrazioni pulite"));
     addAndMakeVisible (folderPath);
     folderPath.setColour (Label::textColourId, col::dim);
     note.setColour (Label::textColourId, col::dim);
     note.setFont (FontOptions (13.0f));
-    note.setText (String::fromUTF8 ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
+    note.setText (TR ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
                                     "le tracce MIDI escono come file .mid e dentro il progetto Ableton. "
                                     "Il mix passa da plugin, EQ, volumi e pan, senza metronomo. "
                                     "Tutto va in una cartella dedicata, che resta anche se chiudi il progetto, con lo ZIP se vuoi. "
@@ -398,9 +399,9 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     note.setJustificationType (Justification::topLeft);
     addAndMakeVisible (note);
 
-    rangeBox.addItem ("Tutto il progetto", 1);
-    if (selE > selS) rangeBox.addItem ("Selezione sulla timeline", 2);
-    if (project.markers.size() >= 2) rangeBox.addItem ("Tra due marker", 3);
+    rangeBox.addItem (TR ("Tutto il progetto"), 1);
+    if (selE > selS) rangeBox.addItem (TR ("Selezione sulla timeline"), 2);
+    if (project.markers.size() >= 2) rangeBox.addItem (TR ("Tra due marker"), 3);
     rangeBox.setSelectedId (selE > selS ? 2 : 1, dontSendNotification);
     for (int i = 0; i < (int) project.markers.size(); ++i)
     {
@@ -410,8 +411,8 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     fromBox.setSelectedId (1, dontSendNotification);
     toBox.setSelectedId (jmin (2, (int) project.markers.size()), dontSendNotification);
 
-    rateBox.addItem ("Come il progetto (" + String (project.sampleRate / 1000.0, 1) + " kHz)", 1);
-    rateBox.addItem ("44,1 kHz", 2);
+    rateBox.addItem (TR ("Come il progetto (") + String (project.sampleRate / 1000.0, 1) + " kHz)", 1);
+    rateBox.addItem (TR ("44,1 kHz"), 2);
     rateBox.addItem ("48 kHz", 3);
     rateBox.setSelectedId (1, dontSendNotification);
     bitsBox.addItemList ({ "16 bit", "24 bit", "32 bit float" }, 1);
@@ -432,13 +433,13 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
         addAndMakeVisible (c);
 
     // sempre nello stesso posto, fuori dalla cartella di lavoro: cosi non si perde chiudendo il progetto
-    folder = dawDocumentsFolder().getChildFile ("Esportazioni");
+    folder = dawDocumentsFolder().getChildFile (TR ("Esportazioni"));
     updateFolderText();
 
     for (auto* cb : { &rangeBox, &formatBox }) cb->onChange = [this] { updateEnabled(); };
     for (auto* tb : { &tStems, &tMix, &tAls }) tb->onClick = [this] { updateEnabled(); };
     bFolder.onClick = [this] {
-        chooser = std::make_unique<FileChooser> ("Dove creare la cartella di esportazione", folder);
+        chooser = std::make_unique<FileChooser> (TR ("Dove creare la cartella di esportazione"), folder);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
             auto f = fc.getResult();
             if (f.isDirectory()) { folder = f; updateFolderText(); }
@@ -452,7 +453,7 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
 
 void ExportPanel::updateFolderText()
 {
-    const String kind = tStems.getToggleState() && tAls.getToggleState() ? " - Ableton" : tStems.getToggleState() ? " - Tracce" : " - Mix";
+    const String kind = tStems.getToggleState() && tAls.getToggleState() ? " - Ableton" : tStems.getToggleState() ? TR (" - Tracce") : " - Mix";
     folderPath.setText (folder.getChildFile (File::createLegalFileName (project.name) + kind).getFullPathName(), dontSendNotification);
 }
 
@@ -482,12 +483,12 @@ void ExportPanel::doExport()
     else { o.start = 0; o.end = project.endSample(); }
     if (o.end <= o.start)
     {
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Esporta", String::fromUTF8 ("L'intervallo scelto \xc3\xa8 vuoto: non c'\xc3\xa8 niente da esportare."));
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Esporta"), TR ("L'intervallo scelto \xc3\xa8 vuoto: non c'\xc3\xa8 niente da esportare."));
         return;
     }
     o.stems = tStems.getToggleState();
     {
-        const String kind = o.stems && tAls.getToggleState() ? " - Ableton" : o.stems ? " - Tracce" : " - Mix";
+        const String kind = o.stems && tAls.getToggleState() ? " - Ableton" : o.stems ? TR (" - Tracce") : " - Mix";
         folder.createDirectory();
         auto base = File::createLegalFileName (project.name) + kind;
         o.folder = folder.getChildFile (base);
@@ -507,9 +508,9 @@ void ExportPanel::doExport()
     engine.stop();
     auto* job = new ExportJob (engine, project, o);
     job->onDone = [] (bool ok, String msg, File f) {
-        auto* aw = new AlertWindow ("Esporta", msg, ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon);
-        if (ok) aw->addButton ("Apri cartella", 1, KeyPress (KeyPress::returnKey));
-        aw->addButton (ok ? "Chiudi" : "OK", 0, KeyPress (KeyPress::escapeKey));
+        auto* aw = new AlertWindow (TR ("Esporta"), msg, ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon);
+        if (ok) aw->addButton (TR ("Apri cartella"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (ok ? TR ("Chiudi") : "OK", 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([f] (int r) { if (r == 1) f.startAsProcess(); }), true);
     };
     job->launchThread();

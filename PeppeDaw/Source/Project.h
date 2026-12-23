@@ -1,4 +1,5 @@
 #pragma once
+#include "Edition.h"
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <array>
@@ -41,6 +42,8 @@ struct PluginSlot
     {
        #if JUCE_MAC
         return "mac";
+       #elif JUCE_LINUX
+        return "linux";
        #else
         return "win";
        #endif
@@ -295,5 +298,5 @@ struct Project
 // Cartella dei documenti della Daw
 inline juce::File dawDocumentsFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("PalcoDawLite");
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (APP_DATA);
 }

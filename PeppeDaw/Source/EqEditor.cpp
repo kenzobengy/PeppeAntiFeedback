@@ -1,10 +1,11 @@
 #include "EqEditor.h"
+#include "Lang.h"
 
 using namespace juce;
 
 static const char* typeNames[] = { "Passa-alto", "Campana", "Passa-basso", "Scaffale bassi", "Scaffale alti" };
 
-static String num (float v, int dec) { return String (v, dec).replaceCharacter ('.', ','); }
+static String num (float v, int dec) { return String (v, dec).replaceCharacter ('.', lang::decimal()); }
 static float parse (const String& s) { return s.replaceCharacter (',', '.').retainCharacters ("0123456789.-").getFloatValue(); }
 
 EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) : eq (s), sr (rate), notify (std::move (onChange))
@@ -14,19 +15,19 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
     bSwitch.onClick = [this] { switchStyle(); };
     addAndMakeVisible (bSwitch);
 
-    lPos.setText ("Posizione", dontSendNotification);
+    lPos.setText (TR ("Posizione"), dontSendNotification);
     addAndMakeVisible (lPos);
-    position.addItem ("Prima del plugin 1", 1);
-    position.addItem ("Dopo il plugin 1", 2);
-    position.addItem ("Dopo il plugin 2", 3);
-    position.addItem ("Dopo il plugin 3", 4);
-    position.addItem ("Dopo il plugin 4", 5);
+    position.addItem (TR ("Prima del plugin 1"), 1);
+    position.addItem (TR ("Dopo il plugin 1"), 2);
+    position.addItem (TR ("Dopo il plugin 2"), 3);
+    position.addItem (TR ("Dopo il plugin 3"), 4);
+    position.addItem (TR ("Dopo il plugin 4"), 5);
     position.onChange = [this] { eq.position = position.getSelectedId() - 1; changed (false); };
     addAndMakeVisible (position);
 
     help.setColour (Label::textColourId, col::dim);
     help.setFont (FontOptions (12.0f));
-    help.setText (String::fromUTF8 ("Trascina i punti. Tocca una campana: le maniglie bianche ai lati cambiano la larghezza (Q). Doppio clic: nuovo punto. "
+    help.setText (TR ("Trascina i punti. Tocca una campana: le maniglie bianche ai lati cambiano la larghezza (Q). Doppio clic: nuovo punto. "
                                     "I valori si possono anche scrivere."), dontSendNotification);
     addAndMakeVisible (help);
 
@@ -36,21 +37,21 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
         l->setColour (Label::textColourId, col::accent);
         addAndMakeVisible (*l);
     }
-    hOn.setText ("Punto", dontSendNotification);
-    hType.setText ("Tipo", dontSendNotification);
-    hFreq.setText ("Frequenza Hz", dontSendNotification);
-    hGain.setText ("Guadagno dB", dontSendNotification);
+    hOn.setText (TR ("Punto"), dontSendNotification);
+    hType.setText (TR ("Tipo"), dontSendNotification);
+    hFreq.setText (TR ("Frequenza Hz"), dontSendNotification);
+    hGain.setText (TR ("Guadagno dB"), dontSendNotification);
     hQ.setText ("Q", dontSendNotification);
-    hSlope.setText ("Pendenza", dontSendNotification);
+    hSlope.setText (TR ("Pendenza"), dontSendNotification);
 
     for (int i = 0; i < 5; ++i)
     {
         auto& r = rows[(size_t) i];
         r.on.setButtonText (String (i + 1));
         r.on.onClick = [this, i] { eq.bands[(size_t) i].on = rows[(size_t) i].on.getToggleState(); changed(); };
-        r.type.addItemList ({ typeNames[0], typeNames[1], typeNames[2], typeNames[3], typeNames[4] }, 1);
+        r.type.addItemList ({ TR (typeNames[0]), TR (typeNames[1]), TR (typeNames[2]), TR (typeNames[3]), TR (typeNames[4]) }, 1);
         r.type.onChange = [this, i] { eq.bands[(size_t) i].type = rows[(size_t) i].type.getSelectedId() - 1; changed(); };
-        r.slope.addItemList ({ "12 dB/ott", "24 dB/ott", "36 dB/ott", "48 dB/ott" }, 1);
+        r.slope.addItemList ({ TR ("12 dB/ott"), TR ("24 dB/ott"), TR ("36 dB/ott"), TR ("48 dB/ott") }, 1);
         r.slope.onChange = [this, i] { eq.bands[(size_t) i].slope = rows[(size_t) i].slope.getSelectedId() * 12; changed(); };
         auto edit = [this, i] (TextEditor& ed, std::function<void (float)> set) {
             ed.setInputRestrictions (8, "0123456789.,-");
@@ -80,10 +81,10 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
         ed.onReturnKey = ed.onFocusLost = [this, &k, &ed, value] { *value = jlimit (-18.0f, 18.0f, parse (ed.getText())); k.setValue (*value, dontSendNotification); ed.setText (num (*value, 1), false); changed (false); };
         addAndMakeVisible (k); addAndMakeVisible (l); addAndMakeVisible (ed);
     };
-    knob (low, lLow, lowEd, "Bassi", &eq.lowDb);
-    knob (mid, lMid, midEd, "Medi", &eq.midDb);
-    knob (high, lHigh, highEd, "Alti", &eq.highDb);
-    lMidFreq.setText ("Frequenza medi (Hz)", dontSendNotification);
+    knob (low, lLow, lowEd, TR ("Bassi"), &eq.lowDb);
+    knob (mid, lMid, midEd, TR ("Medi"), &eq.midDb);
+    knob (high, lHigh, highEd, TR ("Alti"), &eq.highDb);
+    lMidFreq.setText (TR ("Frequenza medi (Hz)"), dontSendNotification);
     lMidFreq.setJustificationType (Justification::centred);
     midFreqEd.setInputRestrictions (6, "0123456789");
     midFreqEd.setJustification (Justification::centred);
@@ -124,12 +125,12 @@ void EqEditor::switchStyle()
         ed.changed(); ed.resized(); ed.repaint();
     };
     if (eqswitch::isSimple (eq)) { go (*this); return; }
-    auto* aw = new AlertWindow ("Torna al semplice", String::fromUTF8 ("Questa curva ha regolazioni che i tre pomelli non possono fare.\n"
+    auto* aw = new AlertWindow (TR ("Torna al semplice"), TR ("Questa curva ha regolazioni che i tre pomelli non possono fare.\n"
                                 "Verr\xc3\xa0 semplificata e il suono cambier\xc3\xa0 un po'.\n\n"
                                 "Se poi non ti piace, premi \"Avanzato...\" prima di toccare i pomelli e chiudere questa finestra: ritrovi la curva di adesso."),
                                 MessageBoxIconType::QuestionIcon, this);
-    aw->addButton ("Semplifica", 1);
-    aw->addButton ("Resta nell'avanzato", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Semplifica"), 1);
+    aw->addButton (TR ("Resta nell'avanzato"), 0, KeyPress (KeyPress::escapeKey));
     Component::SafePointer<EqEditor> sp (this);
     aw->enterModalState (true, ModalCallbackFunction::create ([sp, go] (int res) { if (res == 1 && sp != nullptr) go (*sp); }), true);
 }
@@ -144,8 +145,8 @@ void EqEditor::changed (bool refreshFields)
 void EqEditor::syncFields()
 {
     enabled.setToggleState (eq.enabled, dontSendNotification);
-    bSwitch.setButtonText (eq.style == 1 ? "Avanzato..." : "Torna al semplice");
-    bSwitch.setTooltip (eq.style == 1 ? "Grafico con 5 punti: parte dai valori dei tre pomelli, il suono non cambia" : "Tre pomelli: Bassi, Medi, Alti");
+    bSwitch.setButtonText (eq.style == 1 ? TR ("Avanzato...") : TR ("Torna al semplice"));
+    bSwitch.setTooltip (eq.style == 1 ? TR ("Grafico con 5 punti: parte dai valori dei tre pomelli, il suono non cambia") : TR ("Tre pomelli: Bassi, Medi, Alti"));
     position.setSelectedId (eq.position + 1, dontSendNotification);
     for (int i = 0; i < 5; ++i)
     {
@@ -267,7 +268,7 @@ void EqEditor::paint (Graphics& g)
         }
         g.setColour (col::text);
         g.setFont (FontOptions (14.0f, Font::bold));
-        g.drawText ("Punto " + String (selBand + 1) + ":  " + String ((int) std::round (b.freq)) + " Hz   " + num (b.gainDb, 1) + " dB   Q " + num (b.q, 2),
+        g.drawText (TR ("Punto ") + String (selBand + 1) + ":  " + String ((int) std::round (b.freq)) + " Hz   " + num (b.gainDb, 1) + " dB   Q " + num (b.q, 2),
                     graph.reduced (40, 6).removeFromTop (20), Justification::topRight);
     }
     if (eq.style == 0)
@@ -285,7 +286,7 @@ void EqEditor::paint (Graphics& g)
     {
         g.setColour (col::dim);
         g.setFont (FontOptions (16.0f, Font::bold));
-        g.drawText ("EQ spento: la traccia passa senza modifiche (nessun consumo di CPU)", graph.reduced (10).removeFromTop (30), Justification::centred);
+        g.drawText (TR ("EQ spento: la traccia passa senza modifiche (nessun consumo di CPU)"), graph.reduced (10).removeFromTop (30), Justification::centred);
     }
 }
 

@@ -3,9 +3,9 @@ name: PalcoDaw Lite
 on:
   push:
     branches: [ main ]
+    # si compila solo quando sale il numero di versione (il codice e in comune con la StudioFree)
     paths:
-      - 'PeppeDaw/**'
-      - '.github/workflows/daw.yml'
+      - 'PeppeDaw/VERSION'
   workflow_dispatch:
     inputs:
       tutte:

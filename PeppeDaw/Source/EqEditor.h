@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Style.h"
 #include "Eq.h"
+#include "Lang.h"
 
 // Finestra dell'EQ interno: semplice (Bassi, Medi, Alti) o avanzato (grafico, fino a 5 punti)
 class EqEditor : public juce::Component
@@ -34,7 +35,7 @@ private:
     int dragBand = -1, selBand = -1, dragHandle = 0;    // dragHandle: -1 sinistra, +1 destra
     juce::Point<float> handleFor (int band, int side) const;
 
-    juce::ToggleButton enabled { "EQ acceso" };
+    juce::ToggleButton enabled { TR ("EQ acceso") };
     juce::TextButton bSwitch;
     void switchStyle();
     // punti messi da parte passando al semplice: tornando indietro senza toccare i pomelli si ritrovano

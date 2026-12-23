@@ -1,4 +1,5 @@
 #include "PluginChooser.h"
+#include "Lang.h"
 #include <map>
 
 using namespace juce;
@@ -27,7 +28,7 @@ void PluginChooser::show (AudioEngine& engine, bool instrumentsFirst, Component*
     pc->onScan = std::move (onScan);
     DialogWindow::LaunchOptions o;
     o.content.setOwned (pc);
-    o.dialogTitle = "Scegli plugin";
+    o.dialogTitle = TR ("Scegli plugin");
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
@@ -48,13 +49,13 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e
     if (auto* o = JSON::parse (st.getValue ("plugin_categorie")).getDynamicObject())
         for (auto& p : o->getProperties()) catOverride[p.name.toString()] = p.value.toString();
 
-    search.setTextToShowWhenEmpty ("Cerca (es. rev, comp, kontakt)...", col::dim);
+    search.setTextToShowWhenEmpty (TR ("Cerca (es. rev, comp, kontakt)..."), col::dim);
     search.setFont (FontOptions (17.0f));
     search.onTextChange = [this] { refilter(); };
     addAndMakeVisible (search);
     for (int i = 0; i < 6; ++i)
     {
-        views[i].setButtonText (viewNames[i]);
+        views[i].setButtonText (TR (viewNames[i]));
         views[i].setRadioGroupId (900);
         views[i].setClickingTogglesState (true);
         views[i].setColour (TextButton::buttonOnColourId, col::accent);
@@ -67,7 +68,7 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e
     list.setModel (this);
     list.setRowHeight (40);
     addAndMakeVisible (list);
-    hint.setText (String::fromUTF8 ("Doppio clic per inserire. Stellina = preferito. Tasto destro o tocco lungo: categoria, nascondi."), dontSendNotification);
+    hint.setText (TR ("Doppio clic per inserire. Stellina = preferito. Tasto destro o tocco lungo: categoria, nascondi."), dontSendNotification);
     hint.setColour (Label::textColourId, col::dim);
     hint.setFont (FontOptions (13.0f));
     addAndMakeVisible (hint);
@@ -129,10 +130,10 @@ StringArray PluginChooser::categories() const
 
 void PluginChooser::newCategory (const String& forKey)
 {
-    auto* aw = new AlertWindow ("Nuova categoria", "Nome della categoria:", MessageBoxIconType::NoIcon, this);
+    auto* aw = new AlertWindow (TR ("Nuova categoria"), TR ("Nome della categoria:"), MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("n", "");
-    aw->addButton ("Crea", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Crea"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([sp = SafePointer<PluginChooser> (this), aw, forKey] (int r) {
         const auto n = aw->getTextEditorContents ("n").replaceCharacters ("\r\n", "  ").trim();
         if (r != 1 || n.isEmpty() || sp == nullptr) return;
@@ -154,10 +155,10 @@ void PluginChooser::groupMenu (const String& name)
     PopupMenu m;
     m.addSectionHeader (name);
     const bool mine = myCats.contains (name);
-    m.addItem (1, mine ? "Rinomina..." : "Rinomina... (solo le tue categorie)", mine);
-    m.addItem (2, "Elimina (i plugin tornano nella categoria di partenza)", mine);
+    m.addItem (1, mine ? TR ("Rinomina...") : TR ("Rinomina... (solo le tue categorie)"), mine);
+    m.addItem (2, TR ("Elimina (i plugin tornano nella categoria di partenza)"), mine);
     m.addSeparator();
-    m.addItem (3, "Nuova categoria...");
+    m.addItem (3, TR ("Nuova categoria..."));
     m.showMenuAsync (PopupMenu::Options(), [sp = SafePointer<PluginChooser> (this), name] (int r) {
         if (sp == nullptr || r == 0) return;
         if (r == 3) { sp->newCategory ({}); return; }
@@ -172,10 +173,10 @@ void PluginChooser::groupMenu (const String& name)
             sp->refilter();
         };
         if (r == 2) { change ({}); return; }
-        auto* aw = new AlertWindow ("Categoria", "Nuovo nome:", MessageBoxIconType::NoIcon, sp.getComponent());
+        auto* aw = new AlertWindow (TR ("Categoria"), TR ("Nuovo nome:"), MessageBoxIconType::NoIcon, sp.getComponent());
         aw->addTextEditor ("n", name);
         aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([sp, aw, change] (int res) {
             const auto n = aw->getTextEditorContents ("n").trim();
             if (res == 1 && n.isNotEmpty() && sp != nullptr && ! sp->categories().contains (n, true)) change (n);
@@ -209,7 +210,7 @@ void PluginChooser::refilter()
         if (view == 3) items = categories();
         else
         {
-            for (auto& e : all) if (! hidden.contains (e.key)) items.addIfNotAlreadyThere (e.desc.manufacturerName.isEmpty() ? "(sconosciuto)" : e.desc.manufacturerName);
+            for (auto& e : all) if (! hidden.contains (e.key)) items.addIfNotAlreadyThere (e.desc.manufacturerName.isEmpty() ? TR ("(sconosciuto)") : e.desc.manufacturerName);
             items.sortNatural();
         }
         groupModel.items = items;
@@ -225,7 +226,7 @@ void PluginChooser::refilter()
         if (view == 0 && ! favorites.contains (e.key)) continue;
         if (view == 1 && ! recents.contains (e.key)) continue;
         if (view == 3 && e.category != group) continue;
-        if (view == 4 && (e.desc.manufacturerName.isEmpty() ? String ("(sconosciuto)") : e.desc.manufacturerName) != group) continue;
+        if (view == 4 && (e.desc.manufacturerName.isEmpty() ? String (TR ("(sconosciuto)")) : e.desc.manufacturerName) != group) continue;
         shown.push_back (e);
     }
     if (view == 1)
@@ -249,7 +250,7 @@ void PluginChooser::paintListBoxItem (int row, Graphics& g, int w, int h, bool s
     g.drawText (e.desc.name, 42, 0, w / 2, h, Justification::centredLeft, true);
     g.setColour (col::dim);
     g.setFont (FontOptions (13.0f));
-    g.drawText (e.desc.manufacturerName + "   " + e.category + "   " + e.desc.pluginFormatName, w / 2, 0, w / 2 - 10, h, Justification::centredRight, true);
+    g.drawText (e.desc.manufacturerName + "   " + TR (e.category.toRawUTF8()) + "   " + e.desc.pluginFormatName, w / 2, 0, w / 2 - 10, h, Justification::centredRight, true);
 }
 
 void PluginChooser::listBoxItemClicked (int row, const MouseEvent& e)
@@ -284,12 +285,12 @@ void PluginChooser::entryMenu (int row)
     PopupMenu m, cats;
     m.addSectionHeader (e.desc.name);
     const auto names = categories();
-    for (int i = 0; i < names.size(); ++i) cats.addItem (100 + i, names[i], true, e.category == names[i]);
+    for (int i = 0; i < names.size(); ++i) cats.addItem (100 + i, TR (names[i].toRawUTF8()), true, e.category == names[i]);
     cats.addSeparator();
-    cats.addItem (3, "Nuova categoria...");
-    m.addSubMenu ("Sposta in categoria", cats);
-    m.addItem (1, favorites.contains (e.key) ? "Togli dai preferiti" : "Aggiungi ai preferiti");
-    m.addItem (2, hidden.contains (e.key) ? "Mostra di nuovo" : "Nascondi questo plugin");
+    cats.addItem (3, TR ("Nuova categoria..."));
+    m.addSubMenu (TR ("Sposta in categoria"), cats);
+    m.addItem (1, favorites.contains (e.key) ? TR ("Togli dai preferiti") : TR ("Aggiungi ai preferiti"));
+    m.addItem (2, hidden.contains (e.key) ? TR ("Mostra di nuovo") : TR ("Nascondi questo plugin"));
     m.showMenuAsync (PopupMenu::Options(), [this, e, names] (int r) {
         if (r == 3) { newCategory (e.key); return; }
         if (r == 1) { if (favorites.contains (e.key)) favorites.removeString (e.key); else favorites.add (e.key); }

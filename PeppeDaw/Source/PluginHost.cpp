@@ -1,5 +1,7 @@
 #include "PluginHost.h"
+#include "Lang.h"
 #include "Diag.h"
+#include "Edition.h"
 
 using namespace juce;
 
@@ -16,13 +18,15 @@ File PluginHost::dataFolder()
                  .getChildFile ("Application Support")
                #endif
                  ;
-    auto f = base.getChildFile ("PalcoDawLite");
+    auto f = base.getChildFile (APP_DATA);
     if (! f.isDirectory())
     {
         f.createDirectory();
+       #if ! PALCO_STUDIO_FREE
         // la prima volta riprende l'elenco dei plugin di Peppe Daw
         auto old = base.getChildFile ("PeppeDaw").getChildFile ("plugins.xml");
         if (old.existsAsFile()) old.copyFileTo (f.getChildFile ("plugins.xml"));
+       #endif
     }
     return f;
 }
@@ -173,7 +177,7 @@ std::unique_ptr<AudioProcessor> PluginHost::create (const String& id, const Stri
     PluginDescription d;
     if (! describe (id, d))
     {
-        error = "Descrizione del plugin non valida";
+        error = TR ("Descrizione del plugin non valida");
         return {};
     }
     auto p = formats.createPluginInstance (d, sr, block, error);

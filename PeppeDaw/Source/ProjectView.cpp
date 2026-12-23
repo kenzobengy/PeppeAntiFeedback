@@ -1,4 +1,6 @@
 #include "ProjectView.h"
+#include "MidiEditor.h"
+#include "Lang.h"
 #include "ResourceCheck.h"
 #include "Exporter.h"
 #include "EqEditor.h"
@@ -16,7 +18,7 @@ static String fmtTime (double secs)
     return String (m).paddedLeft ('0', 2) + ":" + String (s, 3).paddedLeft ('0', 6);
 }
 
-static String yes() { return String::fromUTF8 ("S\xc3\xac"); }
+static String yes() { return TR ("S\xc3\xac"); }
 
 String ProjectView::positionText (int64 sample) const
 {
@@ -61,7 +63,7 @@ public:
         const float laneX = (float) headerW;
         g.setColour (col::dim);
         g.setFont (FontOptions (12.0f));
-        g.drawText (view.project.showBars ? "Battute" : "Tempo", 8, 0, headerW - 16, getHeight(), Justification::centredLeft);
+        g.drawText (view.project.showBars ? TR ("Battute") : TR ("Tempo"), 8, 0, headerW - 16, getHeight(), Justification::centredLeft);
 
         g.reduceClipRegion (headerW, 0, getWidth() - headerW, getHeight());
         auto& p = view.project;
@@ -139,8 +141,8 @@ public:
         if (e.mods.isPopupMenu() && mk >= 0)
         {
             PopupMenu m;
-            m.addItem (1, "Rinomina marker");
-            m.addItem (2, "Elimina marker");
+            m.addItem (1, TR ("Rinomina marker"));
+            m.addItem (2, TR ("Elimina marker"));
             m.showMenuAsync (PopupMenu::Options(), [this, mk] (int r) {
                 if (mk >= (int) view.project.markers.size()) return;
                 if (r == 1) rename (mk);
@@ -170,10 +172,10 @@ public:
 
     void rename (int mk)
     {
-        auto* aw = new AlertWindow ("Marker", "Nome del marker:", MessageBoxIconType::NoIcon, this);
+        auto* aw = new AlertWindow ("Marker", TR ("Nome del marker:"), MessageBoxIconType::NoIcon, this);
         aw->addTextEditor ("n", view.project.markers[(size_t) mk].name);
         aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-        aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, mk] (int r) {
             auto t = aw->getTextEditorContents ("n").trim();
             if (r == 1 && t.isNotEmpty() && mk < (int) view.project.markers.size())
@@ -201,7 +203,7 @@ public:
         name.setMinimumHorizontalScale (0.7f);
         name.setColour (Label::backgroundColourId, col::bg);
         name.setColour (Label::outlineColourId, col::dim.withAlpha (0.35f));
-        name.setTooltip ("Doppio clic per cambiare il nome della traccia");
+        name.setTooltip (TR ("Doppio clic per cambiare il nome della traccia"));
         name.onTextChange = [this] {
             auto t = name.getText().trim();
             if (t.isEmpty()) name.setText (track().name, dontSendNotification);
@@ -221,14 +223,14 @@ public:
         setupBtn (mute, col::orange.darker (0.2f), [this] (bool b) { track().mute = b; });
         setupBtn (mon, col::green.darker (0.2f), [this] (bool b) { track().monitor = b; });
         solo.setColour (TextButton::buttonOnColourId, Colour (0xffe8d44d).darker (0.2f));
-        solo.setTooltip ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo.");
+        solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
         solo.onSolo = [this] (bool ex) { view.soloClick (index, ex); };
         addAndMakeVisible (solo);
         mon.setVisible (view.project.mode != Mode::Bridge && ! track().fx);
         arm.setVisible (! track().fx);
         input.setVisible (! track().fx);
-        arm.setTooltip ("Arma la traccia per la registrazione");
-        mon.setTooltip ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)");
+        arm.setTooltip (TR ("Arma la traccia per la registrazione"));
+        mon.setTooltip (TR ("Ascolto dell'ingresso dal vivo attraverso la Daw (passa dai plugin)"));
 
         input.onChange = [this] {
             if (track().midi)
@@ -245,10 +247,10 @@ public:
         addAndMakeVisible (input);
         midiCh.addItem ("All", 1);
         for (int c = 1; c <= 16; ++c) midiCh.addItem ("Ch " + String (c), c + 1);
-        midiCh.setTooltip ("Canale MIDI: All legge tutto, oppure solo un canale (es. 10 per la batteria)");
+        midiCh.setTooltip (TR ("Canale MIDI: All legge tutto, oppure solo un canale (es. 10 per la batteria)"));
         midiCh.onChange = [this] { track().midiChannel = midiCh.getSelectedId() - 1; view.engine.updateTrackFlags(); view.markDirty(); view.modelChanged(); };
         addChildComponent (midiCh);
-        menuBtn.setTooltip ("Menu della traccia");
+        menuBtn.setTooltip (TR ("Menu della traccia"));
         menuBtn.onClick = [this] { view.trackMenu (index, &menuBtn); };
         addAndMakeVisible (menuBtn);
         refreshInputs();
@@ -262,13 +264,13 @@ public:
         input.clear (dontSendNotification);
         if (track().midi)
         {
-            input.addItem ("MIDI: tutti", 1);
+            input.addItem (TR ("MIDI: tutti"), 1);
             auto devs = view.engine.getMidiInputs();
             for (int i = 0; i < devs.size(); ++i) input.addItem ("MIDI: " + devs[i].name, i + 2);
         }
         else
         {
-            input.addItem ("Ingresso: nessuno", 1);
+            input.addItem (TR ("Ingresso: nessuno"), 1);
             auto names = view.engine.getInputNames();
             for (int i = 0; i < names.size(); ++i)
                 input.addItem (track().stereo && i + 1 < names.size() ? "In " + String (i + 1) + "-" + String (i + 2) + " stereo"
@@ -360,7 +362,7 @@ public:
         {
             g.setColour (col::violet);
             g.setFont (FontOptions (12.0f, Font::bold));
-            g.drawText ("Effetto condiviso", 12, getHeight() - 28, headerW - 20, 20, Justification::centredLeft);
+            g.drawText (TR ("Effetto condiviso"), 12, getHeight() - 28, headerW - 20, 20, Justification::centredLeft);
         }
         g.setColour (Colours::black.withAlpha (col::isLight() ? 0.22f : 0.4f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
@@ -545,9 +547,23 @@ public:
         const bool can = ! track().midi && ! track().fx && ! view.engine.isRecording();
         const auto at = view.snapped (view.sampleFor ((float) (x - headerW)), ModifierKeys());
         PopupMenu m;
-        m.addItem (1, can ? "Importa audio..." : "Importa audio... (solo sulle tracce audio)", can);
         auto sp = Component::SafePointer<ProjectView> (&view);
         const int idx = index;
+       #if PALCO_STUDIO_FREE
+        if (track().midi)
+        {
+            const bool ok = ! view.engine.isRecording();
+            m.addItem (1, TR ("Nuova clip MIDI"), ok);
+            m.addItem (2, TR ("Importa file MIDI..."), ok);
+            m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) {
+                if (sp == nullptr) return;
+                if (r == 1) sp->newMidiClip (idx, at);
+                if (r == 2) sp->chooseMidi (idx, at);
+            });
+            return;
+        }
+       #endif
+        m.addItem (1, can ? TR ("Importa audio...") : TR ("Importa audio... (solo sulle tracce audio)"), can);
         m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) { if (r == 1 && sp != nullptr) sp->chooseImport (idx, at); });
     }
 
@@ -559,16 +575,27 @@ public:
         const int n = (int) view.selClips.size();
         if (n == 0) return;
         PopupMenu m;
-        m.addItem (1, n == 1 ? "Loop su questa clip" : "Loop sulle " + String (n) + " clip selezionate", ! view.engine.isRecording());
-        m.addItem (2, "Togli il loop", view.project.loopOn);
+        m.addItem (1, n == 1 ? TR ("Loop su questa clip") : TR ("Loop sulle ") + String (n) + TR (" clip selezionate"), ! view.engine.isRecording());
+        m.addItem (2, TR ("Togli il loop"), view.project.loopOn);
         m.addSeparator();
-        m.addItem (3, n == 1 ? "Elimina..." : "Elimina le " + String (n) + " clip...", ! view.engine.isRecording());
+       #if PALCO_STUDIO_FREE
+        const auto only = *view.selClips.begin();
+        if (n == 1 && view.project.tracks[(size_t) only.first].clips[(size_t) only.second].midi)
+        {
+            m.addItem (4, TR ("Modifica le note..."), ! view.engine.isRecording());
+            m.addSeparator();
+        }
+       #endif
+        m.addItem (3, n == 1 ? TR ("Elimina...") : TR ("Elimina le ") + String (n) + TR (" clip..."), ! view.engine.isRecording());
         auto sp = Component::SafePointer<ProjectView> (&view);
         m.showMenuAsync (PopupMenu::Options(), [sp] (int r) {
             if (sp == nullptr) return;
             if (r == 1) sp->loopOnClips();
             if (r == 2) { sp->bLoop.setToggleState (false, dontSendNotification); sp->toggleLoop(); }
             if (r == 3) sp->deleteSelectedClips();
+           #if PALCO_STUDIO_FREE
+            if (r == 4 && ! sp->selClips.empty()) { const auto k = *sp->selClips.begin(); sp->openMidiEditor (k.first, k.second); }
+           #endif
         });
     }
 
@@ -653,6 +680,20 @@ public:
         }
         view.repaint();
     }
+
+   #if PALCO_STUDIO_FREE
+    // doppio clic: su una clip MIDI si aprono le note, nel vuoto di una traccia MIDI nasce una clip
+    void mouseDoubleClick (const MouseEvent& e) override
+    {
+        if (e.x < headerW || ! view.isStudio() || ! track().midi || e.mods.isPopupMenu() || view.engine.isRecording()) return;
+        ++pressToken;
+        const int ci = clipAt (e.x);
+        drag = DragNone;
+        view.setRubberBand ({});
+        if (ci >= 0) view.openMidiEditor (index, ci);
+        else view.newMidiClip (index, view.sampleFor ((float) (e.x - headerW)));
+    }
+   #endif
 
     void mouseDrag (const MouseEvent& e) override
     {
@@ -781,14 +822,14 @@ public:
         {
             naturalW = jmax (100, ed->getWidth());
             naturalH = jmax (60, ed->getHeight());
-            size.addItem ("Dimensione: automatica", 1);
-            size.addItem ("Dimensione: 100%", 2);
-            size.addItem ("Ritaglia sulla grafica (se resta spazio colorato)", 3);
-            size.addItem ("Dimensione: 200% (se e troppo piccola)", 4);
+            size.addItem (TR ("Dimensione: automatica"), 1);
+            size.addItem (TR ("Dimensione: 100%"), 2);
+            size.addItem (TR ("Ritaglia sulla grafica (se resta spazio colorato)"), 3);
+            size.addItem (TR ("Dimensione: 200% (se e troppo piccola)"), 4);
            #if JUCE_MAC
-            size.addItem ("Scala Retina (se la grafica e a meta)", 5);
+            size.addItem (TR ("Scala Retina (se la grafica e a meta)"), 5);
            #endif
-            size.setTooltip (String::fromUTF8 ("Se la grafica del plugin \xc3\xa8 piccola o resta uno spazio colorato, prova le altre voci: si torna indietro quando vuoi. La scelta si ricorda per questo plugin."));
+            size.setTooltip (TR ("Se la grafica del plugin \xc3\xa8 piccola o resta uno spazio colorato, prova le altre voci: si torna indietro quando vuoi. La scelta si ricorda per questo plugin."));
             size.setSelectedId (jlimit (1, 5, settings.getIntValue ("finestra_" + key, 1)), dontSendNotification);
             if (size.getSelectedId() == 0) size.setSelectedId (1, dontSendNotification);
             size.onChange = [this] { settings.setValue ("finestra_" + key, size.getSelectedId()); settings.saveIfNeeded(); apply(); };
@@ -856,6 +897,9 @@ public:
         setResizable (false, false);
         setTopLeftPosition (owner.getScreenX() + 80 + 30 * slot, owner.getScreenY() + 120 + 30 * slot);
         keepOnScreen (*this);
+       #if JUCE_LINUX
+        setAlwaysOnTop (true);
+       #endif
         setVisible (true);
         Diag::debug ("Finestra plugin aperta: " + title);
     }
@@ -870,7 +914,7 @@ public:
 class ProjectView::MixerWindow : public DocumentWindow
 {
 public:
-    MixerWindow (ProjectView& o, Component& content) : DocumentWindow ("PalcoDaw Lite - Mixer", col::bg, DocumentWindow::allButtons), owner (o)
+    MixerWindow (ProjectView& o, Component& content) : DocumentWindow (APP_NAME " - Mixer", col::bg, DocumentWindow::allButtons), owner (o)
     {
         setUsingNativeTitleBar (true);
         setContentNonOwned (&content, false);
@@ -912,6 +956,9 @@ public:
         centreAroundComponent (&o, getWidth(), getHeight());
         setTopLeftPosition (getX() + 30 * (t % 6), getY() + 30 * (t % 6));
         keepOnScreen (*this);
+       #if JUCE_LINUX
+        setAlwaysOnTop (true);
+       #endif
         setVisible (true);
         toFront (true);
     }
@@ -926,10 +973,46 @@ public:
     int track;
 };
 
+#if PALCO_STUDIO_FREE
+// finestra delle note MIDI
+class ProjectView::MidiWindow : public DocumentWindow
+{
+public:
+    MidiWindow (ProjectView& o, int t, int c) : DocumentWindow (o.project.tracks[(size_t) t].name + String::fromUTF8 (" \xc2\xb7 ") + TR ("Note MIDI"), col::panel, DocumentWindow::closeButton), owner (o)
+    {
+        setUsingNativeTitleBar (true);
+        MidiEditor::Host h;
+        h.beforeEdit = [this] { owner.pushUndo(); };
+        h.afterEdit = [this] { owner.clipsEdited(); };
+        h.closed = [this] { closeButtonPressed(); };
+        setContentOwned (new MidiEditor (o.engine, o.project, t, c, h), true);
+        setResizable (true, false);
+        setResizeLimits (640, 380, 4000, 2400);
+        addKeyListener (&owner);
+        centreAroundComponent (&o, getWidth(), getHeight());
+        keepOnScreen (*this);
+       #if JUCE_LINUX
+        setAlwaysOnTop (true);
+       #endif
+        setVisible (true);
+        toFront (true);
+        getContentComponent()->grabKeyboardFocus();
+    }
+    ~MidiWindow() override { removeKeyListener (&owner); }
+    void closeButtonPressed() override
+    {
+        auto sp = Component::SafePointer<ProjectView> (&owner);
+        auto* self = this;
+        MessageManager::callAsync ([sp, self] { if (sp != nullptr && sp->midiWindow.get() == self) sp->midiWindow.reset(); });
+    }
+    ProjectView& owner;
+};
+#endif
+
 class ProjectView::ScanJob : public ThreadWithProgressWindow
 {
 public:
-    explicit ScanJob (ProjectView& v) : ThreadWithProgressWindow ("Ricerca dei plugin installati...", true, true), view (v) {}
+    explicit ScanJob (ProjectView& v) : ThreadWithProgressWindow (TR ("Ricerca dei plugin installati..."), true, true), view (v) {}
     void run() override
     {
         found = view.engine.plugins.scan ([this] (double p, String s) { setProgress (p); setStatusMessage (s); },
@@ -940,9 +1023,9 @@ public:
         const int total = view.engine.plugins.known.getNumTypes();
         const int bad = view.engine.plugins.known.getBlacklistedFiles().size();
         String msg;
-        msg << "Plugin disponibili: " << total << "   (nuovi: " << found << ")";
-        if (bad > 0) msg << String::fromUTF8 ("\nPlugin esclusi perch\xc3\xa9 si bloccavano: ") << bad;
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plugin", msg);
+        msg << TR ("Plugin disponibili: ") << total << TR ("   (nuovi: ") << found << ")";
+        if (bad > 0) msg << TR ("\nPlugin esclusi perch\xc3\xa9 si bloccavano: ") << bad;
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Plugin"), msg);
         auto sp = Component::SafePointer<ProjectView> (&view);
         MessageManager::callAsync ([this, sp] {
             if (sp != nullptr) { sp->engine.syncChains(); sp->modelChanged(); }
@@ -958,7 +1041,7 @@ class ProjectView::WorkJob : public ThreadWithProgressWindow
 {
 public:
     WorkJob (const String& title, std::function<void (AudioImporter::Progress)> w, std::function<void (bool)> d)
-        : ThreadWithProgressWindow (title, true, true, 10000, "Annulla"), work (std::move (w)), done (std::move (d)) {}
+        : ThreadWithProgressWindow (title, true, true, 10000, TR ("Annulla")), work (std::move (w)), done (std::move (d)) {}
     void run() override { work ([this] (double p) { setProgress (p); return ! threadShouldExit(); }); }
     void threadComplete (bool cancelled) override
     {
@@ -983,7 +1066,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     lBpm.setText ("BPM", dontSendNotification);
     lBpm.setFont (FontOptions (14.0f));
     lBpm.setJustificationType (Justification::centredRight);
-    sigEd.setTooltip ("Tempo (es. 4/4, 6/8)");
+    sigEd.setTooltip (TR ("Tempo (es. 4/4, 6/8)"));
     bpmEd.setInputRestrictions (6, "0123456789.,");
     sigEd.setInputRestrictions (5, "0123456789/");
     for (auto* ed : { &bpmEd, &sigEd })
@@ -1004,9 +1087,9 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     metroBtn.set (project.metroPlay, project.metroRec);
     metroBtn.onState = [this] { project.metroPlay = metroBtn.play; project.metroRec = metroBtn.rec; markDirty(); };
     bLoop.setToggleState (project.loopOn, dontSendNotification);
-    bLoop.setTooltip ("Ripete il tratto selezionato sul righello o tra due marker (tasto L)");
+    bLoop.setTooltip (TR ("Ripete il tratto selezionato sul righello o tra due marker (tasto L)"));
     bLoop.onClick = [this] { toggleLoop(); };
-    bLoopMenu.setTooltip ("Scegli il tratto del loop: selezione o tra due marker");
+    bLoopMenu.setTooltip (TR ("Scegli il tratto del loop: selezione o tra due marker"));
     bLoopMenu.onClick = [this] { loopMenu(); };
 
     const char* viewNames[2] = { "TIMELINE", "MIXER" };
@@ -1019,7 +1102,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
 
     // griglia (Studio)
     bSnap.setToggleState (project.gridSnap, dontSendNotification);
-    bSnap.setTooltip ("Blocca griglia: spostamenti, tagli e cursore si agganciano alla griglia. Tieni premuto Alt (Option sul Mac) per muoverti libero.");
+    bSnap.setTooltip (TR ("Blocca griglia: spostamenti, tagli e cursore si agganciano alla griglia. Tieni premuto Alt (Option sul Mac) per muoverti libero."));
     bSnap.onClick = [this] {
         project.gridSnap = bSnap.getToggleState();
         if (project.gridSnap) project.showBars = true;
@@ -1043,9 +1126,9 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bSplit.onClick = [this] { splitAtPlayhead(); };
     bUndo.onClick = [this] { undoClips (false); };
     bRedo.onClick = [this] { undoClips (true); };
-    bSplit.setTooltip ("Divide al cursore le registrazioni selezionate (Ctrl/Cmd+E)");
-    bUndo.setTooltip ("Annulla (Ctrl/Cmd+Z)");
-    bRedo.setTooltip ("Ripeti (Ctrl+Y o Cmd+Shift+Z)");
+    bSplit.setTooltip (TR ("Divide al cursore le registrazioni selezionate (Ctrl/Cmd+E)"));
+    bUndo.setTooltip (TR ("Annulla (Ctrl/Cmd+Z)"));
+    bRedo.setTooltip (TR ("Ripeti (Ctrl+Y o Cmd+Shift+Z)"));
     banner.setText (String::fromUTF8 ("SOUNDCHECK VIRTUALE ATTIVO: al mixer arrivano le registrazioni, non i microfoni"), dontSendNotification);
     banner.setColour (Label::backgroundColourId, col::red);
     banner.setColour (Label::textColourId, Colours::white);
@@ -1074,7 +1157,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bRec.setColour (TextButton::buttonOnColourId, col::red);
 
     bSave.onClick = [this] { saveCommand ([this] (File f) { if (f != File() && onOpenFile) onOpenFile (f); }); };
-    cpuBtn.setTooltip ("CPU usata dal motore audio. Picchi = volte in cui l'audio e arrivato in ritardo (clic). Clic qui per azzerare.");
+    cpuBtn.setTooltip (TR ("CPU usata dal motore audio. Picchi = volte in cui l'audio e arrivato in ritardo (clic). Clic qui per azzerare."));
     cpuBtn.onClick = [this] { engine.resetXRuns(); lastXruns = 0; Diag::log ("Picchi azzerati"); };
     addAndMakeVisible (cpuBtn);
     bStart.onClick = [this] { if (! engine.isPlaying()) { engine.setPosition (0); scrollSec = 0; updateScrollBar(); repaint(); } };
@@ -1088,11 +1171,13 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bRec.onClick = [this] { toggleRecord(); };
     bZoomIn.onClick = [this] { zoom (1.5); };
     bZoomOut.onClick = [this] { zoom (1.0 / 1.5); };
-    bZoomIn.setTooltip ("Ingrandisci la timeline (" + shortcut ("+") + ")");
-    bZoomOut.setTooltip ("Riduci la timeline (" + shortcut ("-") + ")");
+    bZoomIn.setTooltip (TR ("Ingrandisci la timeline (") + shortcut ("+") + ")");
+    bZoomOut.setTooltip (TR ("Riduci la timeline (") + shortcut ("-") + ")");
     bRemote.setTooltip ("Telecomando Wi-Fi: regola il mixer da un tablet o da un telefono");
     bRemote.onClick = [this] { if (onRemote) onRemote(); };
+   #if ! PALCO_STUDIO_FREE
     addAndMakeVisible (bRemote);
+   #endif
 
     addAndMakeVisible (timelineArea);
     ruler = std::make_unique<Ruler> (*this);
@@ -1137,8 +1222,11 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
 
 ProjectView::~ProjectView()
 {
+   #if ! PALCO_STUDIO_FREE
     stressWindow.reset();
     stress.reset();
+   #endif
+    midiWindow.reset();
     stopTimer();
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
     if (! keepSoundcheck) engine.setSoundcheck (false);
@@ -1254,13 +1342,13 @@ void ProjectView::deviceChanged()
     if (engine.deviceRate() <= 0.0)
     {
         status.setColour (Label::textColourId, col::red);
-        status.setText ("Nessuna scheda audio attiva: sceglila in Audio. Play e Rec bloccati.", dontSendNotification);
+        status.setText (TR ("Nessuna scheda audio attiva: sceglila in Audio. Play e Rec bloccati."), dontSendNotification);
     }
     else if (! engine.rateMatches())
     {
         status.setColour (Label::textColourId, col::red);
-        status.setText ("La scheda lavora a " + String (engine.deviceRate() / 1000.0, 1) + " kHz, il progetto a "
-                        + String (project.sampleRate / 1000.0, 1) + " kHz. Play e Rec bloccati: tocca qui per sistemare.",
+        status.setText (TR ("La scheda lavora a ") + String (engine.deviceRate() / 1000.0, 1) + TR (" kHz, il progetto a ")
+                        + String (project.sampleRate / 1000.0, 1) + TR (" kHz. Play e Rec bloccati: tocca qui per sistemare."),
                         dontSendNotification);
     }
     else if (project.mode != Mode::Studio && engine.deviceBlock() > 256)
@@ -1268,8 +1356,8 @@ void ProjectView::deviceChanged()
         // dal vivo serve poco ritardo
         const double ms = engine.deviceBlock() / engine.deviceRate() * 1000.0;
         status.setColour (Label::textColourId, col::orange);
-        status.setText ("Attenzione: buffer " + String (engine.deviceBlock()) + " campioni (" + String (ms, 1)
-                        + " ms). Dal vivo meglio 128 o 256: cambialo in Audio.", dontSendNotification);
+        status.setText (TR ("Attenzione: buffer ") + String (engine.deviceBlock()) + TR (" campioni (") + String (ms, 1)
+                        + TR (" ms). Dal vivo meglio 128 o 256: cambialo in Audio."), dontSendNotification);
     }
     else
     {
@@ -1325,8 +1413,8 @@ void ProjectView::toggleRecord()
 {
     if (engine.isRecording() || engine.isCounting()) { bStop.onClick(); return; }
     if (! engine.record())
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "PalcoDaw Lite",
-            String::fromUTF8 ("Nessuna traccia pronta: arma almeno una traccia (R rossa) con un ingresso scelto, "
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, APP_NAME,
+            TR ("Nessuna traccia pronta: arma almeno una traccia (R rossa) con un ingresso scelto, "
                               "e controlla che la frequenza della scheda sia uguale a quella del progetto."));
     updateTransportButtons();
 }
@@ -1351,7 +1439,7 @@ void ProjectView::toggleLoop()
         {
             bLoop.setToggleState (false, dontSendNotification);
             AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Loop",
-                String::fromUTF8 ("Seleziona un tratto trascinando sul righello, oppure metti due marker: il loop ripete quel tratto."));
+                TR ("Seleziona un tratto trascinando sul righello, oppure metti due marker: il loop ripete quel tratto."));
             return;
         }
         project.loopStart = a; project.loopEnd = b;
@@ -1425,12 +1513,12 @@ void ProjectView::takeStateFrom (ProjectView& old)
 void ProjectView::loopMenu()
 {
     PopupMenu m;
-    m.addItem (1, "Loop sulla selezione del righello", selEnd > selStart && selStart >= 0);
+    m.addItem (1, TR ("Loop sulla selezione del righello"), selEnd > selStart && selStart >= 0);
     PopupMenu mk;
     for (int i = 0; i + 1 < (int) project.markers.size(); ++i)
         mk.addItem (100 + i, project.markers[(size_t) i].name + "  ->  " + project.markers[(size_t) i + 1].name);
-    m.addSubMenu ("Loop tra due marker", mk, project.markers.size() >= 2);
-    m.addItem (2, "Togli il loop", project.loopOn);
+    m.addSubMenu (TR ("Loop tra due marker"), mk, project.markers.size() >= 2);
+    m.addItem (2, TR ("Togli il loop"), project.loopOn);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bLoop), [this] (int r) {
         if (r == 1) { project.loopStart = selStart; project.loopEnd = selEnd; project.loopOn = true; }
         else if (r >= 100) { project.loopStart = project.markers[(size_t) r - 100].pos; project.loopEnd = project.markers[(size_t) r - 99].pos; project.loopOn = true; }
@@ -1442,6 +1530,15 @@ void ProjectView::loopMenu()
     });
 }
 
+void ProjectView::applySoundcheck (bool on)
+{
+    engine.setSoundcheck (on);
+    bSoundcheck.setToggleState (on, dontSendNotification);
+    banner.setVisible (on);
+    if (on) banner.toFront (false);
+    resized();
+}
+
 void ProjectView::setSoundcheck (bool on)
 {
     if (! on) { applySoundcheck (false); return; }
@@ -1451,7 +1548,7 @@ void ProjectView::setSoundcheck (bool on)
                                                   "(passando dai plugin).\nAttivarlo?"),
                                 MessageBoxIconType::WarningIcon, this);
     aw->addButton (yes() + ", attiva", 1);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
         if (r != 1) return;
         applySoundcheck (true);
@@ -1520,6 +1617,7 @@ void ProjectView::switchStudio()
             {
                 pluginWindows.clear();
                 eqWindows.clear();
+        midiWindow.reset();
                 auto snap = JSON::parse (project.liveSnapshot);
                 if (auto* arr = snap.getArray())
                     for (int i = 0; i < arr->size() && i < (int) project.tracks.size(); ++i)
@@ -1551,24 +1649,24 @@ void ProjectView::trackMenu (int track, Component* target)
     auto& t = project.tracks[(size_t) track];
     PopupMenu m;
     m.addSectionHeader (t.name);
-    m.addItem (1, "Rinomina...");
-    if (! t.midi) m.addItem (2, t.stereo ? "Rendi mono" : "Rendi stereo (due ingressi)", ! engine.isRecording());
-    m.addItem (3, "Sposta a sinistra / in alto", track > 0);
-    m.addItem (4, "Sposta a destra / in basso", track + 1 < (int) project.tracks.size());
-    m.addItem (5, "Apri EQ...");
+    m.addItem (1, TR ("Rinomina..."));
+    if (! t.midi) m.addItem (2, t.stereo ? TR ("Rendi mono") : TR ("Rendi stereo (due ingressi)"), ! engine.isRecording());
+    m.addItem (3, TR ("Sposta a sinistra / in alto"), track > 0);
+    m.addItem (4, TR ("Sposta a destra / in basso"), track + 1 < (int) project.tracks.size());
+    m.addItem (5, TR ("Apri EQ..."));
     const bool pagesOn = project.mode == Mode::Rehearsal || (project.mode == Mode::Bridge && project.pages.size() > 0);
     if (! t.fx)
     {
         PopupMenu c1, c2, ic;
         look::addColourItems (c1, 1000, t.colour);
-        m.addSubMenu ("Colore", c1);
+        m.addSubMenu (TR ("Colore"), c1);
         if (pagesOn)
         {
             look::addColourItems (c2, 1100, -1);
             m.addSubMenu ("Colore di tutta la pagina \"" + project.pageName (t.page) + "\"", c2);
         }
         look::addIconItems (ic, 1200, t);
-        m.addSubMenu ("Icona", ic);
+        m.addSubMenu (TR ("Icona"), ic);
     }
     if (pagesOn)
     {
@@ -1580,13 +1678,13 @@ void ProjectView::trackMenu (int track, Component* target)
             int count = 0;
             for (auto& x : project.tracks) if (x.page == p) ++count;
             const bool full = project.tracksPerPage > 0 && count >= project.tracksPerPage && t.page != p;
-            pg.addItem (100 + p, (p > maxPage ? "Nuova: " : "") + project.pageName (p) + " (" + String (count) + ")"
-                        + (full ? " piena" : ""), ! full, t.page == p);
+            pg.addItem (100 + p, (p > maxPage ? TR ("Nuova: ") : "") + project.pageName (p) + " (" + String (count) + ")"
+                        + (full ? TR (" piena") : ""), ! full, t.page == p);
         }
         m.addSubMenu ("Sposta in pagina", pg);
     }
     m.addSeparator();
-    m.addItem (9, "Elimina traccia...", ! engine.isRecording());
+    m.addItem (9, TR ("Elimina traccia..."), ! engine.isRecording());
     selTrack = track;
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this, track] (int r) { trackPicked (track, r); });
 }
@@ -1597,10 +1695,10 @@ void ProjectView::trackPicked (int track, int r)
         auto& tk = project.tracks[(size_t) track];
         if (r == 1)
         {
-            auto* aw = new AlertWindow ("Traccia", "Nome della traccia:", MessageBoxIconType::NoIcon, this);
+            auto* aw = new AlertWindow (TR ("Traccia"), TR ("Nome della traccia:"), MessageBoxIconType::NoIcon, this);
             aw->addTextEditor ("n", tk.name);
             aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
-            aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+            aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
             aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, track] (int res) {
                 auto n = aw->getTextEditorContents ("n").trim();
                 if (res == 1 && n.isNotEmpty() && track < (int) project.tracks.size()) { project.tracks[(size_t) track].name = n; markDirty(); modelChanged(); }
@@ -1614,6 +1712,7 @@ void ProjectView::trackPicked (int track, int r)
             closePluginEditors (track);
             closePluginEditors (to);
             eqWindows.clear();
+        midiWindow.reset();
             std::swap (project.tracks[(size_t) track], project.tracks[(size_t) to]);
             undoStack.clear(); redoStack.clear();       // le fotografie delle clip sono in ordine di traccia
             engine.moveTrackChain (track, to);
@@ -1639,7 +1738,7 @@ void ProjectView::addTrack (bool midi, bool stereo)
 {
     Track t;
     const int n = (int) project.tracks.size();
-    t.name = (midi ? "MIDI " : "Traccia ") + String (n + 1);
+    t.name = (midi ? "MIDI " : TR ("Traccia ")) + String (n + 1);
     project.setupTrackForMode (t, n);
     t.midi = midi;
     t.stereo = stereo && ! midi;
@@ -1675,17 +1774,18 @@ void ProjectView::deleteSelectedTrack()
 {
     if (selTrack < 0 || selTrack >= (int) project.tracks.size()) return;
     const auto& t = project.tracks[(size_t) selTrack];
-    String msg = "Eliminare la traccia \"" + t.name + "\"?";
-    if (! t.clips.empty()) msg << "\nVerranno eliminate anche le sue " << (int) t.clips.size() << " registrazioni.";
-    auto* aw = new AlertWindow ("Elimina traccia", msg, MessageBoxIconType::QuestionIcon, this);
-    aw->addButton (yes() + ", elimina", 1);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    String msg = TR ("Eliminare la traccia \"") + t.name + "\"?";
+    if (! t.clips.empty()) msg << TR ("\nVerranno eliminate anche le sue ") << (int) t.clips.size() << TR (" registrazioni.");
+    auto* aw = new AlertWindow (TR ("Elimina traccia"), msg, MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (yes() + TR (", elimina"), 1);
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     const int idx = selTrack;
     aw->enterModalState (true, ModalCallbackFunction::create ([this, idx] (int r) {
         if (r != 1 || idx >= (int) project.tracks.size()) return;
         engine.stop();
         pluginWindows.clear();
         eqWindows.clear();
+        midiWindow.reset();
         if (project.tracks[(size_t) idx].fx)
         {
             const int id = project.tracks[(size_t) idx].fxId;
@@ -1860,11 +1960,11 @@ void ProjectView::deleteSelectedClips()
         clipsEdited();
     };
     if (isStudio()) { doDelete(); return; }
-    auto* aw = new AlertWindow ("Elimina registrazione",
-                                "Eliminare " + String ((int) selClips.size()) + (selClips.size() == 1 ? " registrazione?" : " registrazioni?"),
+    auto* aw = new AlertWindow (TR ("Elimina registrazione"),
+                                TR ("Eliminare ") + String ((int) selClips.size()) + (selClips.size() == 1 ? TR (" registrazione?") : TR (" registrazioni?")),
                                 MessageBoxIconType::QuestionIcon, this);
-    aw->addButton (yes() + ", elimina", 1);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (yes() + TR (", elimina"), 1);
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([doDelete] (int r) { if (r == 1) doDelete(); }), true);
 }
 
@@ -1938,6 +2038,9 @@ bool ProjectView::isInterestedInFileDrag (const StringArray& files)
 {
     if (! isStudio() || engine.isRecording() || engine.isCounting()) return false;
     for (auto& f : files) if (AudioImporter::canImport (File (f))) return true;
+   #if PALCO_STUDIO_FREE
+    for (auto& f : files) if (File (f).hasFileExtension ("mid;midi")) return true;
+   #endif
     return false;
 }
 
@@ -1956,7 +2059,7 @@ void ProjectView::filesDropped (const StringArray& files, int x, int y)
     setRubberBand ({});
     if (! timelineArea.isVisible() || ! timelineArea.getBounds().contains (x, y))
     {
-        showNote ("Per importare trascina il file sulla timeline, sopra una traccia audio");
+        showNote (TR ("Per importare trascina il file sulla timeline, sopra una traccia audio"));
         return;
     }
     auto pt = rowsHolder.getLocalPoint (this, Point<int> (x, y));
@@ -1964,11 +2067,16 @@ void ProjectView::filesDropped (const StringArray& files, int x, int y)
     const auto at = snapped (sampleFor ((float) jmax (0, pt.x - headerW)), ModifierKeys::currentModifiers);
     std::vector<File> list;
     for (auto& f : files) if (AudioImporter::canImport (File (f))) list.push_back (File (f));
+   #if PALCO_STUDIO_FREE
+    if (list.empty())
+        for (auto& f : files)
+            if (File (f).hasFileExtension ("mid;midi")) { importMidi (File (f), row >= 0 && row < (int) project.tracks.size() ? row : -1, at); return; }
+   #endif
     if (list.empty()) return;
     int track = row >= 0 && row < (int) project.tracks.size() ? row : -1;
     if (track >= 0 && (project.tracks[(size_t) track].midi || project.tracks[(size_t) track].fx))
     {
-        showNote ("Qui non va audio: trascina il file su una traccia audio, o sotto le tracce per crearne una nuova");
+        showNote (TR ("Qui non va audio: trascina il file su una traccia audio, o sotto le tracce per crearne una nuova"));
         return;
     }
     importFiles (list, track, at);
@@ -1976,7 +2084,7 @@ void ProjectView::filesDropped (const StringArray& files, int x, int y)
 
 void ProjectView::chooseImport (int track, int64 at)
 {
-    chooser = std::make_unique<FileChooser> ("Importa audio", File::getSpecialLocation (File::userMusicDirectory), AudioImporter::wildcard());
+    chooser = std::make_unique<FileChooser> (TR ("Importa audio"), File::getSpecialLocation (File::userMusicDirectory), AudioImporter::wildcard());
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::canSelectMultipleItems,
         [this, track, at] (const FileChooser& fc) {
             std::vector<File> list;
@@ -1993,10 +2101,10 @@ void ProjectView::importFiles (std::vector<File> files, int track, int64 at)
     q->at = at;
     if (q->files.size() == 1) { importNext (q); return; }
     // piu file insieme: decide l'utente
-    auto* aw = new AlertWindow ("Importa " + String ((int) q->files.size()) + " file", "Dove li metto?", MessageBoxIconType::QuestionIcon, this);
-    aw->addButton ("Una traccia nuova per ogni file", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Uno dopo l'altro", 2);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    auto* aw = new AlertWindow (TR ("Importa ") + String ((int) q->files.size()) + TR (" file"), TR ("Dove li metto?"), MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (TR ("Una traccia nuova per ogni file"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Uno dopo l'altro"), 2);
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, q] (int r) {
         if (r == 0) return;
         q->eachNew = r == 1;
@@ -2017,7 +2125,7 @@ void ProjectView::importNext (std::shared_ptr<ImportQueue> q)
         if (! info->ok)
         {
             Diag::error ("Import non riuscito: " + f.getFileName());
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Importa audio", AudioImporter::cannotOpenText (f));
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Importa audio"), AudioImporter::cannotOpenText (f));
             sp->importNext (q);
             return;
         }
@@ -2026,7 +2134,7 @@ void ProjectView::importNext (std::shared_ptr<ImportQueue> q)
    #if JUCE_WINDOWS
     if (f.hasFileExtension ("m4a;aac;mp4"))
     {
-        (new WorkJob ("Lettura di " + f.getFileName(), [this, f, info] (AudioImporter::Progress p) { *info = AudioImporter::inspect (engine.formats, f, p); }, after))->launchThread();
+        (new WorkJob (TR ("Lettura di ") + f.getFileName(), [this, f, info] (AudioImporter::Progress p) { *info = AudioImporter::inspect (engine.formats, f, p); }, after))->launchThread();
         return;
     }
    #endif
@@ -2042,13 +2150,13 @@ void ProjectView::importAsk (std::shared_ptr<ImportQueue> q, File f, AudioImport
         importRun (q, f, info, AudioImporter::AsIs, false);
         return;
     }
-    auto* aw = new AlertWindow (String::fromUTF8 ("File stereo su traccia mono"),
-                                "\"" + f.getFileName() + String::fromUTF8 ("\" \xc3\xa8 stereo, la traccia \"") + project.tracks[(size_t) q->track].name
-                                + String::fromUTF8 ("\" \xc3\xa8 mono.\nCosa faccio?"), MessageBoxIconType::QuestionIcon, this);
-    aw->addComboBox ("c", { "Rendi stereo la traccia", "Converti in mono (somma dei due canali)", "Usa solo il canale sinistro",
-                            "Usa solo il canale destro", "Crea due tracce: L e R" });
-    aw->addButton ("Importa", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    auto* aw = new AlertWindow (TR ("File stereo su traccia mono"),
+                                "\"" + f.getFileName() + TR ("\" \xc3\xa8 stereo, la traccia \"") + project.tracks[(size_t) q->track].name
+                                + TR ("\" \xc3\xa8 mono.\nCosa faccio?"), MessageBoxIconType::QuestionIcon, this);
+    aw->addComboBox ("c", { TR ("Rendi stereo la traccia"), TR ("Converti in mono (somma dei due canali)"), TR ("Usa solo il canale sinistro"),
+                            TR ("Usa solo il canale destro"), TR ("Crea due tracce: L e R") });
+    aw->addButton (TR ("Importa"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, q, f, info] (int r) {
         const int c = aw->getComboBoxComponent ("c")->getSelectedItemIndex();
         if (r != 1) { if (info.decoded != File()) info.decoded.deleteFile(); importNext (q); return; }
@@ -2063,7 +2171,7 @@ void ProjectView::importRun (std::shared_ptr<ImportQueue> q, File f, AudioImport
     auto res = std::make_shared<AudioImporter::Result>();
     auto sp = Component::SafePointer<ProjectView> (this);
     const bool conv = std::abs (info.rate - project.sampleRate) >= 0.5;
-    (new WorkJob ((conv ? "Importo e converto " : "Importo ") + f.getFileName(),
+    (new WorkJob ((conv ? TR ("Importo e converto ") : TR ("Importo ")) + f.getFileName(),
         [this, f, info, mode, res] (AudioImporter::Progress p) { *res = AudioImporter::import (engine.formats, project, f, info, mode, p); },
         [sp, q, f, info, mode, makeStereo, res] (bool) {
             if (info.decoded != File()) info.decoded.deleteFile();
@@ -2071,7 +2179,7 @@ void ProjectView::importRun (std::shared_ptr<ImportQueue> q, File f, AudioImport
             if (! res->ok)
             {
                 if (res->error.isEmpty()) return;      // annullato
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Importa audio", res->error);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Importa audio"), res->error);
                 return;
             }
             sp->importPlace (q, f, info, mode, makeStereo, *res);
@@ -2135,10 +2243,10 @@ void ProjectView::importPlace (std::shared_ptr<ImportQueue> q, File f, AudioImpo
     clipsEdited();
     if (structure) viewport.setViewPosition (0, jmax (0, targets.back() * rowH - viewport.getHeight() + rowH));
 
-    auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1).replaceCharacter ('.', ','); };
-    String msg = "Importato: " + f.getFileName();
-    if (std::abs (info.rate - project.sampleRate) >= 0.5) msg << "   -   convertito da " << khz (info.rate) << " a " << khz (project.sampleRate) << " kHz";
-    if (info.channels > 2) msg << "   -   usati i primi 2 canali su " << info.channels;
+    auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1).replaceCharacter ('.', lang::decimal()); };
+    String msg = TR ("Importato: ") + f.getFileName();
+    if (std::abs (info.rate - project.sampleRate) >= 0.5) msg << TR ("   -   convertito da ") << khz (info.rate) << " a " << khz (project.sampleRate) << " kHz";
+    if (info.channels > 2) msg << TR ("   -   usati i primi 2 canali su ") << info.channels;
     showNote (msg);
     importNext (q);
 }
@@ -2176,6 +2284,183 @@ void ProjectView::openEqEditor (int track)
     keepWindowsOnTop();
 }
 
+#if PALCO_STUDIO_FREE
+void ProjectView::openMidiEditor (int track, int clip)
+{
+    if (busy() || track < 0 || track >= (int) project.tracks.size()) return;
+    if (clip < 0 || clip >= (int) project.tracks[(size_t) track].clips.size() || ! project.tracks[(size_t) track].clips[(size_t) clip].midi) return;
+    if (midiWindow != nullptr)
+        if (auto* ed = dynamic_cast<MidiEditor*> (midiWindow->getContentComponent()))
+            if (ed->trackIndex() == track && ed->clipIndex() == clip) { midiWindow->toFront (true); return; }
+    midiWindow.reset();
+    midiWindow = std::make_unique<MidiWindow> (*this, track, clip);
+    keepWindowsOnTop();
+}
+
+// clip vuota di una battuta, sulla battuta del punto scelto
+void ProjectView::newMidiClip (int track, int64 at)
+{
+    if (busy() || track < 0 || track >= (int) project.tracks.size() || ! project.tracks[(size_t) track].midi) return;
+    const double bar = project.barSamples();
+    const auto b = (int64) std::floor ((double) jmax ((int64) 0, at) / bar + 1e-6);
+    Clip c;
+    c.midi = true;
+    c.start = (int64) std::llround ((double) b * bar);
+    c.length = (int64) std::llround ((double) (b + 1) * bar) - c.start;
+    auto& clips = project.tracks[(size_t) track].clips;
+    // se li c'e gia una clip, si apre quella
+    for (int i = 0; i < (int) clips.size(); ++i)
+        if (at >= clips[(size_t) i].start && at < clips[(size_t) i].end()) { openMidiEditor (track, i); return; }
+    for (auto& o : clips) if (o.start > c.start && o.start < c.end()) c.length = o.start - c.start;
+    for (auto& o : clips) if (o.start <= c.start && o.end() > c.start) { c.length -= o.end() - c.start; c.start = o.end(); }
+    if (c.length < 256 || ! MidiEditor::writeNotes (engine, project, c, {}, {})) return;
+    pushUndo();
+    clips.push_back (c);
+    selClips.clear();
+    selClips.insert ({ track, (int) clips.size() - 1 });
+    clipsEdited();
+    openMidiEditor (track, (int) clips.size() - 1);
+}
+
+void ProjectView::chooseMidi (int track, int64 at)
+{
+    chooser = std::make_unique<FileChooser> (TR ("Importa file MIDI"), File::getSpecialLocation (File::userMusicDirectory), "*.mid;*.midi;*.MID");
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this, track, at] (const FileChooser& fc) {
+        if (fc.getResult().existsAsFile()) importMidi (fc.getResult(), track, at);
+    });
+}
+
+static bool readMidi (const File& f, MidiFile& mf, double& bpm, int& num, int& den)
+{
+    FileInputStream in (f);
+    if (! in.openedOk() || ! mf.readFrom (in) || mf.getTimeFormat() == 0) return false;
+    bpm = 0.0; num = den = 0;
+    MidiMessageSequence t, s;
+    mf.findAllTempoEvents (t);
+    mf.findAllTimeSigEvents (s);
+    if (t.getNumEvents() > 0) { const double sec = t.getEventPointer (0)->message.getTempoSecondsPerQuarterNote(); if (sec > 0.0) bpm = 60.0 / sec; }
+    if (s.getNumEvents() > 0) s.getEventPointer (0)->message.getTimeSignatureInfo (num, den);
+    return true;
+}
+
+void ProjectView::importMidi (const File& f, int track, int64 at)
+{
+    if (busy()) return;
+    MidiFile mf;
+    double bpm; int num, den;
+    if (! readMidi (f, mf, bpm, num, den))
+    {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Importa file MIDI"), "\"" + f.getFileName() + "\"\n\n" + TR ("Questo file MIDI non si apre."));
+        return;
+    }
+    if (mf.getTimeFormat() < 0 || bpm <= 0.0 || std::abs (bpm - project.bpm) < 0.02) { placeMidi (f, track, at, false); return; }
+    // tempi diversi: decide l'utente
+    auto tempo = [] (double b) { return String (b, std::abs (b - std::round (b)) < 0.005 ? 0 : 2) + " BPM"; };
+    auto* aw = new AlertWindow (TR ("Tempo diverso"), "\"" + f.getFileName() + "\": " + tempo (bpm) + "\n" + TR ("Progetto") + ": " + tempo (project.bpm) + "\n\n" + TR ("Cosa faccio?"),
+                                MessageBoxIconType::QuestionIcon, this);
+    aw->addButton (TR ("Adatta il file al progetto"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Porta il progetto a") + " " + tempo (bpm), 2);
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
+    aw->enterModalState (true, ModalCallbackFunction::create ([this, f, track, at] (int r) { if (r > 0) placeMidi (f, track, at, r == 2); }), true);
+}
+
+void ProjectView::placeMidi (const File& f, int track, int64 at, bool fileTempo)
+{
+    MidiFile mf;
+    double bpm; int num, den;
+    if (! readMidi (f, mf, bpm, num, den)) return;
+    if (fileTempo)
+    {
+        project.bpm = jlimit (20.0, 400.0, bpm);
+        if (num > 0 && num <= 32 && den > 0 && den <= 32) { project.sigNum = num; project.sigDen = den; }
+        bpmEd.setText (String (project.bpm, project.bpm == std::floor (project.bpm) ? 0 : 2), false);
+        sigEd.setText (String (project.sigNum) + "/" + String (project.sigDen), false);
+    }
+    // un gruppo per traccia del file; nei file con una traccia sola, uno per canale
+    struct Group { String name; std::vector<MidiEditor::Note> notes; std::vector<std::pair<int64, MidiMessage>> others; };
+    std::vector<Group> groups;
+    const bool seconds = mf.getTimeFormat() < 0;
+    if (seconds) mf.convertTimestampTicksToSeconds();
+    const double k = seconds ? project.sampleRate : project.sampleRate * 60.0 / project.bpm / (double) mf.getTimeFormat();
+    int withNotes = 0;
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+        for (auto* e : *mf.getTrack (t)) if (e->message.isNoteOn()) { ++withNotes; break; }
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+    {
+        MidiMessageSequence seq (*mf.getTrack (t));
+        seq.updateMatchedPairs();
+        String name;
+        std::map<int, Group> by;
+        for (auto* e : seq)
+        {
+            const auto& m = e->message;
+            const auto when = (int64) std::llround (m.getTimeStamp() * k);
+            if (m.isTrackNameEvent() && name.isEmpty()) name = m.getTextFromTextMetaEvent().trim();
+            if (m.isMetaEvent() || m.isSysEx()) continue;
+            auto& g = by[withNotes <= 1 ? m.getChannel() : 0];
+            if (m.isNoteOn())
+            {
+                MidiEditor::Note n;
+                n.start = when;
+                n.len = e->noteOffObject != nullptr ? jmax ((int64) 1, (int64) std::llround (e->noteOffObject->message.getTimeStamp() * k) - when) : (int64) (project.sampleRate / 8);
+                n.pitch = m.getNoteNumber(); n.vel = m.getVelocity(); n.ch = m.getChannel();
+                g.notes.push_back (n);
+            }
+            else if (! m.isNoteOff()) g.others.push_back ({ when, m });
+        }
+        int count = 0;
+        for (auto& g : by) if (! g.second.notes.empty()) ++count;
+        for (auto& g : by)
+        {
+            if (g.second.notes.empty()) continue;
+            g.second.name = name.isNotEmpty() ? name : f.getFileNameWithoutExtension();
+            if (count > 1) g.second.name << " " << TR ("canale") << " " << g.first;
+            groups.push_back (std::move (g.second));
+        }
+    }
+    if (groups.empty())
+    {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Importa file MIDI"), TR ("In questo file non ci sono note."));
+        return;
+    }
+    const bool same = groups.size() == 1 && track >= 0 && track < (int) project.tracks.size() && project.tracks[(size_t) track].midi;
+    std::vector<int> dests;
+    for (auto& g : groups)
+    {
+        if (same) { dests.push_back (track); break; }
+        dests.push_back (addImportTrack (g.name, false, 0.0f));
+        project.tracks.back().midi = true;
+    }
+    pushUndo();
+    selClips.clear();
+    size_t gi = 0;
+    for (auto& g : groups)
+    {
+        const int dest = dests[gi++];
+        int64 last = 0;
+        for (auto& n : g.notes) last = jmax (last, n.start + n.len);
+        Clip c;
+        c.midi = true;
+        c.start = at;
+        const double bar = project.barSamples();
+        c.length = jmax (last, (int64) std::llround (std::ceil ((double) (at + last) / bar - 1e-6) * bar) - at);
+        if (! MidiEditor::writeNotes (engine, project, c, g.notes, g.others)) continue;
+        project.tracks[(size_t) dest].clips.push_back (c);
+        selClips.insert ({ dest, (int) project.tracks[(size_t) dest].clips.size() - 1 });
+    }
+    clipsEdited();
+    refreshTracks();
+    bool silent = false;
+    for (auto& s : selClips)
+    {
+        bool any = project.tracks[(size_t) s.first].midiOutDevice.isNotEmpty();
+        for (auto& pl : project.tracks[(size_t) s.first].plugins) any = any || pl.id.isNotEmpty();
+        silent = silent || ! any;
+    }
+    if (silent) showNote (TR ("Note importate. Per sentirle scegli uno strumento sulla traccia, nel mixer"));
+}
+#endif
+
 void ProjectView::remoteSyncEqWindows()
 {
     for (auto* w : eqWindows)
@@ -2198,17 +2483,17 @@ void ProjectView::fixRate()
 {
     const double card = engine.deviceRate(), proj = project.sampleRate;
     if (card <= 0.0) { if (onAudioSettings) onAudioSettings(); return; }
-    auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) > 0.0 ? 1 : 0).replaceCharacter ('.', ',') + " kHz"; };
+    auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) > 0.0 ? 1 : 0).replaceCharacter ('.', lang::decimal()) + " kHz"; };
     bool empty = ! engine.isRecording() && ! engine.isCounting();
     for (auto& t : project.tracks) if (! t.clips.empty()) empty = false;
     String msg;
-    msg << "La scheda audio lavora a " << khz (card) << ", il progetto a " << khz (proj) << String::fromUTF8 (".\nPer suonare devono essere uguali.\n\n");
-    if (empty) msg << String::fromUTF8 ("Il progetto non ha registrazioni: si pu\xc3\xb2 cambiare senza problemi.");
-    else msg << String::fromUTF8 ("Il progetto contiene gi\xc3\xa0 registrazioni a ") << khz (proj) << String::fromUTF8 (": va cambiata la scheda (con un mixer digitale, controlla anche la frequenza impostata sul mixer).");
-    auto* aw = new AlertWindow ("Frequenze diverse", msg, MessageBoxIconType::WarningIcon, this);
-    if (empty) aw->addButton ("Porta il progetto a " + khz (card), 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Prova a cambiare la scheda", 2);
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    msg << TR ("La scheda audio lavora a ") << khz (card) << TR (", il progetto a ") << khz (proj) << TR (".\nPer suonare devono essere uguali.\n\n");
+    if (empty) msg << TR ("Il progetto non ha registrazioni: si pu\xc3\xb2 cambiare senza problemi.");
+    else msg << TR ("Il progetto contiene gi\xc3\xa0 registrazioni a ") << khz (proj) << TR (": va cambiata la scheda (con un mixer digitale, controlla anche la frequenza impostata sul mixer).");
+    auto* aw = new AlertWindow (TR ("Frequenze diverse"), msg, MessageBoxIconType::WarningIcon, this);
+    if (empty) aw->addButton (TR ("Porta il progetto a ") + khz (card), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Prova a cambiare la scheda"), 2);
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     Component::SafePointer<ProjectView> sp (this);
     aw->enterModalState (true, ModalCallbackFunction::create ([sp, card, khz] (int res) {
         if (res == 0 || sp == nullptr) return;
@@ -2231,13 +2516,14 @@ void ProjectView::fixRate()
         v.updateTransportButtons();
         v.repaint();
         if (! v.engine.rateMatches())
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Frequenza",
-                "La scheda non accetta " + khz (v.project.sampleRate) + String::fromUTF8 (".\nScegli un'altra scheda o un'altra frequenza in Audio."), "OK", sp.getComponent());
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Frequenza"),
+                TR ("La scheda non accetta ") + khz (v.project.sampleRate) + TR (".\nScegli un'altra scheda o un'altra frequenza in Audio."), "OK", sp.getComponent());
     }), true);
 }
 
 void ProjectView::showStress()
 {
+   #if ! PALCO_STUDIO_FREE
     if (stress == nullptr)
     {
         stress = std::make_unique<StressTest> (engine);
@@ -2256,6 +2542,7 @@ void ProjectView::showStress()
     keepOnScreen (*stressWindow);
     stressWindow->setVisible (true);
     stressWindow->toFront (true);
+   #endif
 }
 
 void ProjectView::setRemoteStatus (bool on, int clients)
@@ -2271,8 +2558,13 @@ void ProjectView::keepWindowsOnTop()
 {
     const bool fg = Process::isForegroundProcess();
     wasForeground = fg;
+   #if JUCE_LINUX
+    // su Linux cambiare "sempre davanti" ricrea la finestra e la grafica del plugin sparisce: si decide una volta sola, alla nascita
+    return;
+   #endif
     for (auto* w : pluginWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
     for (auto* w : eqWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
+    if (midiWindow != nullptr && midiWindow->isAlwaysOnTop() != fg) midiWindow->setAlwaysOnTop (fg);
 }
 
 void ProjectView::updateWindowTitles()
@@ -2318,8 +2610,8 @@ void ProjectView::setShowBars (bool on)
 void ProjectView::openFolder()
 {
     if (project.untitled)
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Cartella",
-            String::fromUTF8 ("Il progetto non \xc3\xa8 ancora salvato: premi Salva per scegliere nome e cartella."));
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Cartella"),
+            TR ("Il progetto non \xc3\xa8 ancora salvato: premi Salva per scegliere nome e cartella."));
     else project.folder.revealToUser();
 }
 
@@ -2340,12 +2632,12 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
 
     if (name == "File")
     {
-        add (m, "Salva", [] (ProjectView& v) { v.bSave.onClick(); }, ok, false, shortcut ("S"));
-        add (m, "Salva con nome...", [] (ProjectView& v) { v.saveAs(); }, ok);
-        add (m, "Raccogli tutto...", [] (ProjectView& v) { v.collectAll(); }, ok);
-        add (m, "Cartella del progetto", [] (ProjectView& v) { v.openFolder(); });
+        add (m, TR ("Salva"), [] (ProjectView& v) { v.bSave.onClick(); }, ok, false, shortcut ("S"));
+        add (m, TR ("Salva con nome..."), [] (ProjectView& v) { v.saveAs(); }, ok);
+        add (m, TR ("Raccogli tutto..."), [] (ProjectView& v) { v.collectAll(); }, ok);
+        add (m, TR ("Cartella del progetto"), [] (ProjectView& v) { v.openFolder(); });
         m.addSeparator();
-        add (m, "Esporta...", [] (ProjectView& v) { v.showExport(); }, ok);
+        add (m, TR ("Esporta..."), [] (ProjectView& v) { v.showExport(); }, ok);
         if (! studio)
         {
             PopupMenu t;
@@ -2355,14 +2647,14 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             m.addSubMenu ("Modelli", t, ok);
         }
         m.addSeparator();
-        add (m, "Torna al menu iniziale", [] (ProjectView& v) { v.engine.stop(); if (v.onHome) v.onHome(); }, ok);
+        add (m, TR ("Torna al menu iniziale"), [] (ProjectView& v) { v.engine.stop(); if (v.onHome) v.onHome(); }, ok);
     }
-    else if (name == "Modifica")
+    else if (name == TR ("Modifica"))
     {
         const bool still = ok && (studio || (! engine.isPlaying() && ! engine.isSoundcheck()));
         const bool sel = ! selClips.empty() && ok;
-        add (m, studio ? "Annulla" : "Annulla (solo registrazioni)", [] (ProjectView& v) { v.undoClips (false); }, still && ! undoStack.empty(), false, shortcut ("Z"));
-        add (m, "Ripeti", [] (ProjectView& v) { v.undoClips (true); }, still && ! redoStack.empty(), false,
+        add (m, studio ? lang::undoWord() : String ( "Annulla (solo registrazioni)"), [] (ProjectView& v) { v.undoClips (false); }, still && ! undoStack.empty(), false, shortcut ("Z"));
+        add (m, TR ("Ripeti"), [] (ProjectView& v) { v.undoClips (true); }, still && ! redoStack.empty(), false,
             #if JUCE_MAC
              shortcut ("Z", true));
             #else
@@ -2371,18 +2663,23 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         m.addSeparator();
         if (studio)
         {
-            add (m, "Taglia", [] (ProjectView& v) { v.copySelection (true); }, sel, false, shortcut ("X"));
-            add (m, "Copia", [] (ProjectView& v) { v.copySelection (false); }, sel, false, shortcut ("C"));
-            add (m, "Incolla", [] (ProjectView& v) { v.paste(); }, ok && ! clipboard.empty(), false, shortcut ("V"));
-            add (m, "Dividi al cursore", [] (ProjectView& v) { v.splitAtPlayhead(); }, ok, false, shortcut ("E"));
+            add (m, TR ("Taglia"), [] (ProjectView& v) { v.copySelection (true); }, sel, false, shortcut ("X"));
+            add (m, TR ("Copia"), [] (ProjectView& v) { v.copySelection (false); }, sel, false, shortcut ("C"));
+            add (m, TR ("Incolla"), [] (ProjectView& v) { v.paste(); }, ok && ! clipboard.empty(), false, shortcut ("V"));
+            add (m, TR ("Dividi al cursore"), [] (ProjectView& v) { v.splitAtPlayhead(); }, ok, false, shortcut ("E"));
+           #if PALCO_STUDIO_FREE
+            bool midiSel = false;
+            if (selClips.size() == 1) { const auto k = *selClips.begin(); midiSel = project.tracks[(size_t) k.first].clips[(size_t) k.second].midi; }
+            add (m, TR ("Modifica le note..."), [] (ProjectView& v) { const auto k = *v.selClips.begin(); v.openMidiEditor (k.first, k.second); }, ok && midiSel, false, TR ("doppio clic"));
+           #endif
         }
-        add (m, studio ? "Elimina" : "Elimina registrazione...", [] (ProjectView& v) { v.deleteSelectedClips(); }, sel, false, "Canc");
+        add (m, studio ? TR ("Elimina") : "Elimina registrazione...", [] (ProjectView& v) { v.deleteSelectedClips(); }, sel, false, TR ("Canc"));
     }
-    else if (name == "Traccia")
+    else if (name == TR ("Traccia"))
     {
-        add (m, "Nuova traccia audio", [] (ProjectView& v) { v.addTrack (false, false); }, ok);
-        add (m, "Nuova traccia stereo", [] (ProjectView& v) { v.addTrack (false, true); }, ok);
-        add (m, "Nuova traccia MIDI", [] (ProjectView& v) { v.addTrack (true, false); }, ok);
+        add (m, TR ("Nuova traccia audio"), [] (ProjectView& v) { v.addTrack (false, false); }, ok);
+        add (m, TR ("Nuova traccia stereo"), [] (ProjectView& v) { v.addTrack (false, true); }, ok);
+        add (m, TR ("Nuova traccia MIDI"), [] (ProjectView& v) { v.addTrack (true, false); }, ok);
         if (selTrack >= 0 && selTrack < (int) project.tracks.size())
         {
             // si lavora sulla traccia scelta: il nome si legge qui
@@ -2390,20 +2687,24 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             const int track = selTrack;
             auto picked = [sp, track] (int r) { if (sp != nullptr) sp.getComponent()->trackPicked (track, r); };
             m.addSeparator();
-            m.addSectionHeader ("Traccia scelta: " + t.name);
+            m.addSectionHeader (TR ("Traccia scelta: ") + t.name);
             if (! t.fx)
             {
                 PopupMenu c, i;
                 look::addColourItems (c, 1000, t.colour);
                 withActions (c, picked);
-                m.addSubMenu ("Colore", c);
+                m.addSubMenu (TR ("Colore"), c);
                 look::addIconItems (i, 1200, t);
                 withActions (i, picked);
-                m.addSubMenu ("Icona", i);
+                m.addSubMenu (TR ("Icona"), i);
             }
             if (studio && ! t.midi && ! t.fx)
-                add (m, "Importa audio al cursore...", [track] (ProjectView& v) { v.chooseImport (track, v.engine.getPosition()); }, ok);
-            add (m, "Elimina traccia...", [track] (ProjectView& v) { v.selTrack = track; v.deleteSelectedTrack(); }, ok);
+                add (m, TR ("Importa audio al cursore..."), [track] (ProjectView& v) { v.chooseImport (track, v.engine.getPosition()); }, ok);
+           #if PALCO_STUDIO_FREE
+            if (t.midi) add (m, TR ("Nuova clip MIDI al cursore"), [track] (ProjectView& v) { v.newMidiClip (track, v.engine.getPosition()); }, ok);
+            add (m, TR ("Importa file MIDI al cursore..."), [track] (ProjectView& v) { v.chooseMidi (track, v.engine.getPosition()); }, ok);
+           #endif
+            add (m, TR ("Elimina traccia..."), [track] (ProjectView& v) { v.selTrack = track; v.deleteSelectedTrack(); }, ok);
         }
         m.addSeparator();
         if (! studio)
@@ -2413,30 +2714,30 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             withActions (p, [sp] (int r) { if (sp != nullptr) sp.getComponent()->mixer->pagePicked (r); });
             m.addSubMenu ("Pagine", p);
         }
-        add (m, "Nuovo marker al cursore", [] (ProjectView& v) { v.addMarker(); });
+        add (m, TR ("Nuovo marker al cursore"), [] (ProjectView& v) { v.addMarker(); });
     }
     else if (name == "Audio")
     {
-        add (m, "Scheda audio...", [] (ProjectView& v) { if (v.onAudioSettings) v.onAudioSettings(); }, ok);
+        add (m, TR ("Scheda audio..."), [] (ProjectView& v) { if (v.onAudioSettings) v.onAudioSettings(); }, ok);
         m.addSeparator();
         const int bad = engine.plugins.known.getBlacklistedFiles().size();
-        add (m, "Cerca plugin nuovi", [] (ProjectView& v) { v.scanPlugins(); }, ok);
-        add (m, "Ricerca completa dei plugin", [] (ProjectView& v) { v.engine.plugins.known.clear(); v.scanPlugins(); }, ok);
-        add (m, "Riprova i plugin esclusi (" + String (bad) + ")", [] (ProjectView& v) { v.engine.plugins.known.clearBlacklistedFiles(); v.scanPlugins(); }, ok && bad > 0);
+        add (m, TR ("Cerca plugin nuovi"), [] (ProjectView& v) { v.scanPlugins(); }, ok);
+        add (m, TR ("Ricerca completa dei plugin"), [] (ProjectView& v) { v.engine.plugins.known.clear(); v.scanPlugins(); }, ok);
+        add (m, TR ("Riprova i plugin esclusi (") + String (bad) + ")", [] (ProjectView& v) { v.engine.plugins.known.clearBlacklistedFiles(); v.scanPlugins(); }, ok && bad > 0);
         m.addSeparator();
         PopupMenu c;
-        const std::pair<int, const char*> counts[] = { { 0, "Nessuno" }, { 2, "Conta 2" }, { 4, "Conta 4" }, { 6, "Conta 6" }, { 8, "Conta 8" }, { 101, "Conta 1 battuta" }, { 102, "Conta 2 battute" } };
+        const std::pair<int, String> counts[] = { { 0, TR ("Nessuno") }, { 2, TR ("Conta 2") }, { 4, TR ("Conta 4") }, { 6, TR ("Conta 6") }, { 8, TR ("Conta 8") }, { 101, TR ("Conta 1 battuta") }, { 102, TR ("Conta 2 battute") } };
         for (auto& p : counts)
         {
             const int n = p.first;
             add (c, p.second, [n] (ProjectView& v) { v.project.countIn = n; v.markDirty(); }, ok, project.countIn == n);
         }
-        m.addSubMenu ("Conteggio prima di registrare", c);
+        m.addSubMenu (TR ("Conteggio prima di registrare"), c);
         if (project.mode == Mode::Bridge)
         {
             m.addSeparator();
             PopupMenu r, s;
-            const char* recs[] = { "Pulito (senza plugin)", "Con i plugin", "Entrambe le versioni" };
+            const String recs[] = { "Pulito (senza plugin)", TR ("Con i plugin"), "Entrambe le versioni" };
             for (int i = 0; i < 3; ++i) add (r, recs[i], [i] (ProjectView& v) { v.project.recMode = i; v.markDirty(); }, ok, project.recMode == i);
             m.addSubMenu ("Registra", r);
             const char* sc[] = { "Zitte", "Dal vivo" };
@@ -2445,28 +2746,35 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             add (m, "Prova di tenuta...", [] (ProjectView& v) { v.showStress(); });
         }
     }
-    else if (name == "Vista")
+    else if (name == TR ("Vista"))
     {
-        const char* names[] = { "Timeline", "Mixer", "Affiancate", "Mixer separato" };
+        const String names[] = { "Timeline", "Mixer", TR ("Affiancate"), TR ("Mixer separato") };
         for (int i = 0; i < 4; ++i) add (m, names[i], [i] (ProjectView& v) { v.setViewMode (i); }, true, project.viewMode == i, i < 2 ? "Tab" : "");
         m.addSeparator();
-        add (m, "Battute sul righello", [] (ProjectView& v) { v.setShowBars (! v.project.showBars); }, true, project.showBars);
+        add (m, TR ("Battute sul righello"), [] (ProjectView& v) { v.setShowBars (! v.project.showBars); }, true, project.showBars);
         if (studio)
         {
             PopupMenu g;
-            const char* div[] = { "Battuta", "1/2", "1/4", "1/8", "1/16" };
+            const String div[] = { TR ("Battuta"), "1/2", "1/4", "1/8", "1/16" };
             for (int i = 0; i < 5; ++i) add (g, div[i], [i] (ProjectView& v) { v.project.gridDiv = i; v.markDirty(); v.repaint(); }, true, project.gridDiv == i);
-            m.addSubMenu ("Griglia", g);
+            m.addSubMenu (TR ("Griglia"), g);
         }
-        add (m, "Ingrandisci", [] (ProjectView& v) { v.zoom (1.5); }, true, false, shortcut ("+"));
-        add (m, "Riduci", [] (ProjectView& v) { v.zoom (1.0 / 1.5); }, true, false, shortcut ("-"));
+        add (m, TR ("Ingrandisci"), [] (ProjectView& v) { v.zoom (1.5); }, true, false, shortcut ("+"));
+        add (m, TR ("Riduci"), [] (ProjectView& v) { v.zoom (1.0 / 1.5); }, true, false, shortcut ("-"));
         m.addSeparator();
         PopupMenu th;
         const bool can = ok && ! stressRunning();
-        const char* themes[] = { "Scuro", "Chiaro", "Sole (contrasto massimo)" };
+        const String themes[] = { TR ("Scuro"), TR ("Chiaro"), TR ("Sole (contrasto massimo)") };
         for (int i = 0; i < 3; ++i) add (th, themes[i], [i] (ProjectView& v) { if (v.onTheme) v.onTheme (i); }, can, col::theme == i);
-        m.addSubMenu (can ? "Aspetto" : "Aspetto (non durante una registrazione o una prova)", th);
-        add (m, "Grafica leggera (per computer lenti)", [] (ProjectView& v) {
+        m.addSubMenu (can ? TR ("Aspetto") : TR ("Aspetto (non durante una registrazione o una prova)"), th);
+       #if PALCO_STUDIO_FREE
+        PopupMenu lg;
+        const int cur = engine.settings().getIntValue ("lingua", 0);
+        const String langs[] = { TR ("Come il sistema"), "Italiano", "English" };
+        for (int i = 0; i < 3; ++i) add (lg, langs[i], [i] (ProjectView& v) { if (v.onLanguage) v.onLanguage (i); }, can, cur == i);
+        m.addSubMenu ("Lingua / Language", lg, can);
+       #endif
+        add (m, TR ("Grafica leggera (per computer lenti)"), [] (ProjectView& v) {
             v.engine.settings().setValue ("grafica_leggera", lightGraphics (v.engine.settings()) ? 0 : 1);
             v.engine.settings().saveIfNeeded();
             v.applyGraphicsSpeed();
@@ -2477,14 +2785,14 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         for (auto* x : pluginWindows) { Component::SafePointer<Component> c (x); add (w, x->getName(), [c] (ProjectView&) { if (c != nullptr) c.getComponent()->toFront (true); }); }
         for (auto* x : eqWindows) { Component::SafePointer<Component> c (x); add (w, x->getName(), [c] (ProjectView&) { if (c != nullptr) c.getComponent()->toFront (true); }); }
         w.addSeparator();
-        add (w, "Porta davanti tutte", [] (ProjectView& v) { for (auto* x : v.pluginWindows) x->toFront (false); for (auto* x : v.eqWindows) x->toFront (false); }, n > 0);
-        add (w, "Chiudi tutte", [] (ProjectView& v) { v.pluginWindows.clear(); v.eqWindows.clear(); }, n > 0);
-        m.addSubMenu ("Finestre di plugin ed EQ aperte (" + String (n) + ")", w);
+        add (w, TR ("Porta davanti tutte"), [] (ProjectView& v) { for (auto* x : v.pluginWindows) x->toFront (false); for (auto* x : v.eqWindows) x->toFront (false); }, n > 0);
+        add (w, TR ("Chiudi tutte"), [] (ProjectView& v) { v.pluginWindows.clear(); v.eqWindows.clear(); }, n > 0);
+        m.addSubMenu (TR ("Finestre di plugin ed EQ aperte (") + String (n) + ")", w);
     }
-    else if (name == "Aiuto")
+    else if (name == TR ("Aiuto"))
     {
-        add (m, "Informazioni", [] (ProjectView& v) { v.showInfo(); });
-        add (m, "Crea rapporto per l'assistenza", [] (ProjectView& v) { if (v.onReport) v.onReport(); });
+        add (m, TR ("Informazioni"), [] (ProjectView& v) { v.showInfo(); });
+        add (m, TR ("Crea rapporto per l'assistenza"), [] (ProjectView& v) { if (v.onReport) v.onReport(); });
     }
 }
 
@@ -2501,12 +2809,12 @@ void ProjectView::fixPlugins()
     if (panel->isEmpty())
     {
         delete panel;
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plugin", "Tutti i plugin del progetto sono caricati.");
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Plugin"), TR ("Tutti i plugin del progetto sono caricati."));
         return;
     }
     DialogWindow::LaunchOptions o;
     o.content.setOwned (panel);
-    o.dialogTitle = "Plugin";
+    o.dialogTitle = TR ("Plugin");
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
@@ -2541,7 +2849,7 @@ void ProjectView::showExport()
     updateTransportButtons();
     DialogWindow::LaunchOptions o;
     o.content.setOwned (new ExportPanel (engine, project, selStart, selEnd));
-    o.dialogTitle = "Esporta";
+    o.dialogTitle = TR ("Esporta");
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
@@ -2574,8 +2882,8 @@ void ProjectView::templatePicked (int r, const Array<File>& files)
         {
             auto* aw = new AlertWindow ("Nuovo modello", "Nome del modello (es. Serata piano bar):", MessageBoxIconType::NoIcon, this);
             aw->addTextEditor ("n", "");
-            aw->addButton ("Salva", 1, KeyPress (KeyPress::returnKey));
-            aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+            aw->addButton (TR ("Salva"), 1, KeyPress (KeyPress::returnKey));
+            aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
             aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int res) {
                 auto n = aw->getTextEditorContents ("n").trim();
                 if (res != 1 || n.isEmpty()) return;
@@ -2597,6 +2905,7 @@ void ProjectView::templatePicked (int r, const Array<File>& files)
         closePluginEditors (-1);
         pluginWindows.clear();
         eqWindows.clear();
+        midiWindow.reset();
         String rep;
         const auto w = what == 1 ? Templates::What::All : what == 2 ? Templates::What::Volumes : Templates::What::PluginsEq;
         const int before = (int) project.tracks.size();
@@ -2614,19 +2923,19 @@ void ProjectView::saveCommand (std::function<void (File)> onSaved)
         engine.saveProject();
         project.dirty = false;
         AudioEngine::backupFile().deleteFile();
-        status.setText ("Progetto salvato in " + project.folder.getFullPathName(), dontSendNotification);
+        status.setText (TR ("Progetto salvato in ") + project.folder.getFullPathName(), dontSendNotification);
         if (onSaved) onSaved ({});
         return;
     }
     // primo salvataggio: nome e cartella scelti adesso
-    auto* aw = new AlertWindow ("Salva il progetto", "Nome del progetto (dopo scegli la cartella):", MessageBoxIconType::NoIcon, this);
+    auto* aw = new AlertWindow (TR ("Salva il progetto"), TR ("Nome del progetto (dopo scegli la cartella):"), MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("n", Project::modeName (project.mode) + " " + Time::getCurrentTime().formatted ("%d-%m-%Y"));
-    aw->addButton ("Avanti", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Avanti"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, onSaved] (int r) {
         auto n = aw->getTextEditorContents ("n").trim();
         if (r != 1 || n.isEmpty()) return;
-        chooser = std::make_unique<FileChooser> ("Cartella dove salvare il progetto", dawDocumentsFolder());
+        chooser = std::make_unique<FileChooser> (TR ("Cartella dove salvare il progetto"), dawDocumentsFolder());
         dawDocumentsFolder().createDirectory();
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, n, onSaved] (const FileChooser& fc) {
             auto dir = fc.getResult();
@@ -2636,7 +2945,7 @@ void ProjectView::saveCommand (std::function<void (File)> onSaved)
             project.untitled = false;   // la copia non e piu "senza nome"
             const bool ok = ProjectFiles::copyTo (engine, project, dir, n, pdaw, err);
             project.untitled = true;
-            if (! ok) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Salva", err); return; }
+            if (! ok) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Salva"), err); return; }
             project.dirty = false;
             AudioEngine::backupFile().deleteFile();
             Diag::log ("Progetto nuovo salvato: " + pdaw.getFullPathName());
@@ -2648,14 +2957,14 @@ void ProjectView::saveCommand (std::function<void (File)> onSaved)
 void ProjectView::saveAs()
 {
     engine.stop();
-    auto* aw = new AlertWindow ("Salva con nome", "Nuovo nome del progetto (dopo scegli la cartella):", MessageBoxIconType::NoIcon, this);
-    aw->addTextEditor ("n", project.name + " copia");
-    aw->addButton ("Avanti", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    auto* aw = new AlertWindow (TR ("Salva con nome"), TR ("Nuovo nome del progetto (dopo scegli la cartella):"), MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", project.name + TR (" copia"));
+    aw->addButton (TR ("Avanti"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
         auto n = aw->getTextEditorContents ("n").trim();
         if (r != 1 || n.isEmpty()) return;
-        chooser = std::make_unique<FileChooser> ("Cartella dove salvare", project.folder.getParentDirectory());
+        chooser = std::make_unique<FileChooser> (TR ("Cartella dove salvare"), project.folder.getParentDirectory());
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, n] (const FileChooser& fc) {
             auto dir = fc.getResult();
             if (! dir.isDirectory()) return;
@@ -2663,7 +2972,7 @@ void ProjectView::saveAs()
             String err;
             if (! ProjectFiles::copyTo (engine, project, dir, n, pdaw, err))
             {
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Salva con nome", err);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Salva con nome"), err);
                 return;
             }
             if (onOpenFile) onOpenFile (pdaw);
@@ -2674,17 +2983,17 @@ void ProjectView::saveAs()
 void ProjectView::collectAll()
 {
     engine.stop();
-    auto* aw = new AlertWindow ("Raccogli tutto e salva",
-                                String::fromUTF8 ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche una chiavetta USB), "
+    auto* aw = new AlertWindow (TR ("Raccogli tutto e salva"),
+                                TR ("Copia il progetto con tutte le registrazioni in un'altra cartella (anche una chiavetta USB), "
                                                   "con l'elenco dei plugin usati, per aprirlo su un altro computer Windows o Mac."),
                                 MessageBoxIconType::InfoIcon, this);
-    aw->addComboBox ("zip", { "Solo la cartella", "Cartella e anche un file ZIP" }, "ZIP");
-    aw->addButton ("Scegli la cartella...", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Annulla", 0, KeyPress (KeyPress::escapeKey));
+    aw->addComboBox ("zip", { TR ("Solo la cartella"), TR ("Cartella e anche un file ZIP") }, "ZIP");
+    aw->addButton (TR ("Scegli la cartella..."), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
         if (r != 1) return;
         const bool zip = aw->getComboBoxComponent ("zip") != nullptr && aw->getComboBoxComponent ("zip")->getSelectedItemIndex() == 1;
-        chooser = std::make_unique<FileChooser> ("Dove copiare il progetto", File::getSpecialLocation (File::userDesktopDirectory));
+        chooser = std::make_unique<FileChooser> (TR ("Dove copiare il progetto"), File::getSpecialLocation (File::userDesktopDirectory));
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, zip] (const FileChooser& fc) {
             auto dir = fc.getResult();
             if (! dir.isDirectory()) return;
@@ -2693,18 +3002,18 @@ void ProjectView::collectAll()
             String err;
             if (! ProjectFiles::copyTo (engine, project, dir, folder.getFileName(), pdaw, err))
             {
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Raccogli tutto", err);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Raccogli tutto"), err);
                 return;
             }
-            String msg = "Progetto copiato in:\n" + pdaw.getParentDirectory().getFullPathName();
+            String msg = TR ("Progetto copiato in:\n") + pdaw.getParentDirectory().getFullPathName();
             if (zip)
             {
                 auto z = pdaw.getParentDirectory().getSiblingFile (pdaw.getParentDirectory().getFileName() + ".zip");
-                if (ProjectFiles::zipFolder (pdaw.getParentDirectory(), z, err)) msg << "\n\nFile ZIP:\n" << z.getFullPathName();
-                else msg << "\n\nZIP non creato: " << err;
+                if (ProjectFiles::zipFolder (pdaw.getParentDirectory(), z, err)) msg << TR ("\n\nFile ZIP:\n") << z.getFullPathName();
+                else msg << TR ("\n\nZIP non creato: ") << err;
             }
-            msg << "\n\nIl progetto aperto resta questo.";
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Raccogli tutto", msg);
+            msg << TR ("\n\nIl progetto aperto resta questo.");
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Raccogli tutto"), msg);
             pdaw.getParentDirectory().revealToUser();
         });
     }), true);
@@ -2713,22 +3022,25 @@ void ProjectView::collectAll()
 void ProjectView::showInfo()
 {
     String s;
-    s << "PalcoDaw Lite " << DAW_VERSION_TEXT << "\n"
+    s << APP_NAME " " << DAW_VERSION_TEXT << "\n"
       << String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia\n\n")
-      << "Progetto: " << (project.untitled ? String ("nuovo, non ancora salvato") : project.name) << "\n"
-      << "Cartella: " << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
-      << String::fromUTF8 ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
-      << "Formato: " << project.formatText() << "\n\n"
+      << TR ("Progetto: ") << (project.untitled ? String (TR ("nuovo, non ancora salvato")) : project.name) << "\n"
+      << TR ("Cartella: ") << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
+      << TR ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
+      << TR ("Formato: ") << project.formatText() << "\n\n"
       << (project.mode == Mode::Bridge ? "Bridge Mixer: il fader e il ritorno al mixer, la manopola il volume della registrazione. M e S valgono per riascolto e soundcheck.\n\n"
           : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce, effetti condivisi (viola), uscite (arancio) e master (rosso) a destra.\n\n"
-          : "Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.\n\n")
-      << "Tasti: Spazio play/stop, R registra/ferma, Canc elimina, Tab timeline/mixer, L loop,\n" << shortcut ("Z") << " annulla sulle clip, " << shortcut ("+") << " e " << shortcut ("-") << " zoom\n\n"
-      << "Diagnostica: " << (Diag::isDebug() ? "modalita debug ACCESA" : "registro normale") << "\n"
-      << "Registri in: " << Diag::folder().getFullPathName();
-    auto* aw = new AlertWindow ("Informazioni", s, MessageBoxIconType::InfoIcon, this);
+          : TR ("Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.\n\n"))
+     #if PALCO_STUDIO_FREE
+      << TR ("Traccia MIDI: doppio clic su una clip = note, nel vuoto = clip nuova.\n\n")
+     #endif
+      << TR ("Tasti: Spazio play/stop, R registra/ferma, Canc elimina, Tab timeline/mixer, L loop,\n") << shortcut ("Z") << TR (" annulla sulle clip, ") << shortcut ("+") << (lang::english() ? " and " : " e ") << shortcut ("-") << " zoom\n\n"
+      << TR ("Diagnostica: ") << (Diag::isDebug() ? TR ("modalita debug ACCESA") : TR ("registro normale")) << "\n"
+      << TR ("Registri in: ") << Diag::folder().getFullPathName();
+    auto* aw = new AlertWindow (TR ("Informazioni"), s, MessageBoxIconType::InfoIcon, this);
     aw->addButton ("OK", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
-    aw->addButton (Diag::isDebug() ? "Spegni debug" : "Accendi debug", 1);
-    aw->addButton ("Crea rapporto per l'assistenza", 2);
+    aw->addButton (Diag::isDebug() ? TR ("Spegni debug") : TR ("Accendi debug"), 1);
+    aw->addButton (TR ("Crea rapporto per l'assistenza"), 2);
     aw->enterModalState (true, ModalCallbackFunction::create ([this] (int r) {
         if (r == 1) Diag::setDebug (! Diag::isDebug());
         if (r == 2 && onReport) onReport();
@@ -2843,12 +3155,12 @@ void ProjectView::timerCallback()
         cpuTicks = 0;
         const double cpu = engine.getCpuLoad() * 100.0;
         const int x = engine.getXRuns();
-        cpuBtn.setButtonText ("CPU " + String ((int) std::round (cpu)) + "%" + (x >= 0 ? "   picchi " + String (x) : String()));
+        cpuBtn.setButtonText ("CPU " + String ((int) std::round (cpu)) + "%" + (x >= 0 ? TR ("   picchi ") + String (x) : String()));
         cpuBtn.setColour (TextButton::buttonColourId, cpu > 80.0 ? col::red.withAlpha (0.6f) : cpu > 60.0 ? col::orange.withAlpha (0.5f) : col::green.withAlpha (0.25f));
         if (x > lastXruns) { Diag::log ("Picchi audio: " + String (x) + "  (CPU " + String (cpu, 1) + "%)"); lastXruns = x; }
         if (cpu > 90.0) Diag::debug ("CPU alta: " + String (cpu, 1) + "%");
     }
-    const String shown = (project.untitled ? String ("Senza titolo") : project.name) + (project.dirty ? " *" : "")
+    const String shown = (project.untitled ? String (TR ("Senza titolo")) : project.name) + (project.dirty ? " *" : "")
                          + "   " + Project::modeName (project.mode) + "   (" + project.formatText() + ")";
     if (nameLabel.getText() != shown) nameLabel.setText (shown, dontSendNotification);
 }

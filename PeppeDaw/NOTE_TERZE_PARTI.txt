@@ -1,0 +1,11 @@
+PalcoDawLite - StudioFree
+(c) 2026 Giuseppe Madonia. Free to use, also for commercial music work. / Uso gratuito, anche per lavori musicali a pagamento.
+
+Third-party software / Software di terze parti
+- JUCE, https://juce.com (JUCE licence)
+- VST3 SDK, Steinberg Media Technologies GmbH. VST is a trademark of Steinberg Media Technologies GmbH.
+- ASIO SDK (Windows only), Steinberg Media Technologies GmbH. ASIO is a trademark and software of Steinberg Media Technologies GmbH.
+- LV2, Lilv, Serd, Sord, Sratom (ISC licence)
+- LADSPA API, Richard W.E. Furse, Paul Barton-Davis, Stefan Westerlund (LGPL)
+- Shine MP3 encoder (LGPL v2), source code: PeppeDaw/ThirdParty/shine
+- FLAC, Ogg Vorbis (BSD licence), libjpeg, libpng, zlib

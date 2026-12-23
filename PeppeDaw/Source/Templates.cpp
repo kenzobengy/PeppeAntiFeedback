@@ -1,4 +1,5 @@
 #include "Templates.h"
+#include "Lang.h"
 
 using namespace juce;
 
@@ -17,7 +18,7 @@ Array<File> Templates::list (Mode mode)
 bool Templates::save (AudioEngine& engine, Project& p, const String& name, String& error)
 {
     auto n = File::createLegalFileName (name.trim());
-    if (n.isEmpty()) { error = "Nome non valido"; return false; }
+    if (n.isEmpty()) { error = TR ("Nome non valido"); return false; }
     engine.capturePluginStates();
     auto* o = new DynamicObject();
     o->setProperty ("formato", "PalcoDawModello");

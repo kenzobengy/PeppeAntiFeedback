@@ -1,4 +1,6 @@
 #include "AlsWriter.h"
+#include "Lang.h"
+#include "Edition.h"
 #include "BinaryData.h"
 #include <cmath>
 #include <map>
@@ -58,7 +60,7 @@ bool AlsWriter::isSafe (const XmlElement& e)
 
 bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, double rate, double bpm, int sigNum, int sigDen, String& error)
 {
-    error = "Impossibile scrivere il progetto Ableton.";
+    error = TR ("Impossibile scrivere il progetto Ableton.");
     auto doc = parseXML (String::fromUTF8 (BinaryData::ableton12_xml, BinaryData::ableton12_xmlSize));
     auto* set = doc != nullptr ? doc->getChildByName ("LiveSet") : nullptr;
     auto* list = set != nullptr ? set->getChildByName ("Tracks") : nullptr;
@@ -147,14 +149,14 @@ bool AlsWriter::write (const File& als, const std::vector<TrackInfo>& tracks, do
 
     if (! isSafe (*doc))
     {
-        error = String::fromUTF8 ("Progetto Ableton non creato: una traccia risulta armata o con un ingresso acceso, e aprendolo il microfono potrebbe andare nelle casse.");
+        error = TR ("Progetto Ableton non creato: una traccia risulta armata o con un ingresso acceso, e aprendolo il microfono potrebbe andare nelle casse.");
         return false;
     }
 
     // senza questa cartella Ableton non considera i file parte del progetto e non trova gli audio
     const auto info = wav.getChildFile ("Ableton Project Info");
     info.createDirectory();
-    info.getChildFile ("PalcoDaw.txt").replaceWithText ("Progetto esportato da PalcoDaw Lite.\n");
+    info.getChildFile ("PalcoDaw.txt").replaceWithText (TR ("Progetto esportato da ") + APP_NAME ".\n");
 
     XmlElement::TextFormat tf;
     tf.customHeader = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";

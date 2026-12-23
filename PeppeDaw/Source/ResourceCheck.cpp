@@ -1,4 +1,5 @@
 #include "ResourceCheck.h"
+#include "Lang.h"
 #include <cmath>
 
 using namespace juce;
@@ -61,10 +62,10 @@ ResourceSuggestion runResourceCheck (double cardRate)
     const bool fromCard = cardRate == 44100.0 || cardRate == 48000.0 || cardRate == 88200.0 || cardRate == 96000.0;
     if (fromCard) r.sampleRate = cardRate;
 
-    r.description = "Processori: " + String (r.cores)
-                  + (r.ramMB > 0 ? "   Memoria: " + String (r.ramMB / 1024.0, 1) + " GB" : String())
-                  + "\nConsigliato: " + String (r.tracks) + " tracce, "
+    r.description = TR ("Processori: ") + String (r.cores)
+                  + (r.ramMB > 0 ? TR ("   Memoria: ") + String (r.ramMB / 1024.0, 1) + " GB" : String())
+                  + TR ("\nConsigliato: ") + String (r.tracks) + TR (" tracce, ")
                   + String (r.sampleRate / 1000.0, std::fmod (r.sampleRate, 1000.0) > 0.0 ? 1 : 0) + " kHz"
-                  + (fromCard ? " (come la scheda audio)" : "") + " / " + String (r.bits) + " bit";
+                  + (fromCard ? TR (" (come la scheda audio)") : "") + " / " + String (r.bits) + " bit";
     return r;
 }
