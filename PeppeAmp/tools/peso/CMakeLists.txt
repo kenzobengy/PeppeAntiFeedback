@@ -1,0 +1,13 @@
+# misura quanto pesa il motore NAM con compilatori diversi
+cmake_minimum_required(VERSION 3.22)
+project(peso CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+file(GLOB S "${PAMP_NAM}/NAM/*.cpp" "${PAMP_NAM}/NAM/wavenet/*.cpp" "${PAMP_NAM}/NAM/standard/a2/*.cpp")
+add_executable(peso peso.cpp ${S})
+target_include_directories(peso PRIVATE "${PAMP_NAM}" "${PAMP_NAM}/Dependencies/nlohmann" "${PAMP_NAM}/Dependencies/eigen")
+target_compile_definitions(peso PRIVATE NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST NOMINMAX)
+target_compile_options(peso PRIVATE ${PESO_OPZIONI})
+if(MSVC)
+    target_compile_options(peso PRIVATE /bigobj)
+endif()

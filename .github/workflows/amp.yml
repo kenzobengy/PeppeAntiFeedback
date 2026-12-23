@@ -41,7 +41,7 @@ jobs:
         run: |
           /c/msys64/usr/bin/bash -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-asiosdk"
           test -f /c/msys64/ucrt64/include/asiosdk/common/iasiodrv.h
-          echo "EXTRA=-T ClangCL -A x64 -DASIO_SDK_DIR=C:/msys64/ucrt64/include/asiosdk" >> $GITHUB_ENV
+          echo "EXTRA=-A x64 -DASIO_SDK_DIR=C:/msys64/ucrt64/include/asiosdk" >> $GITHUB_ENV
       - name: Librerie Linux
         if: runner.os == 'Linux'
         run: |
@@ -58,14 +58,17 @@ jobs:
           T=$(find build/pamptest_artefacts -type f \( -name pamptest -o -name pamptest.exe \) | head -1)
           RUN=""; [ "$RUNNER_OS" == "Linux" ] && RUN="xvfb-run -a"
           $RUN "$T" "$PWD/$M/A2.nam" "$PWD/$M/wavenet_a1_standard.nam" "$PWD/tmpprove"
-      - name: Confronto col compilatore Microsoft
+      - name: Confronto fra compilatori
         if: runner.os == 'Windows' && github.ref == 'refs/heads/amp-prova'
         continue-on-error: true
         run: |
-          cmake -S PeppeAmp -B bm -A x64 -DPAMP_TEST=ON > /dev/null
-          cmake --build bm --config Release --parallel 4 --target pamptest > /dev/null
-          M=NeuralAmpModelerCore/example_models
-          "$(find bm/pamptest_artefacts -name pamptest.exe | head -1)" "$PWD/$M/A2.nam" "$PWD/$M/wavenet_a1_standard.nam" "$PWD/tmpprove" | grep -E "peso|ERRORE|errori"
+          N="$PWD/NeuralAmpModelerCore"; M="$N/example_models/A2.nam"
+          prova () { cmake -S PeppeAmp/tools/peso -B "$1" -A x64 $2 "-DPAMP_NAM=$N" "-DPESO_OPZIONI=$3" > /dev/null && cmake --build "$1" --config Release --parallel 4 > "$1.log" && echo "== $1" && "$1/Release/peso.exe" "$M" || tail -5 "$1.log"; }
+          prova microsoft "" ""
+          prova microsoft_fast "" "/fp:fast"
+          prova clang "-T ClangCL" ""
+          prova clang_sse42 "-T ClangCL" "-msse4.2"
+          prova clang_o3 "-T ClangCL" "-msse4.2;/clang:-O3"
       - name: Impacchetta (Mac)
         if: runner.os == 'macOS'
         run: |
