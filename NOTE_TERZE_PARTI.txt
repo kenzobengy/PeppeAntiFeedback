@@ -1,0 +1,6 @@
+PeppeAntiFeedback
+(c) 2026 Giuseppe Madonia. Free to use, also for commercial music work. / Uso gratuito, anche per lavori musicali a pagamento.
+
+Third-party software / Software di terze parti
+- JUCE, https://juce.com (JUCE licence)
+- VST3 SDK, Steinberg Media Technologies GmbH. VST is a trademark of Steinberg Media Technologies GmbH.

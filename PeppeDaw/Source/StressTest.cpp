@@ -65,6 +65,8 @@ String StressTest::start (int minutes, bool fakeSignals)
         return "Nessuna traccia audio con un ingresso scelto: con i segnali finti non lavorerebbe niente.";
 
     fake = fakeSignals;
+    // coi segnali finti la USB lavora lo stesso, se la scheda in uso e il mixer (o un'altra con molti ingressi)
+    mixer = dev != nullptr && dev->getInputChannelNames().size() >= 8;
     plannedSeconds = minutes * 60;
     history.clear();
     pluginTicks.clear();
@@ -189,6 +191,7 @@ StressTest::Summary StressTest::summary() const
     Summary s;
     s.seconds = (int) history.size();
     s.fake = fake;
+    s.mixer = mixer;
     std::vector<float> peaks;
     bool wasStopped = false;
     for (int i = 0; i < s.seconds; ++i)
@@ -258,7 +261,7 @@ StressTest::Verdict StressTest::judge (const Summary& s)
         v.reasons.insert (0, accents ("L'audio non {e} mai saltato e le punte di CPU si fermano al ") + pc (s.typicalPeak) + ".");
         if (s.seconds < 25 * 60) { v.level = 1; v.reasons.add ("Finora bene, ma il calore si fa sentire dopo 15-20 minuti: per fidarti rifai la prova da almeno 30."); }
     }
-    if (s.fake) v.reasons.add ("Prova con segnali finti: ripetila col mixer collegato, che aggiunge il lavoro della USB.");
+    if (s.fake && ! s.mixer) v.reasons.add ("Prova con segnali finti: ripetila col mixer collegato, che aggiunge il lavoro della USB.");
     v.title = v.level == 0 ? "VERDE: ha retto bene" : v.level == 1 ? "GIALLO: attenzione" : accents ("ROSSO: non usarlo dal vivo cos{i}");
     return v;
 }
@@ -302,7 +305,7 @@ StressPanel::StressPanel (StressTest& t) : test (t)
     length.addItem (String::fromUTF8 ("Finch\xc3\xa9 non la fermo"), 1);
     length.setSelectedId (30, dontSendNotification);
     source.addItem ("Con i segnali veri (non cambia niente)", 1);
-    source.addItem ("Con segnali finti (senza mixer, uscite mute)", 2);
+    source.addItem ("Con segnali finti (senza microfoni, uscite mute)", 2);
     source.setSelectedId (1, dontSendNotification);
     bGo.onClick = [this] {
         if (test.isRunning()) { test.stop(); return; }

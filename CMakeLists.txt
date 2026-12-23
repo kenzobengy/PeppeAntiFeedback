@@ -55,6 +55,10 @@ if(WIN32 AND DEFINED ASIO_SDK_DIR AND EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h"
     target_compile_definitions(PeppeAntiFeedback PUBLIC JUCE_ASIO=1)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(PeppeAntiFeedback PUBLIC JUCE_JACK=1 JUCE_JACK_CLIENT_NAME="PeppeAntiFeedback")
+endif()
+
 target_link_libraries(PeppeAntiFeedback PRIVATE
     juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)

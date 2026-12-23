@@ -103,7 +103,11 @@ jobs:
           retention-days: 1
 
   linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-22.04-arm ]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Versione
@@ -123,14 +127,14 @@ jobs:
           cmake --build build --config Release --parallel 4
       - name: Pacchetti
         run: |
-          curl -sSfL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -sSfL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$(uname -m).AppImage
           chmod +x /tmp/appimagetool
           PeppeDaw/tools/pacchetti_linux.sh build/PalcoDawLite-StudioFree_artefacts/Release/PalcoDawLite-StudioFree "$VER" . /tmp/appimagetool
           sudo apt-get install -y -q ./*.deb
           ldd /usr/bin/palcodawlite-studiofree | grep "not found" && exit 1 || true
       - uses: actions/upload-artifact@v4
         with:
-          name: sf-linux
+          name: sf-${{ matrix.os }}
           path: |
             *.deb
             *.AppImage

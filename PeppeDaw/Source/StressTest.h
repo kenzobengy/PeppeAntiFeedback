@@ -28,7 +28,7 @@ public:
         float avg = 0, typicalPeak = 0, maxPeak = 0;    // percento; typicalPeak = superato solo nel 2% dei secondi
         float slowdown = 0;                             // percento di velocita persa dall'inizio
         int batteryStart = -1, batteryEnd = -1;
-        bool plugged = true, fake = false;
+        bool plugged = true, fake = false, mixer = false;      // mixer = scheda con almeno 8 ingressi
         long long minFreeMb = -1;
         juce::String topPlugin;
         float topPluginShare = 0;
@@ -57,7 +57,7 @@ private:
     std::unique_ptr<SpeedProbe> speed;
     std::unique_ptr<KeepAwake> awake;
     std::unique_ptr<juce::FileOutputStream> csv;
-    bool running = false, fake = false;
+    bool running = false, fake = false, mixer = false;
     double lastTick = 0;
     int lastXruns = 0, warmup = 0;
     double usedSum = 0, spanSum = 0;

@@ -6,6 +6,10 @@ on:
     paths-ignore:
       - 'PeppeDaw/**'
       - 'PeppeAmp/**'
+      - 'tools/**'
+      - 'NOTE_TERZE_PARTI.txt'
+      - 'CMakeLists.txt'
+      - '.gitignore'
       - '.github/workflows/**'
   workflow_dispatch:
     inputs:

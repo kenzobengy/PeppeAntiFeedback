@@ -985,6 +985,8 @@ const LangPair langEn[] = {
       "Untitled" },
     { "Dividi",
       "Split" },
+    { "Togli Solo",
+      "Clear Solo" },
     { "Togli tutti i Solo",
       "Clear all Solos" },
     { "Blocca griglia",

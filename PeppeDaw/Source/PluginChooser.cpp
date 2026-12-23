@@ -112,7 +112,7 @@ String PluginChooser::categoryOf (const PluginDescription& d) const
 bool PluginChooser::isAmp (const PluginDescription& d)
 {
     const auto n = d.name.toLowerCase(), all = n + " " + d.manufacturerName.toLowerCase();
-    for (auto* k : { "guitar rig", "guitarrig", "amplitube", "neural amp", "neuralamp", "gateway", "tonex", "th-u", "bias amp", "bias fx", "bias_", "helix native",
+    for (auto* k : { "guitar rig", "guitarrig", "amplitube", "neural amp", "neuralamp", "gateway", "peppeamp", "tonex", "th-u", "bias amp", "bias fx", "bias_", "helix native",
                      "neural dsp", "archetype", "amp room", "amproom", "ampire", "amplifier", "gtr amp", "pod farm", "revalver", "recabinet", "emissary", "nadir",
                      "darkglass", "ampeg", "svt", "bassrig", "bass rig", "s-gear", "lepou", "ignite amps", "cabinet", "genome", "nembrini" })
         if (all.contains (k)) return true;

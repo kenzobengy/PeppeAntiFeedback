@@ -1,0 +1,44 @@
+name: AntiFeedback Linux
+
+# aggiunge i pacchetti Ubuntu (PC e ARM) alla Release della versione attuale di PeppeAntiFeedback
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'VERSION'
+      - '.github/workflows/plugin_linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-22.04-arm ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione
+        run: echo "VER=$(tr -d '[:space:]' < VERSION)" >> $GITHUB_ENV
+      - name: Librerie
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake g++ zip libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev python3-pil
+      - name: Compila
+        run: |
+          git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4
+      - name: Pacchetti
+        run: |
+          tools/pacchetti_linux.sh build/PeppeAntiFeedback_artefacts/Release "$VER" .
+          sudo apt-get install -y -q ./PeppeAntiFeedback_V*.deb
+          ldd /usr/bin/peppeantifeedback | grep "not found" && exit 1 || true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: V${{ env.VER }}
+          files: PeppeAntiFeedback_V*

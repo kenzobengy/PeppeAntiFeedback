@@ -3280,7 +3280,25 @@ void ProjectView::resized()
     auto row2 = top.removeFromTop (h2);
     bZoomIn.setBounds (row2.removeFromRight (46).reduced (2, 0));
     bZoomOut.setBounds (row2.removeFromRight (46).reduced (2, 0));
-    if (project.mode == Mode::Studio)
+    // tablet in verticale: nomi piu corti, cosi si leggono interi
+    const int full2 = (project.mode == Mode::Studio ? 1042 : bStress.isVisible() ? 890 : 754) + 6;
+    const bool tight = row2.getWidth() < full2;
+    auto shorter = [tight] (TextButton& b, const String& brief) {
+        auto& p = b.getProperties();
+        if (tight) { if (! p.contains ("intero")) p.set ("intero", b.getButtonText()); b.setButtonText (brief); }
+        else if (p.contains ("intero")) { b.setButtonText (p["intero"].toString()); p.remove ("intero"); }
+    };
+    shorter (bNoSolo, TR ("Togli Solo"));
+    if (bStudio.isVisible()) shorter (bStudio, project.mode == Mode::Studio ? "Torna" : "Provino");
+    shorter (bSnap, TR ("Griglia"));
+    shorter (bStress, "Prova...");
+    if (project.mode == Mode::Studio && tight)
+        place (row2, { { &bViews[0], 92, 0 }, { &bViews[1], 70, 0 }, { &bSplit, 68, 0 }, { &bUndo, 74, 0 }, { &bRedo, 66, 0 }, { &bSnap, 76, 0 },
+                       { &bNoSolo, 96, 0 }, { &bStudio, 68, 0 }, { &bRemote, 116, 0 } }, 6);
+    else if (tight)
+        place (row2, { { &bViews[0], 92, 0 }, { &bViews[1], 70, 0 }, { &bSoundcheck, 124, 0 }, { &bNoSolo, 96, 0 }, { &bStudio, 80, 0 },
+                       { &bRemote, 116, 0 }, { &bStress, 82, 0 } }, 6);
+    else if (project.mode == Mode::Studio)
         place (row2, { { &bViews[0], 104, 0 }, { &bViews[1], 84, 0 }, { &bSplit, 78, 0 }, { &bUndo, 84, 0 }, { &bRedo, 78, 0 }, { &bSnap, 128, 0 },
                        { &bNoSolo, 152, 0 }, { &bStudio, 210, 0 }, { &bRemote, 124, 0 } }, 6);
     else
