@@ -77,7 +77,9 @@ public:
     void trackMenu (int track, juce::Component* target) override;
 
     // geometria della timeline (coordinate della corsia)
-    static constexpr int headerW = 300, rowH = 84, rulerH = 34;
+    static constexpr int headerW = 300, rulerH = 34;
+    // Bridge: riga piu alta, per il fader del riascolto
+    int rowH() const { return project.mode == Mode::Bridge ? 108 : 84; }
     double pxPerSec = 40.0, scrollSec = 0.0;
     juce::int64 selStart = -1, selEnd = -1;
     int selTrack = 0;

@@ -683,27 +683,18 @@ public:
         toMaster.onClick = [this] { track().toMaster = toMaster.getToggleState(); changed (false); };
         if (mode == Mode::Studio) addChildComponent (toMaster);
 
-        // Bridge: il fader grande e il ritorno al mixer (come sul telecomando), la manopola e il volume della registrazione
-        setupKnob (ret, -60.0, 12.0, 0.1, 0.0);
-        ret.setSkewFactorFromMidPoint (-12.0);
-        ret.setTextValueSuffix (" dB");
-        ret.setTooltip ("Volume della registrazione nel riascolto (non tocca il ritorno al mixer). Doppio clic: 0 dB.");
-        ret.onValueChange = [this] { track().volumeDb = (float) ret.getValue(); changed (false); };
+        // Bridge: un solo fader, il ritorno al mixer (il volume del riascolto sta sulla timeline)
         lock.setClickingTogglesState (true);
         lock.setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
         lock.setTooltip ("Blocca il livello del ritorno");
         lock.onClick = [this] { track().returnLock = lock.getToggleState(); fader.setEnabled (! track().returnLock); sync(); changed (false); };
-        retLabel.setText ("Volume registrazione", dontSendNotification);
         faderLabel.setText ("RITORNO", dontSendNotification);
-        for (auto* l : { &retLabel, &faderLabel })
-        {
-            l->setFont (FontOptions (11.0f, l == &faderLabel ? Font::bold : Font::plain));
-            l->setJustificationType (Justification::centred);
-            l->setColour (Label::textColourId, l == &faderLabel ? col::text : col::dim);
-        }
-        if (mode == Mode::Bridge) { addAndMakeVisible (ret); addAndMakeVisible (lock); addAndMakeVisible (retLabel); addAndMakeVisible (faderLabel); }
+        faderLabel.setFont (FontOptions (12.0f, Font::bold));
+        faderLabel.setJustificationType (Justification::centred);
+        faderLabel.setColour (Label::textColourId, col::text);
+        if (mode == Mode::Bridge) { addAndMakeVisible (lock); addAndMakeVisible (faderLabel); }
 
-        // Studio: pan; Studio e Bridge: volume (nel Bridge e il volume del riascolto)
+        // Studio: pan
         pan.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
         pan.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
         pan.setRange (-1.0, 1.0, 0.01);
@@ -896,7 +887,6 @@ public:
         panLabel.setText (panText(), dontSendNotification);
         const bool bridge = mixer.project.mode == Mode::Bridge;
         fader.setValue (bridge ? t.returnDb : t.volumeDb, dontSendNotification);
-        ret.setValue (t.volumeDb, dontSendNotification);
         fader.setEnabled (! bridge || ! t.returnLock);
         fader.setAlpha (fader.isEnabled() ? 1.0f : 0.55f);
         icon.set (t);
@@ -1028,10 +1018,6 @@ public:
         const int minFader = small ? 100 : 140;       // il fader si accorcia fino a qui, poi scorrono le manopole
         if (mode == Mode::Bridge)
         {
-            retLabel.setBounds (r.removeFromTop (14));
-            const int kh = jlimit (56, 84, jmin (r.getHeight() / 4, r.getHeight() - minFader - 28));
-            ret.setBounds (r.removeFromTop (kh));
-            r.removeFromTop (4);
             // il blocco sta accanto al fader che blocca
             auto lr = r.removeFromTop (22);
             lock.setBounds (lr.removeFromRight (76));
@@ -1089,13 +1075,12 @@ public:
 private:
     MixerPanel& mixer;
     int index;
-    Label name, retLabel, faderLabel, panLabel;
+    Label name, faderLabel, panLabel;
     TrackIcon icon;
     TextButton nameBtn;
     ComboBox input, midiDev, midiCh, midiOut, output;
     ToggleButton toMaster;
     std::unique_ptr<ChainView> chain;
-    FineSlider ret;
     TextButton lock { "Blocca" };
     Slider pan, fader;
     Viewport knobView;

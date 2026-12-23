@@ -253,6 +253,24 @@ public:
         menuBtn.setTooltip (TR ("Menu della traccia"));
         menuBtn.onClick = [this] { view.trackMenu (index, &menuBtn); };
         addAndMakeVisible (menuBtn);
+        // Bridge: volume del solo riascolto (PLAY). Nel soundcheck comanda il RITORNO nel mixer
+        play.setSliderStyle (Slider::LinearHorizontal);
+        play.setTextBoxStyle (Slider::TextBoxRight, false, 62, 22);
+        play.setRange (-60.0, 12.0, 0.1);
+        play.setSkewFactorFromMidPoint (-12.0);
+        play.setTextValueSuffix (" dB");
+        play.setDoubleClickReturnValue (true, 0.0);
+        play.setWantsKeyboardFocus (false);
+        play.setMouseClickGrabsKeyboardFocus (false);
+        play.setScrollWheelEnabled (false);          // la rotella serve a scorrere le tracce
+        play.setTooltip ("Volume della registrazione quando la riascolti con PLAY. Non tocca il ritorno al mixer. Doppio clic: 0 dB.");
+        play.onValueChange = [this] { track().volumeDb = (float) play.getValue(); view.engine.updateTrackFlags(); view.markDirty(); };
+        playLabel.setText ("Riascolto", dontSendNotification);
+        playLabel.setFont (FontOptions (13.0f));
+        playLabel.setColour (Label::textColourId, col::dim);
+        playLabel.setInterceptsMouseClicks (false, false);
+        addChildComponent (play);
+        addChildComponent (playLabel);
         refreshInputs();
         sync();
     }
@@ -288,6 +306,11 @@ public:
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
         mon.setToggleState (t.monitor, dontSendNotification);
+        const bool pv = view.project.mode == Mode::Bridge && ! t.fx && ! t.midi;
+        play.setVisible (pv);
+        playLabel.setVisible (pv);
+        play.setValue (t.volumeDb, dontSendNotification);
+        enablePlay();
         midiCh.setVisible (t.midi);
         if (t.midi)
         {
@@ -305,8 +328,19 @@ public:
         resized();
     }
 
+    // nel soundcheck il riascolto non agisce: il fader si spegne
+    void enablePlay()
+    {
+        const bool on = ! view.engine.isSoundcheck();
+        if (play.isEnabled() == on && play.getAlpha() == (on ? 1.0f : 0.4f)) return;
+        play.setEnabled (on);
+        play.setAlpha (on ? 1.0f : 0.4f);
+        playLabel.setAlpha (on ? 1.0f : 0.4f);
+    }
+
     void setLevel (float l)
     {
+        enablePlay();
         if (std::abs (l - level) > 0.01f) { level = l; repaint (0, 0, headerW, getHeight()); }
         const bool c = view.engine.getClip (index);
         if (c != clipOn) { clipOn = c; repaint (clipArea); }
@@ -349,6 +383,12 @@ public:
         if (mon.isVisible()) { mon.setBounds (bottom.removeFromRight (40)); bottom.removeFromRight (4); }
         if (track().midi) { midiCh.setBounds (bottom.removeFromRight (64)); bottom.removeFromRight (4); }
         input.setBounds (bottom);
+        if (play.isVisible())
+        {
+            h.removeFromTop (3);
+            playLabel.setBounds (h.removeFromLeft (68));
+            play.setBounds (h);
+        }
     }
 
     void paint (Graphics& g) override
@@ -771,7 +811,7 @@ public:
         if (drag == DragMove && moved && view.selClips.size() == 1)
         {
             auto ev = e.getEventRelativeTo (&view.rowsComponent());
-            const int target = ev.y / rowH;
+            const int target = ev.y / view.rowH();
             auto& p = view.project;
             const auto key = *view.selClips.begin();
             if (target != key.first && target >= 0 && target < (int) p.tracks.size()
@@ -798,6 +838,8 @@ private:
     int index;
     Label name;
     TrackIcon icon;
+    Slider play;
+    Label playLabel;
     Rectangle<int> meterArea;
     float level = 0.0f;
     Drag drag = DragNone;
@@ -1475,7 +1517,7 @@ void ProjectView::selectInRubber (Rectangle<int> r)
 {
     setRubberBand (r);
     selClips.clear();
-    const int t0 = jmax (0, r.getY() / rowH), t1 = jmin ((int) project.tracks.size() - 1, r.getBottom() / rowH);
+    const int t0 = jmax (0, r.getY() / rowH()), t1 = jmin ((int) project.tracks.size() - 1, r.getBottom() / rowH());
     const auto s0 = sampleFor ((float) (r.getX() - headerW)), s1 = sampleFor ((float) (r.getRight() - headerW));
     for (int t = t0; t <= t1; ++t)
         for (int i = 0; i < (int) project.tracks[(size_t) t].clips.size(); ++i)
@@ -2049,9 +2091,9 @@ void ProjectView::fileDragMove (const StringArray&, int x, int y)
     // mostra dove andra la clip; sotto l'ultima traccia ne nasce una nuova
     if (! timelineArea.isVisible() || ! timelineArea.getBounds().contains (x, y)) { setRubberBand ({}); return; }
     auto pt = rowsHolder.getLocalPoint (this, Point<int> (x, y));
-    const int row = jlimit (0, (int) rows.size(), pt.y / rowH);
+    const int row = jlimit (0, (int) rows.size(), pt.y / rowH());
     const int sx = headerW + (int) xFor (snapped (sampleFor ((float) jmax (0, pt.x - headerW)), ModifierKeys::currentModifiers));
-    setRubberBand ({ sx, row * rowH + 3, 120, rowH - 8 });
+    setRubberBand ({ sx, row * rowH() + 3, 120, rowH() - 8 });
 }
 
 void ProjectView::filesDropped (const StringArray& files, int x, int y)
@@ -2063,7 +2105,7 @@ void ProjectView::filesDropped (const StringArray& files, int x, int y)
         return;
     }
     auto pt = rowsHolder.getLocalPoint (this, Point<int> (x, y));
-    const int row = pt.y / rowH;
+    const int row = pt.y / rowH();
     const auto at = snapped (sampleFor ((float) jmax (0, pt.x - headerW)), ModifierKeys::currentModifiers);
     std::vector<File> list;
     for (auto& f : files) if (AudioImporter::canImport (File (f))) list.push_back (File (f));
@@ -2241,7 +2283,7 @@ void ProjectView::importPlace (std::shared_ptr<ImportQueue> q, File f, AudioImpo
     selTrack = targets[0];
     if (! q->eachNew) q->at += res.length;
     clipsEdited();
-    if (structure) viewport.setViewPosition (0, jmax (0, targets.back() * rowH - viewport.getHeight() + rowH));
+    if (structure) viewport.setViewPosition (0, jmax (0, targets.back() * rowH() - viewport.getHeight() + rowH()));
 
     auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1).replaceCharacter ('.', lang::decimal()); };
     String msg = TR ("Importato: ") + f.getFileName();
@@ -3028,7 +3070,7 @@ void ProjectView::showInfo()
       << TR ("Cartella: ") << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
       << TR ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
       << TR ("Formato: ") << project.formatText() << "\n\n"
-      << (project.mode == Mode::Bridge ? "Bridge Mixer: il fader e il ritorno al mixer, la manopola il volume della registrazione. M e S valgono per riascolto e soundcheck.\n\n"
+      << (project.mode == Mode::Bridge ? "Bridge Mixer: nel mixer il fader e il ritorno al mixer; sulla timeline il fader Riascolto e il volume delle registrazioni con PLAY. M e S valgono per riascolto e soundcheck.\n\n"
           : project.mode == Mode::Rehearsal ? "Rehearsal Room: tracce, effetti condivisi (viola), uscite (arancio) e master (rosso) a destra.\n\n"
           : TR ("Studio: bordi della clip = accorcia, quadratini arancioni = dissolvenze. Tasto destro (o dito fermo) nel vuoto = importa audio.\n\n"))
      #if PALCO_STUDIO_FREE
@@ -3196,8 +3238,8 @@ void ProjectView::layoutContent (Rectangle<int> area)
     ruler->setBounds (r.removeFromTop (rulerH));
     viewport.setBounds (r);
     const int w = viewport.getMaximumVisibleWidth();
-    rowsHolder.setSize (w, jmax (r.getHeight(), (int) rows.size() * rowH));
-    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, i * rowH, w, rowH);
+    rowsHolder.setSize (w, jmax (r.getHeight(), (int) rows.size() * rowH()));
+    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, i * rowH(), w, rowH());
     rubber->setBounds (rowsHolder.getLocalBounds());
     updateScrollBar();
 }
