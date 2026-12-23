@@ -112,10 +112,21 @@ int PluginHost::scan (std::function<void (double, String)> progress, std::functi
     const auto tmp = dataFolder().getChildFile ("scan_result.xml");
     int added = 0;
 
+   #if JUCE_LINUX
+    // l'elenco LV2 non si puo leggere da due thread insieme (es. mentre si apre un progetto): la ricerca ne usa uno suo
+    LV2PluginFormat ownLv2;
+   #endif
     for (int fi = 0; fi < formats.getNumFormats(); ++fi)
     {
         auto* format = formats.getFormat (fi);
-        auto files = format->searchPathsForPlugins (format->getDefaultLocationsToSearch(), true, false);
+       #if JUCE_LINUX
+        if (format->getName() == ownLv2.getName()) format = &ownLv2;
+       #endif
+        auto where = format->getDefaultLocationsToSearch();
+       #if JUCE_LINUX
+        if (format == &ownLv2) where = FileSearchPath();       // e gia stato letto tutto alla nascita: rileggerlo sopra non serve
+       #endif
+        auto files = format->searchPathsForPlugins (where, true, false);
         for (int i = 0; i < files.size(); ++i)
         {
             if (shouldStop()) { saveList(); return added; }
@@ -181,6 +192,16 @@ std::unique_ptr<AudioProcessor> PluginHost::create (const String& id, const Stri
         return {};
     }
     auto p = formats.createPluginInstance (d, sr, block, error);
+   #if JUCE_LINUX
+    // LV2 installato mentre il programma era aperto: si rilegge l'elenco e si riprova
+    if (p == nullptr && d.pluginFormatName == "LV2")
+        for (int i = 0; i < formats.getNumFormats(); ++i)
+            if (auto* fm = formats.getFormat (i); fm->getName() == d.pluginFormatName)
+            {
+                fm->searchPathsForPlugins (fm->getDefaultLocationsToSearch(), true, false);
+                p = formats.createPluginInstance (d, sr, block, error);
+            }
+   #endif
     if (p == nullptr) return {};
 
     // effetti: stereo/stereo o mono/mono; strumenti: nessun ingresso e uscita stereo
