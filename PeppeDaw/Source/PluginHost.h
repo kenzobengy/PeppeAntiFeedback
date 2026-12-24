@@ -27,6 +27,8 @@ public:
     static juce::String formatOf (const juce::String& id);
 
     // plugin installato con lo stesso nome in un altro formato (es. VST3 al posto di AU)
+    // lo stesso plugin, stesso formato, installato qui in un'altra posizione (progetto arrivato dall'altro sistema)
+    bool findHere (const juce::PluginDescription& wanted, juce::PluginDescription& out) const;
     bool findOtherFormat (const juce::String& id, juce::PluginDescription& out) const;
     bool findByName (const juce::String& name, juce::PluginDescription& out) const;
     bool isAvailable (const juce::String& id) const;

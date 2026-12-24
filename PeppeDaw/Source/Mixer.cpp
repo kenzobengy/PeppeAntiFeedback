@@ -561,6 +561,7 @@ public:
         m.addItem (3, TR ("Apri finestra del plugin"), loaded);
         m.addItem (4, ps.bypass ? TR ("Riattiva (ON)") : "Bypass (OFF)", loaded);
         if (ps.disabled || ! loaded) m.addItem (6, TR ("Prova un'altra versione o scegli un sostituto..."));
+        if (ps.usesAlt() || (ps.disabled && mixer.engine.plugins.isAvailable (ps.id))) m.addItem (9, TR ("Torna al plugin originale: ") + ps.name + " (" + PluginHost::formatOf (ps.id) + ")");
         m.addItem (7, TR ("Sostituisci con..."));
         m.addItem (5, TR ("Rimuovi plugin"));
         const auto presets = loaded ? PluginPresets::list (PluginPresets::describe (*mixer.engine.getPlugin (index, s)).name) : Array<File>();
@@ -592,6 +593,21 @@ public:
             if (r == 4) { mx.engine.setBypass (index, s, ! sp->track().plugins[(size_t) s].bypass); mx.host.markDirty(); sp->sync(); }
             if (r == 5) { mx.host.closePluginEditors (index); mx.engine.removePlugin (index, s); mx.host.markDirty(); sp->sync(); }
             if (r == 6) mx.host.fixPlugins();
+            if (r == 9)
+            {
+                mx.host.closePluginEditors (index);
+                auto& ps = sp->track().plugins[(size_t) s];
+                const auto keep = ps.alt;
+                String err;
+                ps.alt = {};
+                if (! mx.engine.loadSlot (index, s, err))
+                {
+                    ps.alt = keep;       // non si carica: resta quello che c'era
+                    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Plugin"), TR ("Impossibile caricare il plugin:\n") + err);
+                }
+                else { ps.disabled = false; mx.host.markDirty(); }
+                sp->sync();
+            }
             if (r == 7) mx.choosePlugin (index, s);
         });
     }

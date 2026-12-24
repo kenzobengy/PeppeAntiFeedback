@@ -62,10 +62,28 @@ String PluginHost::formatOf (const String& id)
     return describe (id, d) ? d.pluginFormatName : String();
 }
 
+static String normalised (const String& s)
+{
+    return s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789");
+}
+
+bool PluginHost::findHere (const PluginDescription& d, PluginDescription& out) const
+{
+    // prima col codice del plugin, poi per nome e produttore
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto& t : known.getTypes())
+            if (t.pluginFormatName == d.pluginFormatName && normalised (t.name) == normalised (d.name)
+                && (pass == 0 ? d.uniqueId != 0 && t.uniqueId == d.uniqueId
+                              : normalised (t.manufacturerName) == normalised (d.manufacturerName) && t.isInstrument == d.isInstrument))
+            { out = t; return true; }
+    return false;
+}
+
 bool PluginHost::isAvailable (const String& id) const
 {
-    PluginDescription d;
+    PluginDescription d, here;
     if (! describe (id, d)) return false;
+    if (findHere (d, here)) return true;
     for (auto& t : known.getTypes())
         if (t.pluginFormatName == d.pluginFormatName && (t.fileOrIdentifier == d.fileOrIdentifier || t.createIdentifierString() == d.createIdentifierString()))
             return true;
@@ -76,10 +94,6 @@ bool PluginHost::isAvailable (const String& id) const
     return false;
 }
 
-static String normalised (const String& s)
-{
-    return s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789");
-}
 
 bool PluginHost::findOtherFormat (const String& id, PluginDescription& out) const
 {
@@ -190,6 +204,13 @@ std::unique_ptr<AudioProcessor> PluginHost::create (const String& id, const Stri
     {
         error = TR ("Descrizione del plugin non valida");
         return {};
+    }
+    // il progetto ricorda dove stava il plugin sul computer di partenza (es. C:\\...\\Raum.vst3): se qui quel posto
+    // non esiste si usa lo stesso plugin installato qui, con le sue impostazioni complete
+    {
+        bool there = false;
+        for (auto* fm : formats.getFormats()) there = there || (fm->getName() == d.pluginFormatName && fm->doesPluginStillExist (d));
+        if (PluginDescription here; ! there && findHere (d, here)) d = here;
     }
     auto p = formats.createPluginInstance (d, sr, block, error);
    #if JUCE_LINUX

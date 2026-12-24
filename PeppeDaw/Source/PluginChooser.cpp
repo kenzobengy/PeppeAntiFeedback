@@ -21,23 +21,30 @@ void PluginChooser::addRecent (AudioEngine& engine, const PluginDescription& d)
 }
 
 void PluginChooser::show (AudioEngine& engine, bool instrumentsFirst, Component* centre,
-                          std::function<void (const PluginDescription&)> onChosen, std::function<void()> onScan)
+                          std::function<void (const PluginDescription&)> onChosen, std::function<void()> onScan, const String& insteadOf)
 {
-    auto* pc = new PluginChooser (engine, instrumentsFirst);
+    auto* pc = new PluginChooser (engine, instrumentsFirst, insteadOf);
+    pc->bScan.setVisible (onScan != nullptr);
     pc->onChosen = std::move (onChosen);
     pc->onScan = std::move (onScan);
     DialogWindow::LaunchOptions o;
     o.content.setOwned (pc);
-    o.dialogTitle = TR ("Scegli plugin");
+    o.dialogTitle = insteadOf.isEmpty() ? String (TR ("Scegli plugin")) : TR ("Scegli un sostituto per ") + insteadOf;
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
     o.resizable = true;
     o.componentToCentreAround = centre;
-    o.launchAsync();
+    // aperta da una finestra che sta sempre davanti: deve stare davanti anche lei
+    const auto* top = centre != nullptr ? centre->getTopLevelComponent() : nullptr;
+    if (auto* dw = o.launchAsync(); dw != nullptr && top != nullptr && top->isAlwaysOnTop())
+    {
+        dw->setAlwaysOnTop (true);
+        dw->toFront (true);
+    }
 }
 
-PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e)
+PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst, const String& insteadOf) : engine (e)
 {
     auto& st = engine.settings();
     favorites = StringArray::fromTokens (st.getValue ("plugin_preferiti"), "\n", "");
@@ -86,6 +93,18 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst) : engine (e
     buildEntries();
     // tracce MIDI: si parte dagli strumenti; senza preferiti si parte da "Tutti"
     if (instrumentsFirst) { view = 3; group = catNames[0]; }
+    else if (insteadOf.isNotEmpty())
+    {
+        // la categoria del plugin che manca (quella scelta da te, se c'e, altrimenti dal nome)
+        PluginDescription d;
+        d.name = insteadOf;
+        String cat = categoryOf (d);
+        for (auto& [k, c] : catOverride) if (k.startsWith (norm (insteadOf) + "|")) cat = c;
+        bool any = false;
+        for (auto& en : all) any = any || (en.category == cat && ! hidden.contains (en.key));
+        view = 2;
+        if (any && cat != catNames[8]) { view = 3; group = cat; }
+    }
     else view = favorites.isEmpty() ? 2 : 0;
     views[view].setToggleState (true, dontSendNotification);
     refilter();

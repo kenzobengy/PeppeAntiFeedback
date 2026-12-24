@@ -1274,6 +1274,7 @@ ProjectView::~ProjectView()
    #endif
     engine.onMidiDevicesChanged = nullptr;
     midiMonitor.reset();
+    fixWindow.reset();
     midiWindow.reset();
     stopTimer();
     if (keyTarget != nullptr) keyTarget->removeKeyListener (this);
@@ -2687,6 +2688,7 @@ void ProjectView::keepWindowsOnTop()
     for (auto* w : pluginWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
     for (auto* w : eqWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
     if (midiWindow != nullptr && midiWindow->isAlwaysOnTop() != fg) midiWindow->setAlwaysOnTop (fg);
+    if (fixWindow != nullptr && fixWindow->isAlwaysOnTop() != fg) fixWindow->setAlwaysOnTop (fg);
 }
 
 void ProjectView::updateWindowTitles()
@@ -2927,23 +2929,39 @@ void ProjectView::scanPlugins()
 
 void ProjectView::fixPlugins()
 {
+    if (fixWindow != nullptr && fixWindow->isVisible()) { fixWindow->toFront (true); return; }
+    if (engine.isRecording())
+    {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Plugin"), TR ("Prima ferma la registrazione."));
+        return;
+    }
+    fixWindow.reset();
     engine.stop();
-    auto* panel = new PluginFixPanel (engine, project, [this] { markDirty(); modelChanged(); });
+    auto* panel = new PluginFixPanel (engine, project, [this] { markDirty(); modelChanged(); },
+                                      [this] (int t, int s) { openPluginEditor (t, s); }, [this] (int t) { closePluginEditors (t); });
     if (panel->isEmpty())
     {
         delete panel;
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Plugin"), TR ("Tutti i plugin del progetto sono caricati."));
         return;
     }
+    panel->onClose = [this] {
+        auto sp = Component::SafePointer<ProjectView> (this);
+        MessageManager::callAsync ([sp] { if (sp != nullptr) sp->fixWindow.reset(); });
+    };
     DialogWindow::LaunchOptions o;
     o.content.setOwned (panel);
-    o.dialogTitle = TR ("Plugin");
+    o.dialogTitle = TR ("Plugin da sistemare");
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
     o.resizable = true;
     o.componentToCentreAround = this;
-    o.launchAsync();
+    fixWindow.reset (o.create());
+    keepOnScreen (*fixWindow);
+    fixWindow->setVisible (true);
+    fixWindow->toFront (true);
+    keepWindowsOnTop();
 }
 
 void ProjectView::checkPluginsAfterOpen()

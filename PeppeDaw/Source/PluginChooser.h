@@ -10,9 +10,10 @@ class PluginChooser : public juce::Component, private juce::ListBoxModel
 {
 public:
     static void show (AudioEngine& engine, bool instrumentsFirst, juce::Component* centre,
-                      std::function<void (const juce::PluginDescription&)> onChosen, std::function<void()> onScan);
+                      std::function<void (const juce::PluginDescription&)> onChosen, std::function<void()> onScan,
+                      const juce::String& insteadOf = {});     // plugin mancante: si parte dalla sua categoria
 
-    PluginChooser (AudioEngine&, bool instrumentsFirst);
+    PluginChooser (AudioEngine&, bool instrumentsFirst, const juce::String& insteadOf = {});
     void resized() override;
     void paint (juce::Graphics& g) override { g.fillAll (col::panel); }
 

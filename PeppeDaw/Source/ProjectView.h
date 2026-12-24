@@ -229,6 +229,7 @@ private:
    #endif
     std::unique_ptr<juce::DialogWindow> stressWindow;
     std::unique_ptr<juce::DialogWindow> midiMonitor;
+    std::unique_ptr<juce::DialogWindow> fixWindow;    // plugin da sistemare (non blocca il programma)
     juce::TextButton bStress { "Prova di tenuta" };
     juce::TextButton bRemote { "Telecomando" };
 

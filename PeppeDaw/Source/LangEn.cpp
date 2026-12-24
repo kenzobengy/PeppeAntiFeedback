@@ -1221,5 +1221,16 @@ const LangPair langEn[] = {
       "R off: this track is not being recorded" },
     { "Progetto Ableton (.als)",
       "Ableton project (.als)" },
+    { "Scegli un sostituto per ", "Choose a replacement for " },
+    { "Cambia sostituto...", "Change the replacement..." },
+    { "Apre la finestra del plugin",
+      "Opens the plugin window" },
+    { "Questo plugin non c'\xc3\xa8 pi\xc3\xb9 nel progetto.",
+      "This plugin is no longer in the project." },
+    { "Ora prova con calma: questa finestra non blocca il programma. Premi PLAY, apri i plugin con il pulsante Apri e ascolta. Quando hai deciso, scegli qui sotto e premi Conferma. L'originale resta salvato finch\xc3\xa9 non scegli di sostituirlo per sempre.",
+      "Take your time: this window does not block the program. Press PLAY, open the plugins with the Open button and listen. When you have decided, choose below and press Confirm. The original stays saved until you choose to replace it for good." },
+    { "Torna al plugin originale: ",
+      "Go back to the original plugin: " },
+    { "Prima ferma la registrazione.", "Stop recording first." },
 };
 const int langEnCount = (int) (sizeof (langEn) / sizeof (langEn[0]));
