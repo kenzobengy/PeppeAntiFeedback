@@ -46,7 +46,6 @@ public:
         const int p = juce::roundToInt (std::abs (v) * 100.0);
         return p == 0 ? juce::String ("C") : (v < 0 ? "L " : "R ") + juce::String (p);
     }
-    void paint (juce::Graphics&) override;
 };
 
 // Bilanciamento di una mandata stereo: cursore piccolo col centro segnato (doppio clic = centro)
@@ -149,6 +148,9 @@ private:
     juce::OwnedArray<juce::TextButton> pageTabs;
     std::vector<int> tabPages;             // pagina di ogni linguetta (-1 = Tutte)
     std::vector<bool> tabClips;            // una traccia di quella pagina e in clip
-    juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" },
+    int chainRows() const;
+    void checkChainRows();
+    int shownChainRows = 0;
+    juce::TextButton bPages { "Pagine..." }, bViewTracks { "Tracce" }, bViewOut { "Per uscita" }, bViewMatrix { "Matrice" },
                      bAddOut { "+ Uscita" }, bAddFx { TR ("+ Effetto") }, bAddTrack { TR ("+ Traccia") };
 };

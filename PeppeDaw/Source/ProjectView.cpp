@@ -86,8 +86,8 @@ public:
             {
                 const float x = laneX + (float) ((b * barSec - view.scrollSec) * view.pxPerSec);
                 if (x > (float) getWidth()) break;
-                g.setColour (col::line (0.65f));
-                g.fillRect (x - 0.75f, (float) getHeight() - 13.0f, 1.5f, 13.0f);
+                g.setColour (col::line (0.35f));
+                g.fillRect (x - 0.5f, (float) getHeight() - 13.0f, 1.0f, 13.0f);
                 g.setColour (col::dim);
                 g.drawText (String (b + 1), (int) x + 3, getHeight() - 16, 60, 14, Justification::centredLeft);
             }
@@ -126,7 +126,10 @@ public:
         }
         const float px = laneX + view.xFor (view.engine.getPosition());
         g.setColour (col::line (1.0f));
-        g.fillRect (px - 1.0f, 0.0f, 2.0f, (float) getHeight());
+        g.fillRect (px - 0.75f, (float) getHeight() - 9.0f, 1.5f, 9.0f);
+        Path head;
+        head.addTriangle (px - 6.0f, (float) getHeight() - 11.0f, px + 6.0f, (float) getHeight() - 11.0f, px, (float) getHeight() - 2.0f);
+        g.fillPath (head);
     }
 
     int markerAt (int x) const
@@ -259,8 +262,6 @@ public:
         name.setWantsKeyboardFocus (false);
         name.setMouseClickGrabsKeyboardFocus (false);
         name.setMinimumHorizontalScale (0.7f);
-        name.setColour (Label::backgroundColourId, col::bg);
-        name.setColour (Label::outlineColourId, col::dim.withAlpha (0.35f));
         name.setTooltip (TR ("Doppio clic per cambiare il nome della traccia"));
         name.onTextChange = [this] {
             auto t = name.getText().trim();
@@ -278,9 +279,9 @@ public:
             addAndMakeVisible (b);
         };
         setupBtn (arm, col::red, [this] (bool b) { track().arm = b; });
-        setupBtn (mute, col::orange.darker (0.2f), [this] (bool b) { track().mute = b; });
-        setupBtn (mon, col::green.darker (0.2f), [this] (bool b) { track().monitor = b; });
-        solo.setColour (TextButton::buttonOnColourId, Colour (0xffe8d44d).darker (0.2f));
+        setupBtn (mute, col::orange, [this] (bool b) { track().mute = b; });
+        setupBtn (mon, col::green, [this] (bool b) { track().monitor = b; });
+        solo.setColour (TextButton::buttonOnColourId, Colour (0xffe0c74a));
         solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
         solo.onSolo = [this] (bool ex) { view.soloClick (index, ex); };
         addAndMakeVisible (solo);
@@ -308,6 +309,9 @@ public:
         midiCh.setTooltip (TR ("Canale MIDI: All legge tutto, oppure solo un canale (es. 10 per la batteria)"));
         midiCh.onChange = [this] { track().midiChannel = midiCh.getSelectedId() - 1; view.engine.updateTrackFlags(); view.markDirty(); view.modelChanged(); };
         addChildComponent (midiCh);
+        menuBtn.getProperties().set ("piatto", true);
+        input.getProperties().set ("piatto", true);
+        midiCh.getProperties().set ("piatto", true);
         menuBtn.setTooltip (TR ("Menu della traccia"));
         menuBtn.onClick = [this] { view.trackMenu (index, &menuBtn); };
         addAndMakeVisible (menuBtn);
@@ -431,9 +435,9 @@ public:
         menuBtn.setBounds (top.removeFromLeft (24).reduced (0, 4));
         top.removeFromLeft (4);
         solo.setBounds (top.removeFromRight (34));
-        top.removeFromRight (3);
+        top.removeFromRight (4);
         mute.setBounds (top.removeFromRight (34));
-        top.removeFromRight (3);
+        top.removeFromRight (4);
         arm.setBounds (top.removeFromRight (34));
         top.removeFromRight (6);
         if (! icon.isEmpty()) icon.setBounds (top.removeFromLeft (26).reduced (1, 0));
@@ -460,31 +464,32 @@ public:
     void paint (Graphics& g) override
     {
         const bool selected = view.selTrack == index;
-        g.setColour (selected ? col::lift (0.12f) : col::panel);
+        g.setColour (selected ? col::panel.overlaidWith (col::line (0.055f)) : col::panel);
         g.fillRect (0, 0, headerW, getHeight());
-        g.setColour (look::trackColour (track()).withAlpha (track().colour > 0 ? 1.0f : 0.7f));
-        g.fillRect (0, 0, track().colour > 0 ? 6 : 4, getHeight());
+        g.setColour (look::trackColour (track()));
+        g.fillRect (0, 0, 4, getHeight() - 1);
         if (track().fx)
         {
-            g.setColour (col::violet);
-            g.setFont (FontOptions (12.0f, Font::bold));
-            g.drawText (TR ("Effetto condiviso"), 12, 50, headerW - 90, 24, Justification::centredLeft);
+            g.setColour (col::dim);
+            g.setFont (FontOptions (13.0f));
+            g.drawText (TR ("Effetto condiviso"), 14, 49, headerW - 90, 24, Justification::centredLeft);
         }
-        g.setColour (Colours::black.withAlpha (col::isLight() ? 0.22f : 0.4f));
+        g.setColour (col::line (col::isLight() ? 0.14f : 0.07f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
-        g.setColour (col::bg);
-        g.fillRect (meterArea);
-        const float db = Decibels::gainToDecibels (level, -60.0f);
-        const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-        g.setColour (showsInput ? (db > -1.0f ? col::red : col::accent) : db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
-        g.fillRect (meterArea.withWidth ((int) (meterArea.getWidth() * frac)));
-        if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (meterArea, 1); }
-        if (showsInput && ! track().midi && ! track().fx)      // spia CLIP dell'ingresso: solo quando si guarda l'ingresso
         {
-            g.setColour (clipOn ? col::red : col::bg);
-            g.fillRect (clipArea);
-            if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (clipArea, 1); }
+            const auto bar = meterArea.toFloat().withSizeKeepingCentre ((float) meterArea.getWidth(), 5.0f);
+            g.setColour (col::line (0.13f));
+            g.fillRoundedRectangle (bar, 2.5f);
+            const float db = Decibels::gainToDecibels (level, -60.0f);
+            const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+            g.setColour (showsInput ? (db > -1.0f ? col::red : col::accent) : db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
+            if (frac > 0.02f) g.fillRoundedRectangle (bar.withWidth (jmax (5.0f, bar.getWidth() * frac)), 2.5f);
+        }
+        if (showsInput && clipOn && ! track().midi && ! track().fx)      // spia CLIP dell'ingresso: solo quando si guarda l'ingresso
+        {
+            g.setColour (col::red);
+            g.fillEllipse (clipArea.toFloat().withSizeKeepingCentre (9.0f, 9.0f));
         }
 
         auto lane = getLocalBounds().withTrimmedLeft (headerW);
@@ -511,9 +516,9 @@ public:
             const float x1 = lx + view.xFor (c.start), x2 = lx + view.xFor (c.end());
             if (x2 < lx || x1 > (float) getWidth()) continue;
             Rectangle<float> r (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f);
-            const Colour cc = look::trackColour (track());
-            g.setColour (cc.withAlpha (0.25f));
-            g.fillRoundedRectangle (r, 4.0f);
+            const Colour cc = look::trackColour (track()).withAlpha (track().mute ? 0.4f : 1.0f);
+            g.setColour (cc.withMultipliedAlpha (col::isLight() ? 0.20f : 0.17f));
+            g.fillRoundedRectangle (r, 6.0f);
             if (c.midi)
             {
                 auto& notes = view.notesFor (c.file);
@@ -524,7 +529,7 @@ public:
                     const float nx = lx + view.xFor (c.start - c.offset + n[0]);
                     const float nw = jmax (2.0f, (float) (n[1] / p.sampleRate * view.pxPerSec));
                     const float ny = r.getBottom() - 4.0f - (float) (n[2] - 24) / 84.0f * (r.getHeight() - 8.0f);
-                    g.fillRect (nx, jlimit (r.getY(), r.getBottom() - 2.0f, ny), nw, 2.0f);
+                    g.fillRect (nx, jlimit (r.getY(), r.getBottom() - 3.0f, ny), nw, 3.0f);
                 }
             }
             else if (auto* th = view.thumbFor (c.file))
@@ -544,8 +549,7 @@ public:
                 g.fillPath (fp);
             }
             const bool sel = view.selClips.count ({ index, i }) > 0;
-            g.setColour (sel ? col::orange : cc.withAlpha (0.7f));
-            g.drawRoundedRectangle (r, 4.0f, sel ? 2.5f : 1.0f);
+            if (sel || col::theme == 2 || r.getWidth() < 8.0f) { g.setColour (sel ? col::orange : cc); g.drawRoundedRectangle (r.reduced (sel ? 1.0f : 0.5f), 6.0f, sel ? 2.0f : 1.0f); }
             if (view.isStudio() && sel)
             {
                 // maniglie delle dissolvenze
@@ -602,8 +606,8 @@ public:
         g.setColour (col::orange.withAlpha (0.5f));
         for (auto& m : p.markers) g.fillRect (lx + view.xFor (m.pos), 0.0f, 1.0f, (float) getHeight());
         const float px = lx + view.xFor (view.engine.getPosition());
-        g.setColour (col::line (0.85f));
-        g.fillRect (px - 1.0f, 0.0f, 2.0f, (float) getHeight());
+        g.setColour (col::line (0.95f));
+        g.fillRect (px - 0.75f, 0.0f, 1.5f, (float) getHeight());
     }
 
     int clipAt (int x) const
@@ -914,7 +918,8 @@ public:
     }
 
     ComboBox input, midiCh;
-    TextButton arm { "R" }, mute { "M" }, menuBtn { "..." };
+    TextButton mute { "M" }, menuBtn { "..." };
+    ArmButton arm;
     SpeakerButton mon;
     SoloButton solo;
 
@@ -1187,9 +1192,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     status.setFont (FontOptions (14.0f));
     status.setJustificationType (Justification::centredRight);
     status.addMouseListener (this, false);         // tocco: sistema la frequenza diversa
-    timeLabel.setFont (FontOptions (Font::getDefaultMonospacedFontName(), 22.0f, Font::bold));
     timeLabel.setJustificationType (Justification::centred);
-    timeLabel.setColour (Label::backgroundColourId, col::bg);
 
     lBpm.setText ("BPM", dontSendNotification);
     lBpm.setFont (FontOptions (14.0f));
@@ -1205,12 +1208,12 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
         ed->onFocusLost = [this] { applyTempoFields(); };
     }
 
-    for (auto* b : { &bLoop, &bSoundcheck, &bSnap })
+    for (auto* b : { (TextButton*) &bLoop, &bSoundcheck, &bSnap })
     {
         b->setClickingTogglesState (true);
         b->setColour (TextButton::buttonOnColourId, col::accent);
     }
-    bLoop.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
+    bLoop.setColour (TextButton::buttonOnColourId, col::green);
     bSoundcheck.setColour (TextButton::buttonOnColourId, col::red);
     metroBtn.set (project.metroPlay, project.metroRec);
     metroBtn.onState = [this] { project.metroPlay = metroBtn.play; project.metroRec = metroBtn.rec; markDirty(); };
@@ -1220,7 +1223,15 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bLoopMenu.setTooltip (TR ("Scegli il tratto del loop: selezione o tra due marker"));
     bLoopMenu.onClick = [this] { loopMenu(); };
 
-    const char* viewNames[2] = { "TIMELINE", "MIXER" };
+    for (auto* b : { &bPlay, &bRec }) b->getProperties().set ("pieno", true);
+    bRec.ink = col::red;
+    bStart.setTooltip (TR ("Torna all'inizio"));
+    bPlay.setTooltip (TR ("Play (barra spaziatrice)"));
+    bStop.setTooltip (TR ("Stop"));
+    bRec.setTooltip (TR ("Registra le tracce con il pallino acceso (tasto R)"));
+    for (auto* b : { &bSplit, &bUndo, &bRedo, &bNoSolo, &bRemote, &bLoopMenu }) b->getProperties().set ("piatto", true);
+    for (auto* b : { &bViews[0], &bViews[1] }) b->getProperties().set ("segmento", true);
+    const char* viewNames[2] = { "Timeline", "Mixer" };
     for (int i = 0; i < 2; ++i)
     {
         bViews[i].setButtonText (viewNames[i]);
@@ -1278,10 +1289,12 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bStress.onClick = [this] { showStress(); };
     addChildComponent (bStress);
     if (project.mode == Mode::Bridge) addAndMakeVisible (bSoundcheck);
+   #if ! PALCO_STUDIO_FREE
     if (project.homeMode != Mode::Studio) addAndMakeVisible (bStudio);
+   #endif
     addChildComponent (banner);
 
-    bPlay.setColour (TextButton::buttonOnColourId, col::green.darker (0.2f));
+    bPlay.setColour (TextButton::buttonOnColourId, col::green);
     bRec.setColour (TextButton::buttonOnColourId, col::red);
 
     bSave.onClick = [this] { saveCommand ([this] (File f) { if (f != File() && onOpenFile) onOpenFile (f); }); };
@@ -2243,8 +2256,8 @@ void ProjectView::drawGrid (Graphics& g, float laneX, float width, float y1, flo
     auto line = [&] (double pos, float w, float alpha)
     {
         const float x = laneX + (float) ((pos - from) * px);
-        g.setColour (col::line (alpha));
-        g.fillRect (x - w * 0.5f, y1, w, y2 - y1);
+        g.setColour (col::line (alpha * (col::theme == 0 ? 0.42f : 0.6f)));
+        g.fillRect (x - w * 0.25f, y1, w * 0.5f + 0.25f, y2 - y1);
     };
     const int64 first = (int64) std::floor (from / bar);
     for (int64 b = first - first % every; ; b += every)
@@ -3632,7 +3645,8 @@ void ProjectView::timerCallback()
         const double cpu = engine.getCpuLoad() * 100.0;
         const int x = engine.getXRuns();
         cpuBtn.setButtonText ("CPU " + String ((int) std::round (cpu)) + "%" + (x >= 0 ? TR ("   picchi ") + String (x) : String()));
-        cpuBtn.setColour (TextButton::buttonColourId, cpu > 80.0 ? col::red.withAlpha (0.6f) : cpu > 60.0 ? col::orange.withAlpha (0.5f) : col::green.withAlpha (0.25f));
+        cpuBtn.load = (float) cpu / 100.0f;
+        cpuBtn.repaint();
         if (x > lastXruns) { Diag::log ("Picchi audio: " + String (x) + "  (CPU " + String (cpu, 1) + "%)"); lastXruns = x; }
         if (cpu > 90.0) Diag::debug ("CPU alta: " + String (cpu, 1) + "%");
     }
@@ -3646,6 +3660,12 @@ void ProjectView::paint (Graphics& g)
     g.fillAll (col::bg);
     g.setColour (col::panel);
     g.fillRect (getLocalBounds().removeFromTop (topH));
+    g.setColour (col::line (0.08f));
+    g.fillRect (0, topH - 1, getWidth(), 1);
+    g.fillRect (0, bViews[0].getY() - 5, getWidth(), 1);
+    // fondo unico per la scelta Timeline / Mixer
+    g.setColour (col::theme == 0 ? col::bg : col::line (0.08f));
+    g.fillRoundedRectangle (bViews[0].getBounds().getUnion (bViews[1].getBounds()).expanded (3).toFloat(), 10.0f);
 }
 
 void ProjectView::layoutContent (Rectangle<int> area)
@@ -3683,41 +3703,59 @@ void ProjectView::resized()
     auto r = getLocalBounds();
     const bool compact = getHeight() < 860;          // schermi piccoli (tablet): righe piu basse
     const int h1 = compact ? 40 : 46, h2 = compact ? 36 : 42, gap = 4;
-    const bool narrow = getWidth() < 1230;           // finestra stretta: nome e avvisi in una riga sottile, cosi PLAY, STOP e REC restano interi
-    const int thin = narrow ? 18 : 0;
-    topH = h1 + h2 + gap + 12 + thin;
-    auto top = r.removeFromTop (topH).reduced (10, 6);
+    const bool narrow = getWidth() < 1380;           // finestra stretta: nome e avvisi in una riga sottile, cosi il trasporto resta intero
+    const int thin = narrow ? 20 : 0;
+    topH = h1 + h2 + gap + 20 + thin;
+    auto top = r.removeFromTop (topH).reduced (10, 7);
     auto info = top.removeFromTop (thin);
 
     // mette i pulsanti di una riga; se non c'e spazio li stringe tutti in proporzione
     struct Item { Component* c; int w; int dy; };
-    auto place = [] (Rectangle<int>& row, std::initializer_list<Item> items, int reserve = 0)
+    auto widthOf = [] (std::initializer_list<Item> items) { int t = 0; for (auto& it : items) if (it.c->isVisible()) t += it.w; return t; };
+    auto place = [widthOf] (Rectangle<int>& row, std::initializer_list<Item> items)
     {
-        int total = 0;
-        for (auto& it : items) if (it.c->isVisible()) total += it.w;
-        const float k = total > 0 ? jmin (1.0f, (float) (row.getWidth() - reserve) / (float) total) : 1.0f;
+        const int total = widthOf (items);
+        const float k = total > 0 ? jmin (1.0f, (float) row.getWidth() / (float) total) : 1.0f;
         for (auto& it : items)
             if (it.c->isVisible()) it.c->setBounds (row.removeFromLeft (roundToInt (it.w * k)).reduced (2, it.dy));
     };
 
     auto row1 = top.removeFromTop (h1);
-    cpuBtn.setBounds (row1.removeFromRight (narrow ? 88 : getWidth() < 1250 ? 104 : 150).reduced (2, 3));
-    place (row1, { { &bSave, 72, 0 }, { &bStart, 46, 0 }, { &bPlay, 72, 0 }, { &bStop, 72, 0 }, { &bRec, 66, 0 }, { &bLoop, 66, 0 }, { &bLoopMenu, 30, 0 },
-                   { &timeLabel, 176, 0 }, { &lBpm, 38, 0 }, { &bpmEd, 58, 4 }, { &sigEd, 54, 4 }, { &metroBtn, 66, 0 } }, narrow ? 0 : 330);
-    row1.removeFromLeft (8);
-    if (narrow) row1 = info;
-    // nome del progetto e, accanto, gli avvisi della scheda audio
-    nameLabel.setBounds (row1.removeFromLeft (jmin (340, row1.getWidth() * 2 / 5)));
-    status.setBounds (row1);
+    const std::initializer_list<Item> transport { { &bStart, 48, 0 }, { &bStop, 48, 0 }, { &bPlay, 62, 0 }, { &bRec, 48, 0 }, { &bLoop, 48, 0 }, { &bLoopMenu, 28, 0 },
+        { &timeLabel, 186, 0 }, { &lBpm, 36, 0 }, { &bpmEd, 58, 3 }, { &sigEd, 54, 3 }, { &metroBtn, 60, 0 } };
+    if (narrow)
+    {
+        nameLabel.setBounds (info.removeFromLeft (info.getWidth() / 2));
+        status.setBounds (info);
+        cpuBtn.setBounds (row1.removeFromRight (jmin (150, jmax (90, row1.getWidth() - 780))).reduced (2, 2));
+        bSave.setBounds (row1.removeFromLeft (72).reduced (2, 0));
+        row1.removeFromLeft (8);
+        place (row1, transport);
+    }
+    else
+    {
+        // trasporto al centro, nome a sinistra, avvisi a destra
+        auto mid = row1.withSizeKeepingCentre (widthOf (transport), row1.getHeight());
+        auto left = row1.withRight (mid.getX() - 10), right = row1.withLeft (mid.getRight() + 10);
+        place (mid, transport);
+        bSave.setBounds (left.removeFromLeft (72).reduced (2, 0));
+        left.removeFromLeft (10);
+        nameLabel.setBounds (left);
+        cpuBtn.setBounds (right.removeFromRight (150).reduced (2, 2));
+        status.setBounds (right);
+    }
 
-    top.removeFromTop (gap);
+    top.removeFromTop (gap + 4);
     auto row2 = top.removeFromTop (h2);
-    bZoomIn.setBounds (row2.removeFromRight (46).reduced (2, 0));
-    bZoomOut.setBounds (row2.removeFromRight (46).reduced (2, 0));
-    bZoomAll.setBounds (row2.removeFromRight (46).reduced (2, 0));
-    bMarker.setBounds (row2.removeFromRight (46).reduced (2, 0));
+    bZoomIn.setBounds (row2.removeFromRight (44).reduced (2, 0));
+    bZoomOut.setBounds (row2.removeFromRight (44).reduced (2, 0));
+    bZoomAll.setBounds (row2.removeFromRight (44).reduced (2, 0));
+    bMarker.setBounds (row2.removeFromRight (44).reduced (2, 0));
+    row2.removeFromRight (6);
+    row2.removeFromLeft (4);
     // tablet in verticale: nomi piu corti, cosi si leggono interi
-    const int full2 = (project.mode == Mode::Studio ? 1042 : bStress.isVisible() ? 890 : 754) + 6;
+    const bool studio = project.mode == Mode::Studio;
+    const int full2 = studio ? 1000 : bStress.isVisible() ? 880 : 744;
     const bool tight = row2.getWidth() < full2;
     auto shorter = [tight] (TextButton& b, const String& brief) {
         auto& p = b.getProperties();
@@ -3725,21 +3763,19 @@ void ProjectView::resized()
         else if (p.contains ("intero")) { b.setButtonText (p["intero"].toString()); p.remove ("intero"); }
     };
     shorter (bNoSolo, TR ("Togli Solo"));
-    if (bStudio.isVisible()) shorter (bStudio, project.mode == Mode::Studio ? "Torna" : "Provino");
+    if (bStudio.isVisible()) shorter (bStudio, studio ? "Torna" : "Provino");
     shorter (bSnap, TR ("Griglia"));
     shorter (bStress, "Prova...");
-    if (project.mode == Mode::Studio && tight)
-        place (row2, { { &bViews[0], 92, 0 }, { &bViews[1], 70, 0 }, { &bSplit, 68, 0 }, { &bUndo, 74, 0 }, { &bRedo, 66, 0 }, { &bSnap, 76, 0 },
-                       { &bNoSolo, 96, 0 }, { &bStudio, 68, 0 }, { &bRemote, 116, 0 } }, 6);
-    else if (tight)
-        place (row2, { { &bViews[0], 92, 0 }, { &bViews[1], 70, 0 }, { &bSoundcheck, 124, 0 }, { &bNoSolo, 96, 0 }, { &bStudio, 80, 0 },
-                       { &bRemote, 116, 0 }, { &bStress, 82, 0 } }, 6);
-    else if (project.mode == Mode::Studio)
-        place (row2, { { &bViews[0], 104, 0 }, { &bViews[1], 84, 0 }, { &bSplit, 78, 0 }, { &bUndo, 84, 0 }, { &bRedo, 78, 0 }, { &bSnap, 128, 0 },
-                       { &bNoSolo, 152, 0 }, { &bStudio, 210, 0 }, { &bRemote, 124, 0 } }, 6);
-    else
-        place (row2, { { &bViews[0], 104, 0 }, { &bViews[1], 84, 0 }, { &bSoundcheck, 130, 0 }, { &bNoSolo, 152, 0 }, { &bStudio, 160, 0 },
-                       { &bRemote, 124, 0 }, { &bStress, 136, 0 } }, 6);
+    // a destra le azioni che portano altrove
+    if (bStudio.isVisible()) bStudio.setBounds (row2.removeFromRight (tight ? 80 : studio ? 200 : 140).reduced (2, 0));
+    if (bRemote.isVisible()) bRemote.setBounds (row2.removeFromRight (tight ? 108 : 118).reduced (2, 0));
+    auto seg = row2.removeFromLeft (tight ? 164 : 196);
+    bViews[0].setBounds (seg.removeFromLeft (seg.getWidth() * 55 / 100).reduced (1, 2));
+    bViews[1].setBounds (seg.reduced (1, 2));
+    row2.removeFromLeft (12);
+    if (studio) place (row2, { { &bSplit, tight ? 68 : 78, 0 }, { &bUndo, tight ? 76 : 84, 0 }, { &bRedo, tight ? 68 : 78, 0 }, { &bSnap, tight ? 78 : 128, 0 }, { &bNoSolo, tight ? 96 : 146, 0 } });
+    else        place (row2, { { &bSoundcheck, tight ? 120 : 130, 0 }, { &bNoSolo, tight ? 96 : 146, 0 }, { &bStress, tight ? 82 : 136, 0 } });
+    repaint (0, 0, getWidth(), topH);
 
     if (banner.isVisible()) banner.setBounds (r.removeFromTop (32));
     layoutContent (r);

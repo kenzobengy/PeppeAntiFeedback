@@ -47,9 +47,11 @@ juce_add_gui_app(${APP}
     MICROPHONE_PERMISSION_TEXT "${APP_TITLE} usa la scheda audio per registrare.")
 
 if(STUDIO_FREE)
-    juce_add_binary_data(PalcoRemote SOURCES Resources/ableton12.xml Resources/ableton10.xml)
+    juce_add_binary_data(PalcoRemote SOURCES Resources/ableton12.xml Resources/ableton10.xml
+        Resources/fonts/Inter-Medium.ttf Resources/fonts/Inter-SemiBold.ttf)
 else()
-    juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html Resources/ableton12.xml Resources/ableton10.xml)
+    juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html Resources/ableton12.xml Resources/ableton10.xml
+        Resources/fonts/Inter-Medium.ttf Resources/fonts/Inter-SemiBold.ttf)
 endif()
 
 file(GLOB LAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/lame/*.c")
@@ -57,7 +59,7 @@ file(GLOB LAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/lame/*.c")
 target_sources(${APP} PRIVATE
     Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp Source/TrackLook.cpp
-    Source/Exporter.cpp Source/AlsWriter.cpp Source/MidiWatch.cpp Source/Templates.cpp Source/EqEditor.cpp
+    Source/Exporter.cpp Source/AlsWriter.cpp Source/MidiWatch.cpp Source/Templates.cpp Source/EqEditor.cpp Source/EqPresets.cpp Source/Style.cpp
     Source/ProjectFiles.cpp Source/ProjectPack.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
     Source/SystemProbe.cpp Source/MidiEditor.cpp Source/Cleaner.cpp Source/CleanPanel.cpp Source/Lang.cpp
     ${LAME_SOURCES})

@@ -634,10 +634,17 @@ public:
         Project p;
         const bool ok = Project::load (f, p);
        #if PALCO_STUDIO_FREE
-        if (ok && (p.mode != Mode::Studio || p.homeMode != Mode::Studio))
+        // progetti nati dal vivo o in sala prove: si aprono come Studio e le impostazioni di partenza restano nel file
+        if (ok && p.mode != Mode::Studio)
         {
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, APP_NAME, TR ("Questo progetto \xc3\xa8 stato creato con un'altra modalit\xc3\xa0: qui si aprono solo i progetti Studio."));
-            return;
+            if (p.mode == Mode::Bridge)
+            {
+                Array<var> snap;
+                for (auto& t : p.tracks) snap.add (Project::trackSettingsToVar (t));
+                p.liveSnapshot = JSON::toString (var (snap), true);
+                for (auto& t : p.tracks) t.monitor = false;
+            }
+            p.mode = Mode::Studio;
         }
        #endif
         if (ok) openProject (p);

@@ -16,8 +16,8 @@ namespace col
         struct Set { juce::uint32 v[10]; };
         static const Set sets[3] = {
             //  sfondo      pannello    corsia      testo       grigio      blu         arancio     rosso       viola       verde
-            { { 0xff15181d, 0xff1f242b, 0xff191d23, 0xffe8eaed, 0xff9aa3ad, 0xff2fa8e0, 0xffff9f1c, 0xffff4d4d, 0xffb07cff, 0xff3ccf6e } },
-            { { 0xffd9dee4, 0xfff1f3f6, 0xffe4e8ed, 0xff1b2128, 0xff55606c, 0xff0a74ad, 0xffbf6200, 0xffcf2525, 0xff7437cc, 0xff177f3b } },
+            { { 0xff15171a, 0xff1d2024, 0xff17191c, 0xffe7e9eb, 0xff959da6, 0xff5fa8dc, 0xffdba14b, 0xffe2574c, 0xffa08be0, 0xff5fbf83 } },
+            { { 0xffe3e6e9, 0xfff8f9fa, 0xffeceef1, 0xff1d2226, 0xff5b646d, 0xff2676b0, 0xffb0660a, 0xffcb3a2f, 0xff7450c6, 0xff26824f } },
             { { 0xffffffff, 0xffe9ecef, 0xffffffff, 0xff000000, 0xff2f363d, 0xff00568a, 0xff9c4a00, 0xffb80000, 0xff5a1fb0, 0xff005f24 } }
         };
         const auto& s = sets[theme].v;
@@ -29,9 +29,66 @@ namespace col
     {
         return theme == 0 ? panel.brighter (amount) : panel.darker (amount * (theme == 2 ? 1.6f : 1.1f));
     }
+    inline juce::Colour button() { return theme == 0 ? juce::Colour (0xff282c32) : theme == 1 ? juce::Colour (0xffe6e9ec) : lift (0.08f); }
     // linee e segni: bianchi sullo scuro, neri sul chiaro
     inline juce::Colour line (float alpha) { return isLight() ? juce::Colours::black.withAlpha (juce::jmin (1.0f, alpha * (theme == 2 ? 1.7f : 1.25f))) : juce::Colours::white.withAlpha (alpha); }
 }
+
+// disegni comuni della grafica
+namespace ui
+{
+    inline float radius (float h) { return juce::jmin (8.0f, h * 0.25f); }
+    // pulsante acceso: velo del suo colore (nel tema da sole il colore resta pieno, si legge meglio)
+    inline juce::Colour tint (juce::Colour c) { return col::theme == 2 ? c : col::panel.overlaidWith (c.withAlpha (col::isLight() ? 0.20f : 0.24f)); }
+    inline juce::Colour tintInk (juce::Colour c) { return col::theme == 2 ? juce::Colours::white : col::isLight() ? c.darker (0.45f) : c.interpolatedWith (juce::Colours::white, 0.35f); }
+    juce::Path icon (const char* svg, bool stroke, float weight = 1.9f);            // su una griglia 24 x 24
+    void drawIcon (juce::Graphics&, const char* svg, bool stroke, juce::Rectangle<float> area, float size, juce::Colour);
+}
+
+// pulsante con un disegno al posto della scritta (play, stop, rec...)
+class SymbolButton : public juce::TextButton
+{
+public:
+    SymbolButton (const char* path, bool strokePath) : svg (path), stroke (strokePath) {}
+    juce::Colour ink { 0 };                     // colore del disegno da spento (trasparente = quello del testo)
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+private:
+    const char* svg;
+    bool stroke;
+};
+
+// R della traccia: pallino
+class ArmButton : public juce::TextButton
+{
+public:
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
+// interruttore piccolo
+class SwitchButton : public juce::TextButton
+{
+public:
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
+// "scritta forte   scritta leggera" sulla stessa riga, oppure su due righe se c'e spazio
+class TwoPartLabel : public juce::Label
+{
+public:
+    explicit TwoPartLabel (float bigFont, bool twoRows) : big (bigFont), stacked (twoRows) {}
+    void paint (juce::Graphics&) override;
+private:
+    float big;
+    bool stacked;
+};
+
+// CPU: testo e barretta
+class CpuButton : public juce::TextButton
+{
+public:
+    float load = 0.0f;
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
 
 // finestra dentro lo schermo, con la barra del titolo sempre raggiungibile
 inline void keepOnScreen (juce::Component& w)
@@ -52,19 +109,21 @@ public:
         using namespace juce;
         setColourScheme (col::isLight() ? getLightColourScheme() : getDarkColourScheme());
         setColour (ResizableWindow::backgroundColourId, col::bg);
-        setColour (TextButton::buttonColourId, col::lift (0.08f));
+        setColour (TextButton::buttonColourId, col::button());
         setColour (TextButton::buttonOnColourId, col::accent);
         setColour (TextButton::textColourOffId, col::text);
         setColour (TextButton::textColourOnId, Colours::white);
         setColour (Label::textColourId, col::text);
         setColour (Slider::thumbColourId, col::accent);
-        setColour (Slider::trackColourId, col::accent.withAlpha (0.6f));
+        setColour (Slider::trackColourId, col::dim.withAlpha (0.85f));
+        setColour (Slider::rotarySliderFillColourId, col::accent);
+        setColour (Slider::rotarySliderOutlineColourId, col::line (0.13f));
         setColour (Slider::backgroundColourId, col::lift (0.15f));
         setColour (Slider::textBoxTextColourId, col::text);
         setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
         setColour (ToggleButton::textColourId, col::text);
         setColour (ListBox::backgroundColourId, col::panel);
-        setColour (ComboBox::backgroundColourId, col::lift (0.08f));
+        setColour (ComboBox::backgroundColourId, col::button());
         setColour (ComboBox::textColourId, col::text);
         setColour (ComboBox::outlineColourId, Colours::transparentBlack);
         setColour (PopupMenu::backgroundColourId, col::panel);
@@ -75,7 +134,7 @@ public:
         setColour (ComboBox::arrowColourId, col::text);
         setColour (ToggleButton::tickColourId, col::text);
         setColour (ToggleButton::tickDisabledColourId, col::dim);
-        setColour (AlertWindow::outlineColourId, col::dim);
+        setColour (AlertWindow::outlineColourId, col::line (0.25f));
         setColour (TooltipWindow::backgroundColourId, col::panel);
         setColour (TooltipWindow::textColourId, col::text);
         setColour (TextEditor::highlightColourId, col::accent.withAlpha (0.4f));
@@ -117,17 +176,7 @@ public:
         g.setColour (a.findColour (AlertWindow::textColourId));
         text.draw (g, Rectangle<int> (left, 30, b.getWidth() - 2, b.getHeight() - getAlertWindowButtonHeight() - 20).toFloat());
     }
-    // nei temi chiari il testo del pulsante segue lo sfondo vero, cosi si legge sempre
-    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
-    {
-        using namespace juce;
-        if (! col::isLight()) { LookAndFeel_V4::drawButtonText (g, b, over, down); return; }
-        const auto back = col::panel.overlaidWith (b.findColour (b.getToggleState() ? TextButton::buttonOnColourId : TextButton::buttonColourId));
-        g.setFont (getTextButtonFont (b, b.getHeight()));
-        g.setColour ((back.getPerceivedBrightness() < 0.55f ? Colours::white : col::text).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
-        const int y = jmin (4, b.proportionOfHeight (0.3f)), h = b.getHeight() - y * 2, w = b.getWidth() - 8;
-        if (w > 0) g.drawFittedText (b.getButtonText(), 4, y, w, h, Justification::centred, 2);
-    }
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
     // menu: con lo schermo tattile le voci sono alte
     void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
     {
@@ -144,5 +193,19 @@ public:
         g.fillRect (0, h - 1, w, 1);
     }
     juce::Font getTextButtonFont (juce::TextButton&, int h) override
-    { return juce::Font (juce::FontOptions (juce::jmin (17.0f, (float) h * 0.45f), juce::Font::bold)); }
+    { return juce::Font (juce::FontOptions (juce::jlimit (9.5f, 15.5f, (float) h * 0.45f), juce::Font::bold)); }
+
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
+    juce::Font getComboBoxFont (juce::ComboBox& b) override { return juce::Font (juce::FontOptions (juce::jmin (15.0f, (float) b.getHeight() * 0.56f))); }
+    void positionComboBoxText (juce::ComboBox& b, juce::Label& l) override { l.setBounds (4, 1, b.getWidth() - 22, b.getHeight() - 2); l.setFont (getComboBoxFont (b)); }
+    int getSliderThumbRadius (juce::Slider&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos, juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
+    void drawTickBox (juce::Graphics&, juce::Component&, float x, float y, float w, float h, bool ticked, bool enabled, bool over, bool down) override;
+    void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+private:
+    juce::Typeface::Ptr plain, bold;
 };

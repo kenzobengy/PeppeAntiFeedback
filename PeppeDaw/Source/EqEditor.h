@@ -3,6 +3,7 @@
 #include "Style.h"
 #include "Eq.h"
 #include "Lang.h"
+#include "EqPresets.h"
 
 // Finestra dell'EQ interno: semplice (Bassi, Medi, Alti) o avanzato (grafico, fino a 5 punti)
 class EqEditor : public juce::Component
@@ -36,7 +37,12 @@ private:
     juce::Point<float> handleFor (int band, int side) const;
 
     juce::ToggleButton enabled { TR ("EQ acceso") };
-    juce::TextButton bSwitch;
+    juce::TextButton bSwitch, bPreset { "Preset" };
+    void presetMenu();
+    void usePreset (const eqpresets::Bands&);
+    void nameMine (const juce::File& old);                      // salva la curva, o rinomina un preset gia salvato
+    eqpresets::Bands beforePreset, lastPreset;
+    bool hasPreset = false;
     void switchStyle();
     // punti messi da parte passando al semplice: tornando indietro senza toccare i pomelli si ritrovano
     std::array<EqBand, 5> savedBands;

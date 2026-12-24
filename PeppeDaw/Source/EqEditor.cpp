@@ -14,6 +14,9 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
     addAndMakeVisible (enabled);
     bSwitch.onClick = [this] { switchStyle(); };
     addAndMakeVisible (bSwitch);
+    bPreset.setTooltip (TR ("Curve gi\xc3\xa0 pronte da cui partire, e le tue"));
+    bPreset.onClick = [this] { presetMenu(); };
+    addAndMakeVisible (bPreset);
 
     lPos.setText (TR ("Posizione"), dontSendNotification);
     addAndMakeVisible (lPos);
@@ -105,6 +108,81 @@ EqEditor::EqEditor (EqSettings& s, double rate, std::function<void()> onChange) 
     setSize (760, 560);
 }
 
+void EqEditor::usePreset (const eqpresets::Bands& b)
+{
+    // "Torna a prima" rimette la curva che c'era prima di cominciare a provare i preset
+    if (! hasPreset || ! eqpresets::same (eq.bands, lastPreset)) beforePreset = eq.bands;
+    eq.bands = lastPreset = b;
+    hasPreset = true;
+    eq.enabled = true;
+    selBand = -1;
+    changed();
+}
+
+void EqEditor::presetMenu()
+{
+    PopupMenu m;
+    auto& all = eqpresets::factory();
+    PopupMenu sub;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        sub.addItem (100 + (int) i, TR (all[i].name));
+        if (i + 1 == all.size() || String (all[i + 1].group) != all[i].group) { m.addSubMenu (TR (all[i].group), sub); sub.clear(); }
+    }
+    const auto mine = eqpresets::mine();
+    PopupMenu use, ren, del;
+    for (int i = 0; i < mine.size(); ++i)
+    {
+        const auto n = mine[i].getFileNameWithoutExtension();
+        use.addItem (1000 + i, n); ren.addItem (3000 + i, n); del.addItem (5000 + i, n);
+    }
+    m.addSubMenu (TR ("I miei"), use, ! mine.isEmpty());
+    m.addSeparator();
+    m.addItem (1, TR ("Salva questa curva come preset..."));
+    m.addSubMenu (TR ("Rinomina un mio preset"), ren, ! mine.isEmpty());
+    m.addSubMenu (TR ("Elimina un mio preset"), del, ! mine.isEmpty());
+    m.addSeparator();
+    m.addItem (2, TR ("Torna a prima"), hasPreset);
+    Component::SafePointer<EqEditor> sp (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&bPreset), [sp, mine] (int r) {
+        if (sp == nullptr || r == 0) return;
+        auto& all = eqpresets::factory();
+        if (r == 1) sp->nameMine ({});
+        else if (r == 2) { sp->eq.bands = sp->beforePreset; sp->hasPreset = false; sp->selBand = -1; sp->changed(); }
+        else if (r >= 5000) mine[r - 5000].moveToTrash();
+        else if (r >= 3000) sp->nameMine (mine[r - 3000]);
+        else if (r >= 1000)
+        {
+            eqpresets::Bands b;
+            if (eqpresets::load (mine[r - 1000], b)) sp->usePreset (b);
+        }
+        else if (r >= 100 && r - 100 < (int) all.size()) sp->usePreset (eqpresets::bandsOf (all[(size_t) (r - 100)].points));
+    });
+}
+
+void EqEditor::nameMine (const File& old)
+{
+    const bool rename = old != File();
+    auto* aw = new AlertWindow (rename ? TR ("Rinomina un mio preset") : TR ("Salva come preset"), TR ("Nome del preset (es. Voce Peppe):"), MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("n", rename ? old.getFileNameWithoutExtension() : String());
+    aw->addButton (rename ? "OK" : TR ("Salva"), 1, KeyPress (KeyPress::returnKey));
+    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
+    Component::SafePointer<EqEditor> sp (this);
+    const auto bands = eq.bands;
+    aw->enterModalState (true, ModalCallbackFunction::create ([sp, aw, old, rename, bands] (int res) {
+        const auto n = File::createLegalFileName (aw->getTextEditorContents ("n").trim());
+        if (res != 1 || n.isEmpty()) return;
+        const auto f = eqpresets::folder().getChildFile (n + ".eqpreset");
+        auto go = [f, old, rename, bands] {
+            const bool ok = rename ? old == f || old.moveFileTo (f) : eqpresets::save (f, bands);
+            if (! ok) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Preset", TR ("Impossibile scrivere il file: ") + f.getFullPathName());
+        };
+        if (! f.existsAsFile() || old == f) { go(); return; }
+        AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Preset", TR ("Esiste gi\xc3\xa0 un preset con questo nome. Lo sostituisco?"), TR ("S\xc3\xac"), "No", sp.getComponent(),
+                                      ModalCallbackFunction::create ([go] (int ok) { if (ok) go(); }));
+    }), true);
+}
+
 void EqEditor::switchStyle()
 {
     const std::array<float, 4> knobs { eq.lowDb, eq.midDb, eq.highDb, eq.midFreq };
@@ -177,6 +255,7 @@ void EqEditor::syncFields()
             c->setVisible (graphic);
     for (auto* l : { &hOn, &hType, &hFreq, &hGain, &hQ, &hSlope }) l->setVisible (graphic);
     help.setVisible (graphic);
+    bPreset.setVisible (graphic);
     for (auto* c : { (Component*) &low, (Component*) &mid, (Component*) &high, (Component*) &lowEd, (Component*) &midEd, (Component*) &highEd,
                      (Component*) &lLow, (Component*) &lMid, (Component*) &lHigh, (Component*) &lMidFreq, (Component*) &midFreqEd, (Component*) &midFreqSl })
         c->setVisible (! graphic);
@@ -359,7 +438,8 @@ void EqEditor::resized()
     auto r = getLocalBounds().reduced (12);
     auto top = r.removeFromTop (34);
     enabled.setBounds (top.removeFromLeft (120));
-    bSwitch.setBounds (top.removeFromLeft (190).reduced (2));
+    bSwitch.setBounds (top.removeFromLeft (170).reduced (2));
+    if (eq.style == 0) bPreset.setBounds (top.removeFromLeft (110).reduced (2));
     top.removeFromLeft (16);
     lPos.setBounds (top.removeFromLeft (70));
     position.setBounds (top.removeFromLeft (190).reduced (0, 3));

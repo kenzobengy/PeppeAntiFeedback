@@ -44,7 +44,7 @@ private:
 class Mp3Writer
 {
 public:
-    Mp3Writer (const File& f, int rate, int channels, int kbps) : chans (channels)
+    Mp3Writer (const File& f, int rate, int channels, int kbps, int vbr) : chans (channels)
     {
         f.deleteFile();
         stream = f.createOutputStream();
@@ -54,9 +54,10 @@ public:
         lame_set_out_samplerate (enc, rate);
         lame_set_num_channels (enc, channels);
         lame_set_mode (enc, channels == 1 ? MONO : JOINT_STEREO);
-        lame_set_brate (enc, kbps);
+        if (vbr >= 0) { lame_set_VBR (enc, vbr_mtrh); lame_set_VBR_quality (enc, (float) vbr); }
+        else lame_set_brate (enc, kbps);
         lame_set_quality (enc, 2);
-        lame_set_bWriteVbrTag (enc, 0);
+        lame_set_bWriteVbrTag (enc, 1);              // la durata giusta anche con i bit variabili
         lame_set_write_id3tag_automatic (enc, 0);
         if (lame_init_params (enc) < 0) { lame_close (enc); enc = nullptr; }
     }
@@ -66,6 +67,12 @@ public:
         out.resize (16384);
         const int n = lame_encode_flush (enc, out.data(), (int) out.size());
         if (stream != nullptr && n > 0) stream->write (out.data(), (size_t) n);
+        if (stream != nullptr)
+        {
+            stream->flush();
+            const auto tag = lame_get_lametag_frame (enc, out.data(), out.size());
+            if (tag > 0 && tag <= out.size() && stream->setPosition (0)) stream->write (out.data(), tag);
+        }
         lame_close (enc);
     }
     bool isOk() const { return enc != nullptr && stream != nullptr; }
@@ -144,7 +151,9 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
     if (threadShouldExit()) result = TR ("Esportazione annullata.");
     else if (ok) result = TR ("Esportazione completata in:\n") + (opt.stems || opt.name.isEmpty() ? opt.folder : opt.folder.getChildFile (opt.name + (opt.mp3 ? ".mp3" : ".wav"))).getFullPathName() + (opt.zip ? TR ("\n(e file ZIP accanto)") : "");
     else if (result.isEmpty()) result = TR ("Errore durante l'esportazione.");
-    if (ok && opt.mix && engine.lastExportPeak() > 1.01 && ! threadShouldExit())
+    if (ok && opt.mix && opt.normalize && ! threadShouldExit())
+        result << TR ("\n\nNormalizzato: volume del mix ") << (normalizedBy >= 0 ? "+" : "") << String (normalizedBy, 1).replaceCharacter ('.', lang::decimal()) << " dB.";
+    if (ok && opt.mix && ! opt.normalize && engine.lastExportPeak() > 1.01 && ! threadShouldExit())
         result << TR ("\n\nAttenzione: nei punti pi\xc3\xb9 forti il mix supera lo zero e distorce. Abbassa il Master di circa ")
                << String ((int) std::ceil (Decibels::gainToDecibels (engine.lastExportPeak()) + 0.5)) << TR (" dB ed esporta di nuovo.");
 }
@@ -265,9 +274,18 @@ bool ExportWorker::exportMix (double outRate)
                                             : File::createLegalFileName (project.name) + " - Mix" + (opt.mixMono ? " mono" : " stereo");
     std::unique_ptr<AudioFormatWriter> wav;
     std::unique_ptr<Mp3Writer> mp3;
+    // con Normalizza il mix si calcola una volta sola in un file di passaggio, poi si scrive col volume giusto
+    std::unique_ptr<TemporaryFile> tempFile;
+    std::unique_ptr<FileOutputStream> temp;
+    if (opt.normalize)
+    {
+        tempFile = std::make_unique<TemporaryFile> (opt.folder.getChildFile (base + ".tmp"));
+        temp = tempFile->getFile().createOutputStream();
+        if (temp == nullptr) { result = TR ("Impossibile creare il file del mix."); return false; }
+    }
     if (opt.mp3)
     {
-        mp3 = std::make_unique<Mp3Writer> (opt.folder.getChildFile (base + ".mp3"), (int) outRate, chans, opt.mp3Kbps);
+        mp3 = std::make_unique<Mp3Writer> (opt.folder.getChildFile (base + ".mp3"), (int) outRate, chans, opt.mp3Kbps, opt.mp3Vbr);
         if (! mp3->isOk()) { result = TR ("Impossibile creare il file MP3."); return false; }
     }
     else
@@ -276,13 +294,23 @@ bool ExportWorker::exportMix (double outRate)
         if (wav == nullptr) { result = TR ("Impossibile creare il file del mix."); return false; }
     }
 
+    auto writeOut = [&] (const float* const* data, int n)
+    {
+        if (mp3) { mp3->write (data, n); return true; }
+        AudioBuffer<float> view (const_cast<float* const*> (data), chans, n);
+        return wav->writeFromAudioSampleBuffer (view, 0, n);
+    };
     engine.beginExport();
+    float peak = 0.0f;
+    const double share = opt.stems ? 0.5 : 1.0, renderShare = opt.normalize ? 0.9 : 1.0;
+    bool diskFull = false;
     const int64 total = jmax ((int64) 1, opt.end - opt.start);
     StreamResampler rs (project.sampleRate, outRate, chans);
     AudioBuffer<float> master (2, 1024), mono (1, 1024), rsOut;
     bool okRun = true;
     const int64 target = (int64) std::llround ((double) (opt.end - opt.start) * outRate / project.sampleRate);
     int64 written = 0;
+    std::vector<int> blocks;
     for (int64 pos = opt.start; pos < opt.end; pos += 1024)
     {
         if (threadShouldExit()) { okRun = false; break; }
@@ -309,16 +337,43 @@ bool ExportWorker::exportMix (double outRate)
         if (outN > 0)
         {
             written += outN;
-            if (mp3) mp3->write (outData, outN);
-            else
+            if (temp != nullptr)
             {
-                AudioBuffer<float> view (const_cast<float* const*> (outData), chans, outN);
-                wav->writeFromAudioSampleBuffer (view, 0, outN);
+                for (int c = 0; c < chans && ! diskFull; ++c)
+                {
+                    const auto mm = FloatVectorOperations::findMinAndMax (outData[c], outN);
+                    peak = jmax (peak, mm.getEnd(), -mm.getStart());
+                    diskFull = ! temp->write (outData[c], sizeof (float) * (size_t) outN);
+                }
+                blocks.push_back (outN);
             }
+            else diskFull = ! writeOut (outData, outN);
+            if (diskFull) { result = TR ("Il disco \xc3\xa8 pieno o non si riesce a scrivere: esportazione non completata."); okRun = false; break; }
         }
-        setProgress ((opt.stems ? 0.5 : 0.0) + (double) (pos - opt.start) / (double) total * (opt.stems ? 0.5 : 1.0));
+        setProgress (1.0 - share + (double) (pos - opt.start) / (double) total * share * renderShare);
     }
     engine.endExport();
+    if (temp != nullptr && okRun)
+    {
+        temp->flush();
+        temp.reset();
+        const float gain = peak > 1.0e-5f ? Decibels::decibelsToGain (-1.0f) / peak : 1.0f;
+        normalizedBy = Decibels::gainToDecibels (gain, -200.0f);
+        FileInputStream in (tempFile->getFile());
+        AudioBuffer<float> b;
+        for (size_t k = 0; k < blocks.size() && okRun; ++k)
+        {
+            if (threadShouldExit()) { okRun = false; break; }
+            const int n = blocks[k];
+            b.setSize (chans, n, false, false, true);
+            for (int c = 0; c < chans; ++c) okRun = okRun && in.read (b.getWritePointer (c), (int) sizeof (float) * n) == (int) sizeof (float) * n;
+            b.applyGain (gain);
+            okRun = okRun && writeOut (b.getArrayOfReadPointers(), n);
+            if (! okRun) result = TR ("Il disco \xc3\xa8 pieno o non si riesce a scrivere: esportazione non completata.");
+            if (k % 64 == 0) setProgress (1.0 - share * (1.0 - renderShare) * (1.0 - (double) k / (double) blocks.size()));
+        }
+    }
+    temp.reset();
     if (! okRun)       // annullato: niente file tagliati a meta
     {
         mp3.reset();
@@ -421,6 +476,9 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     rateBox.addItem (TR ("Come il progetto (") + String (project.sampleRate / 1000.0, 1) + " kHz)", 1);
     rateBox.addItem (TR ("44,1 kHz"), 2);
     rateBox.addItem ("48 kHz", 3);
+    rateBox.addItem (TR ("88,2 kHz"), 4);
+    rateBox.addItem ("96 kHz", 5);
+    rateBox.setTooltip (TR ("Vale per il mix e per le tracce separate. L'MP3 arriva al massimo a 48 kHz: sopra, esce da solo a 44,1 o 48."));
     rateBox.setSelectedId (1, dontSendNotification);
     bitsBox.addItemList ({ "16 bit", "24 bit", "32 bit float" }, 1);
     bitsBox.setSelectedItemIndex (project.bits == 16 ? 0 : project.bits == 32 ? 2 : 1, dontSendNotification);
@@ -428,7 +486,7 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     mixBox.setSelectedItemIndex (0, dontSendNotification);
     formatBox.addItemList ({ "WAV", "MP3" }, 1);
     formatBox.setSelectedItemIndex (0, dontSendNotification);
-    kbpsBox.addItemList ({ "128 kbps", "192 kbps", "320 kbps" }, 1);
+    kbpsBox.addItemList ({ "128 kbps", "192 kbps", "320 kbps", TR ("Bit variabili, leggero"), TR ("Bit variabili, alta qualit\xc3\xa0") }, 1);
     kbpsBox.setSelectedItemIndex (2, dontSendNotification);
 
     tStems.setToggleState (true, dontSendNotification);
@@ -436,7 +494,7 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     tMix.setToggleState (true, dontSendNotification);
     for (auto* c : { (Component*) &rangeBox, (Component*) &fromBox, (Component*) &toBox, (Component*) &rateBox, (Component*) &bitsBox,
                      (Component*) &mixBox, (Component*) &formatBox, (Component*) &kbpsBox, (Component*) &tStems, (Component*) &tAls,
-                     (Component*) &tMix, (Component*) &tZip, (Component*) &versionBox, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
+                     (Component*) &tMix, (Component*) &tNorm, (Component*) &presetBox, (Component*) &tZip, (Component*) &versionBox, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
         addAndMakeVisible (c);
 
     // sempre nello stesso posto, fuori dalla cartella di lavoro: cosi non si perde chiudendo il progetto
@@ -450,8 +508,20 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     addAndMakeVisible (nameEd);
     updateFolderText();
 
-    for (auto* cb : { &rangeBox, &formatBox }) cb->onChange = [this] { updateEnabled(); };
-    for (auto* tb : { &tStems, &tMix, &tAls }) tb->onClick = [this] { updateEnabled(); };
+    // preimpostazioni: riempiono la finestra, poi si puo cambiare tutto a mano
+    label (lPreset, TR ("Preimpostazione"));
+    presetBox.addItem (TR ("Personalizzata"), 1);
+    presetBox.addItem (TR ("Social: MP3 128 kbps, leggero da inviare"), 2);
+    presetBox.addItem (TR ("Qualit\xc3\xa0 alta: MP3 320 kbps"), 3);
+    presetBox.addItem (TR ("Per NAM: WAV mono, 48 kHz, 24 bit"), 4);
+    presetBox.setSelectedId (1, dontSendNotification);
+    presetBox.onChange = [this] { applyPreset (presetBox.getSelectedId()); };
+    tNorm.setTooltip (TR ("Porta il punto pi\xc3\xb9 forte del mix a -1 dB: abbassa se supera lo zero, alza se \xc3\xa8 basso. L'equilibrio del mix non cambia. Le tracce separate restano come sono."));
+    auto own = [this] { if (! settingPreset) presetBox.setSelectedId (1, dontSendNotification); updateEnabled(); };
+    for (auto* cb : { &formatBox, &mixBox, &kbpsBox, &rateBox, &bitsBox }) cb->onChange = own;
+    for (auto* tb : { &tStems, &tMix, &tNorm }) tb->onClick = own;
+    rangeBox.onChange = [this] { updateEnabled(); };
+    tAls.onClick = [this] { updateEnabled(); };
     bFolder.onClick = [this] {
         chooser = std::make_unique<FileChooser> (TR ("Dove creare la cartella di esportazione"), folder);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
@@ -462,7 +532,26 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     bExport.onClick = [this] { doExport(); };
     bClose.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
     updateEnabled();
-    setSize (720, 660);
+    setSize (720, 690);
+}
+
+void ExportPanel::applyPreset (int id)
+{
+    if (id < 2) return;
+    const ScopedValueSetter<bool> s (settingPreset, true);
+    tStems.setToggleState (false, dontSendNotification);
+    tMix.setToggleState (true, dontSendNotification);
+    mixBox.setSelectedItemIndex (id == 4 ? 1 : 0, dontSendNotification);
+    formatBox.setSelectedItemIndex (id == 4 ? 0 : 1, dontSendNotification);
+    if (id == 2) kbpsBox.setSelectedItemIndex (0, dontSendNotification);
+    if (id == 3) kbpsBox.setSelectedItemIndex (2, dontSendNotification);
+    rateBox.setSelectedId (id == 4 ? 3 : 1, dontSendNotification);
+    if (id == 4)
+    {
+        bitsBox.setSelectedItemIndex (1, dontSendNotification);
+        tNorm.setToggleState (false, dontSendNotification);          // per il NAM il livello non si tocca
+    }
+    updateEnabled();
 }
 
 void ExportPanel::updateFolderText()
@@ -497,6 +586,8 @@ void ExportPanel::updateEnabled()
     const bool mix = tMix.getToggleState();
     mixBox.setEnabled (mix); formatBox.setEnabled (mix);
     kbpsBox.setEnabled (mix && formatBox.getSelectedItemIndex() == 1);
+    tNorm.setEnabled (mix);
+    bitsBox.setEnabled (tStems.getToggleState() || formatBox.getSelectedItemIndex() == 0);
     versionBox.setEnabled (hasFx && tStems.getToggleState());
     tZip.setEnabled (tStems.getToggleState());
     updateFolderText();
@@ -534,7 +625,10 @@ void ExportPanel::doExport()
     o.mixMono = mixBox.getSelectedItemIndex() == 1;
     o.mp3 = formatBox.getSelectedItemIndex() == 1;
     o.mp3Kbps = kbpsBox.getSelectedItemIndex() == 0 ? 128 : kbpsBox.getSelectedItemIndex() == 1 ? 192 : 320;
-    o.rate = rateBox.getSelectedId() == 2 ? 44100.0 : rateBox.getSelectedId() == 3 ? 48000.0 : 0.0;
+    o.mp3Vbr = kbpsBox.getSelectedItemIndex() == 3 ? 5 : kbpsBox.getSelectedItemIndex() == 4 ? 2 : -1;
+    o.normalize = o.mix && tNorm.getToggleState();
+    const double rates[] = { 0.0, 44100.0, 48000.0, 88200.0, 96000.0 };
+    o.rate = rates[jlimit (0, 4, rateBox.getSelectedId() - 1)];
     o.bits = bitsBox.getSelectedItemIndex() == 0 ? 16 : bitsBox.getSelectedItemIndex() == 2 ? 32 : 24;
     if (! o.stems && ! o.mix) return;
 
@@ -558,6 +652,7 @@ void ExportPanel::resized()
         c.setBounds (rr.reduced (0, 3));
         r.removeFromTop (4);
     };
+    row (lPreset, presetBox);
     row (lRange, rangeBox);
     {
         auto rr = r.removeFromTop (36);
@@ -588,7 +683,8 @@ void ExportPanel::resized()
         versionBox.setBounds (rr.reduced (0, 3));
     }
     tMix.setBounds (r.removeFromTop (30));
-    r.removeFromTop (6);
+    tNorm.setBounds (r.removeFromTop (30).withTrimmedLeft (24));
+    r.removeFromTop (4);
     row (lMix, mixBox);
     row (lFormat, formatBox);
     row (lKbps, kbpsBox);

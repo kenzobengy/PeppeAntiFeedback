@@ -28,11 +28,11 @@ public:
     {
         using namespace juce;
         const auto r = getLocalBounds().toFloat().reduced (0.5f);
-        const Colour redC (0xffd23c3c), greenC (0xff1f8f47);
+        const Colour redC (col::theme == 0 ? 0xffb8443b : 0xffcb3a2f), greenC (col::theme == 0 ? 0xff3b8a5b : 0xff26824f);
         const bool on = play || rec;
         Path box;
-        box.addRoundedRectangle (r, 4.0f);
-        g.setColour (! on ? col::lift (0.08f) : rec ? redC : greenC);
+        box.addRoundedRectangle (r, ui::radius (r.getHeight()));
+        g.setColour (! on ? col::button() : rec ? redC : greenC);
         g.fillPath (box);
         if (rec && play)
         {
@@ -76,11 +76,12 @@ public:
     {
         using namespace juce;
         const auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (col::lift (down ? 0.3f : over ? 0.18f : 0.08f));
-        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (col::button());
+        if (over || down) g.setColour (col::button().overlaidWith (col::line (down ? 0.14f : 0.07f)));
+        g.fillRoundedRectangle (r, ui::radius (r.getHeight()));
         Path p;
-        PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, Drawable::parseSVGPath (path), {}, 4.0f);
-        const float k = jmin (r.getWidth(), r.getHeight()) * 0.62f / 24.0f;
+        PathStrokeType (1.9f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, Drawable::parseSVGPath (path), {}, 4.0f);
+        const float k = jmin (r.getWidth(), r.getHeight()) * 0.56f / 24.0f;
         g.setColour (col::text);
         g.fillPath (p, AffineTransform::scale (k).translated (r.getCentreX() - 12.0f * k, r.getCentreY() - 12.0f * k));
     }
@@ -96,12 +97,13 @@ public:
     {
         using namespace juce;
         const auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (col::lift (down ? 0.3f : over ? 0.18f : 0.08f));
-        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (col::button());
+        if (over || down) g.setColour (col::button().overlaidWith (col::line (down ? 0.14f : 0.07f)));
+        g.fillRoundedRectangle (r, ui::radius (r.getHeight()));
         Path l = Drawable::parseSVGPath (plus ? "M3 10A7 7 0 1 0 17 10A7 7 0 1 0 3 10Z M15.2 15.2L21 21 M7 10H13 M10 7V13"
                                               : "M3 10A7 7 0 1 0 17 10A7 7 0 1 0 3 10Z M15.2 15.2L21 21 M7 10H13"), p;
-        PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, l, {}, 4.0f);
-        const float k = jmin (r.getWidth(), r.getHeight()) * 0.62f / 24.0f;
+        PathStrokeType (1.9f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, l, {}, 4.0f);
+        const float k = jmin (r.getWidth(), r.getHeight()) * 0.56f / 24.0f;
         g.setColour (col::text);
         g.fillPath (p, AffineTransform::scale (k).translated (r.getCentreX() - 12.0f * k, r.getCentreY() - 12.0f * k));
     }

@@ -206,12 +206,16 @@ private:
 
     // riga 1: Salva, trasporto, tempo e metronomo (gli altri comandi sono nella barra dei menu)
     juce::TextButton bSave { TR ("Salva") };
-    juce::Label nameLabel, status;
-    juce::TextButton cpuBtn;
+    TwoPartLabel nameLabel { 15.5f, true };
+    juce::Label status;
+    CpuButton cpuBtn;
     int uiHz = 30;
     int cpuTicks = 0, lastXruns = 0;
-    juce::TextButton bStart { "|<" }, bPlay { "PLAY" }, bStop { "STOP" }, bRec { "REC" }, bLoop { "LOOP" }, bLoopMenu { "..." };
-    juce::Label timeLabel, lBpm;
+    SymbolButton bStart { "M6 5H8.4V19H6Z M19 5V19L9 12Z", false }, bPlay { "M7 4.5L19.5 12L7 19.5Z", false }, bStop { "M6 6H18V18H6Z", false },
+                 bRec { "M12 5.5a6.5 6.5 0 1 0 0.01 0Z", false }, bLoop { "M17 2L21 6L17 10 M3 11V9A3 3 0 0 1 6 6H21 M7 22L3 18L7 14 M21 13V15A3 3 0 0 1 18 18H3", true };
+    juce::TextButton bLoopMenu { "..." };
+    TwoPartLabel timeLabel { 23.0f, false };
+    juce::Label lBpm;
     juce::TextEditor bpmEd, sigEd;
     MetroButton metroBtn;
     // riga 2: vista e strumenti della modalita

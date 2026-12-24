@@ -9,14 +9,14 @@ namespace
     struct Col { const char* name; uint32 dark, light; };
     const Col cols[] = {
         { "Colore normale", 0, 0 },
-        { "Blu",        0xff4f86ff, 0xff2456d6 },
-        { "Ciano",      0xff35e0e6, 0xff00828c },
-        { "Verde",      0xff52d05f, 0xff1d8a33 },
-        { "Lime",       0xffb6e63c, 0xff647f00 },
-        { "Giallo",     0xffffe14d, 0xff927600 },
-        { "Rosa",       0xffff8fc4, 0xffc02a7c },
+        { "Blu",        0xff6f9fe0, 0xff2f62cc },
+        { "Ciano",      0xff5cc8d0, 0xff0e828c },
+        { "Verde",      0xff7cc47f, 0xff2b8a3c },
+        { "Lime",       0xffbccb66, 0xff68800f },
+        { "Giallo",     0xffe6cf6a, 0xff927600 },
+        { "Rosa",       0xffe08bb4, 0xffbb3a7c },
         { "Marrone",    0xffb98a63, 0xff7c4d28 },
-        { "Bianco",     0xfff2f4f6, 0xff4a525b },
+        { "Bianco",     0xffc9ced3, 0xff4a525b },
         { "Grigio",     0xff8d99a6, 0xff7d8893 }
     };
 
@@ -226,7 +226,7 @@ void SpeakerButton::paintButton (Graphics& g, bool over, bool down)
     getLookAndFeel().drawButtonBackground (g, *this, findColour (on ? buttonOnColourId : buttonColourId), over, down);
     const float h = jmin (18.0f, (float) jmin (getWidth(), getHeight()) - 8.0f);
     const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (h * 1.15f, h);
-    g.setColour (on ? findColour (textColourOnId) : col::dim);
+    g.setColour (on ? ui::tintInk (findColour (buttonOnColourId)) : col::dim);
     const float x = r.getX(), y = r.getY();
     Path p;
     p.startNewSubPath (x, y + h * 0.33f);
@@ -236,8 +236,8 @@ void SpeakerButton::paintButton (Graphics& g, bool over, bool down)
     p.lineTo (x + h * 0.24f, y + h * 0.67f);
     p.lineTo (x, y + h * 0.67f);
     p.closeSubPath();
-    g.fillPath (p);
-    const PathStrokeType pen (jmax (1.5f, h * 0.1f), PathStrokeType::curved, PathStrokeType::rounded);
+    const PathStrokeType pen (jmax (1.4f, h * 0.09f), PathStrokeType::curved, PathStrokeType::rounded);
+    g.strokePath (p, pen);
     if (on)
     {
         Path w;
@@ -269,10 +269,11 @@ void RecLed::paint (Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (10.0f, 10.0f);
     const auto c = state == Signal ? col::red : state == Quiet ? col::red.withAlpha (0.35f)
-                 : state == Empty && lit ? Colour (0xffffa31a) : col::bg;
+                 : state == Empty && lit ? Colour (0xffffa31a) : Colours::transparentBlack;
     if ((state == Signal || (state == Empty && lit))) { g.setColour (c.withAlpha (0.3f)); g.fillEllipse (r.expanded (2.5f)); }
     g.setColour (c);
     g.fillEllipse (r);
-    g.setColour (col::dim.withAlpha (0.6f));
+    if (state == Off) return;
+    g.setColour (col::dim.withAlpha (0.4f));
     g.drawEllipse (r, 1.0f);
 }

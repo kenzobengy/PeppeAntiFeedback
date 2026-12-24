@@ -14,6 +14,8 @@ struct ExportOptions
     bool mixMono = false;
     bool mp3 = false;
     int mp3Kbps = 320;
+    int mp3Vbr = -1;            // qualita variabile di LAME (2 alta, 5 leggera), -1 = bit costanti
+    bool normalize = false;     // porta il punto piu forte del mix a -1 dB
     double rate = 0.0;          // 0 = come il progetto
     int bits = 24;
     bool zip = false;           // crea anche un file ZIP della cartella
@@ -44,6 +46,7 @@ private:
     std::function<bool()> stopFn;
     juce::StringArray stemFiles;
     std::vector<juce::int64> stemTracks;
+    float normalizedBy = 0.0f;
     std::vector<int> midiTracks;
     juce::StringArray midiFiles;
 };
@@ -78,10 +81,12 @@ private:
     AudioEngine& engine;
     Project& project;
     juce::int64 selS, selE;
-    juce::Label lRange, lFrom, lTo, lFolder, lName, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
-    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox, liveBox;
+    juce::Label lRange, lFrom, lTo, lFolder, lName, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, lPreset, note;
+    juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox, liveBox, presetBox;
+    void applyPreset (int id);
+    bool settingPreset = false;
     juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als)") },
-                       tMix { TR ("Mix completo in un file") }, tZip { TR ("Crea anche un file ZIP della cartella") };
+                       tMix { TR ("Mix completo in un file") }, tNorm { TR ("Normalizza: porta il volume al massimo senza distorcere") }, tZip { TR ("Crea anche un file ZIP della cartella") };
     void updateFolderText();
     juce::String exportName() const;
     juce::File target() const;                 // dove finira: una cartella, o un file solo se esporti soltanto il mix

@@ -19,16 +19,37 @@ StringArray MixerPanel::pairNames (const StringArray& outs)
     return r;
 }
 
-static void drawMeter (Graphics& g, Rectangle<int> r, float level)
+// binario del livello: verde, arancio da -12 dB, rosso da -3 dB
+static void drawMeter (Graphics& g, Rectangle<int> area, float level)
 {
-    g.setColour (col::bg);
-    g.fillRect (r);
-    const float db = Decibels::gainToDecibels (level, -60.0f);
-    const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-    const int h = (int) (r.getHeight() * frac);
-    g.setColour (db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
-    g.fillRect (r.withTop (r.getBottom() - h));
-    if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (r, 1); }     // sul chiaro il contorno lo fa trovare
+    const auto r = area.toFloat();
+    const float rad = jmin (3.0f, r.getWidth() * 0.5f);
+    g.setColour (col::theme == 0 ? Colour (0xff0f1113) : col::line (0.13f));
+    g.fillRoundedRectangle (r, rad);
+    const float frac = jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (level, -60.0f) + 60.0f) / 60.0f);
+    if (frac < 0.01f) return;
+    Graphics::ScopedSaveState keep (g);
+    g.reduceClipRegion (area.withTop (area.getBottom() - roundToInt (r.getHeight() * frac)));
+    g.setColour (col::green);
+    g.fillRoundedRectangle (r, rad);
+    if (frac > 0.8f)  { g.setColour (col::orange); g.fillRect (r.withTrimmedBottom (r.getHeight() * 0.8f)); }
+    if (frac > 0.95f) { g.setColour (col::red);    g.fillRect (r.withTrimmedBottom (r.getHeight() * 0.95f)); }
+}
+
+// fondo di una striscia: angoli tondi e una riga di colore in alto
+static void drawStrip (Graphics& g, Rectangle<int> area, Colour fill, Colour line)
+{
+    const auto r = area.toFloat().reduced (3.0f, 2.0f);
+    g.setColour (fill);
+    g.fillRoundedRectangle (r, 9.0f);
+    if (col::theme == 2) { g.setColour (col::dim.withAlpha (0.6f)); g.drawRoundedRectangle (r.reduced (0.5f), 9.0f, 1.0f); }
+    if (line.isTransparent()) return;
+    Path p;
+    p.addRoundedRectangle (r, 9.0f);
+    Graphics::ScopedSaveState keep (g);
+    g.reduceClipRegion (area.withHeight (5));
+    g.setColour (line);
+    g.fillPath (p);
 }
 
 static void setupKnob (Slider& s, double minV, double maxV, double step, double def)
@@ -377,7 +398,7 @@ public:
         Row (ChainView& c, int d) : chain (c), disp (d)
         {
             power.setClickingTogglesState (true);
-            power.setColour (TextButton::buttonOnColourId, col::green.darker (0.3f));
+            power.setColour (TextButton::buttonOnColourId, col::accent);
             power.setWantsKeyboardFocus (false);
             power.onClick = [this] { chain.powerClicked (disp, power.getToggleState()); };
             addAndMakeVisible (power);
@@ -385,20 +406,23 @@ public:
         String text;
         Colour fill = col::bg, ink = col::text;
         bool showPower = false, highlight = false;
-        TextButton power { "ON" };
+        SwitchButton power;
+        bool add = false;                     // "+ Plugin": posto libero
 
         void paint (Graphics& g) override
         {
             auto r = getLocalBounds().toFloat().reduced (0.5f, 1.0f);
-            g.setColour (fill);
-            g.fillRoundedRectangle (r, 4.0f);
-            if (highlight) { g.setColour (col::accent); g.drawRoundedRectangle (r, 4.0f, 2.0f); }
-            g.setColour (ink);
-            g.setFont (FontOptions (12.5f, Font::bold));
-            g.drawText (text, getLocalBounds().withTrimmedRight (showPower ? 40 : 0).reduced (6, 0), Justification::centredLeft, true);
+            const float rad = ui::radius (r.getHeight());
+            if (! add || isMouseOver (true)) { g.setColour (add ? col::line (0.05f) : fill); g.fillRoundedRectangle (r, rad); }
+            if (highlight) { g.setColour (col::accent); g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.5f); }
+            g.setColour (add ? col::dim : ink);
+            g.setFont (FontOptions (13.0f, add ? Font::plain : Font::bold));
+            g.drawText (text, getLocalBounds().withTrimmedRight (showPower ? 36 : 0).withTrimmedLeft (9), Justification::centredLeft, true);
         }
-        void resized() override { power.setBounds (getLocalBounds().removeFromRight (38).reduced (2, 3)); power.setVisible (showPower); }
+        void resized() override { power.setBounds (getLocalBounds().removeFromRight (38).reduced (5, 3)); power.setVisible (showPower); }
 
+        void mouseEnter (const MouseEvent&) override { repaint(); }
+        void mouseExit (const MouseEvent&) override { repaint(); }
         void mouseDown (const MouseEvent&) override { dragging = false; }
         void mouseDrag (const MouseEvent& e) override
         {
@@ -424,28 +448,10 @@ public:
 
     ChainView (MixerPanel& m, int idx) : mixer (m), index (idx)
     {
-        chainIn.setText (TR ("INGRESSO \xe2\x86\x93"), dontSendNotification);
-        chainOut.setText (TR ("\xe2\x86\x93 USCITA"), dontSendNotification);
-        for (auto* l : { &chainIn, &chainOut })
-        {
-            l->setFont (FontOptions (11.0f, Font::bold));
-            l->setColour (Label::textColourId, col::accent);
-            l->setJustificationType (Justification::centred);
-            l->setInterceptsMouseClicks (false, false);
-            addAndMakeVisible (*l);
-        }
         for (int d = 0; d < 5; ++d)
         {
             rows[d] = std::make_unique<Row> (*this, d);
             addAndMakeVisible (*rows[d]);
-            up[d] = std::make_unique<ArrowButton> ("su", 0.75, col::accent);
-            down[d] = std::make_unique<ArrowButton> ("giu", 0.25, col::accent);
-            up[d]->setTooltip (TR ("Sposta prima nella catena (o trascina la riga)"));
-            down[d]->setTooltip (TR ("Sposta dopo nella catena (o trascina la riga)"));
-            up[d]->onClick = [this, d] { move (d, d - 1); };
-            down[d]->onClick = [this, d] { move (d, d + 1); };
-            addAndMakeVisible (*up[d]);
-            addAndMakeVisible (*down[d]);
         }
         sync();
     }
@@ -472,21 +478,20 @@ public:
             if (it < 0)
             {
                 row.text = t.eq.style == 0 ? TR ("EQ avanzato") : "EQ";
-                row.fill = t.eq.enabled ? col::green.withAlpha (0.35f) : col::bg;
+                row.add = false;
+                row.fill = col::button();
                 row.ink = t.eq.enabled ? col::text : col::dim;
                 row.showPower = true;
                 row.power.setToggleState (t.eq.enabled, dontSendNotification);
-                row.power.setButtonText (t.eq.enabled ? "ON" : "OFF");
                 row.power.setTooltip (TR ("Accende o spegne l'EQ interno"));
-                up[d]->setEnabled (d > 0);
-                down[d]->setEnabled (d < 4);
             }
             else
             {
                 auto& ps = t.plugins[(size_t) it];
                 const bool loaded = mixer.engine.getPlugin (index, it) != nullptr;
-                String txt = String (it + 1) + "  ";
-                if (ps.activeId().isEmpty()) txt << (lang::english() ? "empty" : "vuoto");
+                String txt;
+                row.add = ps.activeId().isEmpty();
+                if (row.add) txt << "+ Plugin";
                 else
                 {
                     txt << ps.activeName();
@@ -495,22 +500,17 @@ public:
                 }
                 row.text = txt;
                 const bool grey = ps.disabled || (ps.activeId().isNotEmpty() && ! loaded);
-                row.fill = ps.activeId().isEmpty() ? col::bg : grey ? col::lift (0.02f)
-                         : ps.bypass ? col::lift (0.05f) : col::accent.withAlpha (0.45f);
+                row.fill = col::button();
                 row.ink = ps.bypass || grey ? col::dim : col::text;
                 row.showPower = ps.activeId().isNotEmpty() && loaded;
                 row.power.setToggleState (! ps.bypass, dontSendNotification);
-                row.power.setButtonText (ps.bypass ? "OFF" : "ON");
                 row.power.setTooltip (TR ("Bypass rapido del plugin (con una breve dissolvenza, niente clic)"));
-                up[d]->setEnabled (d > 0 && ps.activeId().isNotEmpty());
-                down[d]->setEnabled (d < 4 && ps.activeId().isNotEmpty());
             }
             row.resized();
             row.repaint();
-            up[d]->setAlpha (up[d]->isEnabled() ? 1.0f : 0.25f);
-            down[d]->setAlpha (down[d]->isEnabled() ? 1.0f : 0.25f);
         }
         resized();
+        mixer.checkChainRows();
     }
 
     void powerClicked (int d, bool on)
@@ -564,6 +564,10 @@ public:
         if (ps.usesAlt() || (ps.disabled && mixer.engine.plugins.isAvailable (ps.id))) m.addItem (9, TR ("Torna al plugin originale: ") + ps.name + " (" + PluginHost::formatOf (ps.id) + ")");
         m.addItem (7, TR ("Sostituisci con..."));
         m.addItem (5, TR ("Rimuovi plugin"));
+        const int disp = s < track().eq.position ? s : s + 1;
+        m.addSeparator();
+        m.addItem (10, TR ("Sposta prima nella catena (o trascina la riga)"), disp > 0);
+        m.addItem (11, TR ("Sposta dopo nella catena (o trascina la riga)"), disp < 4);
         const auto presets = loaded ? PluginPresets::list (PluginPresets::describe (*mixer.engine.getPlugin (index, s)).name) : Array<File>();
         m.addSeparator();
         PopupMenu load, del;
@@ -581,6 +585,7 @@ public:
             auto& mx = sp->mixer;
             const int index = sp->index;
             if (r == 8) sp->savePreset (s);
+            if (r == 10 || r == 11) { const int d = s < sp->track().eq.position ? s : s + 1; sp->move (d, r == 10 ? d - 1 : d + 1); }
             if (r >= 5000 && r - 5000 < presets.size()) presets[r - 5000].moveToTrash();
             else if (r >= 1000 && r - 1000 < presets.size())
                 if (auto* p = mx.engine.getPlugin (index, s))
@@ -640,8 +645,14 @@ public:
     // trascinamento: posizione di arrivo nella catena
     int dispAtY (int y) const
     {
-        for (int d = 0; d < 5; ++d) if (y < rows[d]->getBottom()) return d;
-        return 4;
+        int last = 0;
+        for (int d = 0; d < 5; ++d)
+        {
+            if (! rows[d]->isVisible()) continue;
+            last = d;
+            if (y < rows[d]->getBottom()) return d;
+        }
+        return last;
     }
     bool isInterestedInDragSource (const SourceDetails& sd) override { return sd.description.toString().startsWith ("catena:"); }
     void itemDragMove (const SourceDetails& sd) override { setHighlight (dispAtY (sd.localPosition.y)); }
@@ -664,28 +675,19 @@ public:
         mixer.copyChainItem (fromTrack, fromDisp, index, toDisp);
     }
 
-    void paint (Graphics& g) override
-    {
-        g.setColour (col::accent.withAlpha (0.5f));
-        g.fillRect (chainLine);
-    }
-
     void resized() override
     {
+        // si vedono i posti occupati e un solo posto libero
         auto r = getLocalBounds();
-        chainIn.setBounds (r.removeFromTop (14));
-        const int top = r.getY();
-        const int rowH = jmin (30, (r.getHeight() - 14) / 5);
+        const int rowH = r.getHeight() / jmax (1, mixer.chainRows());
+        bool freeShown = false;
         for (int d = 0; d < 5; ++d)
         {
-            auto rr = r.removeFromTop (rowH).reduced (0, 1);
-            auto arrows = rr.removeFromRight (24);
-            up[d]->setBounds (arrows.removeFromTop (arrows.getHeight() / 2).reduced (2, 0));
-            down[d]->setBounds (arrows.reduced (2, 0));
-            rows[d]->setBounds (rr);
+            const bool empty = isEmptyAt (d), show = ! empty || ! freeShown;
+            freeShown = freeShown || empty;
+            rows[d]->setVisible (show);
+            if (show) rows[d]->setBounds (r.removeFromTop (rowH).reduced (0, 1));
         }
-        chainLine = Rectangle<int> (0, top, 2, r.getY() - top);
-        chainOut.setBounds (r.removeFromTop (14));
     }
 
 private:
@@ -693,10 +695,7 @@ private:
 
     MixerPanel& mixer;
     int index;
-    Label chainIn, chainOut;
     std::unique_ptr<Row> rows[5];
-    std::unique_ptr<ArrowButton> up[5], down[5];
-    Rectangle<int> chainLine;
 };
 
 //==============================================================================
@@ -707,8 +706,10 @@ public:
     {
         const Mode mode = mixer.project.mode;
         name.setFont (FontOptions (15.0f, Font::bold));
-        name.setJustificationType (Justification::centred);
+        name.setJustificationType (Justification::centredLeft);
+        name.setMinimumHorizontalScale (0.75f);
         name.setTooltip (TR ("Clic per il menu della traccia"));
+        nameBtn.getProperties().set ("piatto", true);
         name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (nameBtn);
         addAndMakeVisible (name);
@@ -734,6 +735,7 @@ public:
             changed();
         };
         for (auto* c : { &input, &midiDev, &midiCh, &midiOut }) addChildComponent (*c);
+        for (auto* c : { &input, &midiDev, &midiCh, &midiOut, &output }) c->getProperties().set ("piatto", true);
 
         chain = std::make_unique<ChainView> (mixer, index);
         addAndMakeVisible (*chain);
@@ -747,7 +749,7 @@ public:
 
         // Bridge: un solo fader, il ritorno al mixer (il volume del riascolto sta sulla timeline)
         lock.setClickingTogglesState (true);
-        lock.setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
+        lock.setColour (TextButton::buttonOnColourId, col::orange);
         lock.setTooltip ("Blocca il livello del ritorno");
         lock.onClick = [this] { track().returnLock = lock.getToggleState(); fader.setEnabled (! track().returnLock); sync(); changed (false); };
         faderLabel.setText ("RITORNO", dontSendNotification);
@@ -784,21 +786,21 @@ public:
             b.onClick = [&b, f] { f (b.getToggleState()); };
             addAndMakeVisible (b);
         };
-        setupBtn (mute, col::orange.darker (0.2f), [this] (bool v) { track().mute = v; changed(); });
+        setupBtn (mute, col::orange, [this] (bool v) { track().mute = v; changed(); });
         solo.setClickingTogglesState (false);
-        solo.setColour (TextButton::buttonOnColourId, Colour (0xffe8d44d).darker (0.2f));
+        solo.setColour (TextButton::buttonOnColourId, Colour (0xffe0c74a));
         solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
         solo.onSolo = [this] (bool ex) { mixer.host.soloClick (index, ex); };
         addAndMakeVisible (solo);
         setupBtn (arm, col::red, [this] (bool v) { track().arm = v; changed(); });
-        setupBtn (mon, col::green.darker (0.2f), [this] (bool v) { track().monitor = v; changed(); });
+        setupBtn (mon, col::green, [this] (bool v) { track().monitor = v; changed(); });
         mon.setTooltip (TR ("Ascolto dal vivo: spento registri senza sentire. Il Mute invece zittisce tutta la traccia."));
         mon.setVisible (mode != Mode::Bridge && ! track().fx);
         arm.setVisible (! track().fx);
         if (! track().fx) addAndMakeVisible (led);
-        if (track().fx) { input.setVisible (false); fxLabel.setText (TR ("EFFETTO CONDIVISO"), dontSendNotification); }
-        fxLabel.setFont (FontOptions (11.0f, Font::bold));
-        fxLabel.setJustificationType (Justification::centred);
+        if (track().fx) { input.setVisible (false); fxLabel.setText (TR ("Effetto condiviso"), dontSendNotification); }
+        fxLabel.setFont (FontOptions (12.5f));
+        fxLabel.setJustificationType (Justification::centredLeft);
         fxLabel.setColour (Label::textColourId, col::violet);
         addChildComponent (fxLabel);
 
@@ -823,9 +825,9 @@ public:
             knobHolder.addAndMakeVisible (s);
             auto* l = sendLabels.add (new Label());
             l->setText ("Pan", dontSendNotification);
-            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setFont (FontOptions (11.5f));
             l->setJustificationType (Justification::centred);
-            l->setColour (Label::textColourId, col::text);
+            l->setColour (Label::textColourId, col::dim);
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 2, 0 });
         }
@@ -841,9 +843,9 @@ public:
             knobHolder.addAndMakeVisible (s);
             auto* l = sendLabels.add (new Label());
             l->setText (p.outputName (p.outputs[(size_t) oi]), dontSendNotification);
-            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setFont (FontOptions (11.5f));
             l->setJustificationType (Justification::centred);
-            l->setColour (Label::textColourId, col::orange);
+            l->setColour (Label::textColourId, col::dim);
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 0, oi });
             // uscita stereo: da che lato si sente questa traccia, solo qui
@@ -871,9 +873,9 @@ public:
             knobHolder.addAndMakeVisible (s);
             auto* l = sendLabels.add (new Label());
             l->setText (ft.name, dontSendNotification);
-            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setFont (FontOptions (11.5f));
             l->setJustificationType (Justification::centred);
-            l->setColour (Label::textColourId, col::violet);
+            l->setColour (Label::textColourId, col::dim);
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 1, id });
             auto* b = preBtns.add (new TextButton ("PRE"));
@@ -896,7 +898,7 @@ public:
         // altezza che serve nella Rehearsal Room (si scorre in verticale se non basta)
         const int knobRows = ((int) sendMap.size() + 1) / 2;
         const auto& t = mixer.project.tracks[(size_t) index];
-        return 6 + 24 + (t.fx ? 18 : (t.midi ? 52 : 28)) + 2 + 178 + 4 + knobRows * 86 + 4 + 170 + 60 + 8;
+        return 6 + 24 + (t.fx ? 18 : (t.midi ? 52 : 28)) + 2 + mixer.chainRows() * 31 + 10 + knobRows * 86 + 4 + 170 + 60 + 8;
     }
 
     void refreshLists()
@@ -926,7 +928,7 @@ public:
     void sync()
     {
         auto& t = track();
-        name.setText ((t.midi ? "[MIDI] " : "") + t.name, dontSendNotification);
+        name.setText (t.name, dontSendNotification);
         const bool midiT = t.midi;
         input.setVisible (! midiT && ! t.fx);
         fxLabel.setVisible (t.fx);
@@ -953,7 +955,6 @@ public:
         fader.setEnabled (! bridge || ! t.returnLock);
         fader.setAlpha (fader.isEnabled() ? 1.0f : 0.55f);
         icon.set (t);
-        nameBtn.setColour (TextButton::buttonColourId, t.colour > 0 && ! t.fx ? look::trackColour (t).withAlpha (0.38f) : col::lift (0.08f));
         lock.setToggleState (t.returnLock, dontSendNotification);
         lock.setButtonText (t.returnLock ? "Bloccato" : "Blocca");
         for (int oi = 0; oi < bals.size() && oi < (int) mixer.project.outputs.size(); ++oi)
@@ -994,37 +995,29 @@ public:
 
     void paint (Graphics& g) override
     {
-        g.setColour (mixer.engine.isRecording() && track().arm ? col::red.withAlpha (0.12f) : col::panel);
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
-        if (col::theme == 2) { g.setColour (col::dim.withAlpha (0.6f)); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.5f), 6.0f, 1.0f); }
         // colore scelto, oppure del tipo: blu audio, verde MIDI, viola effetto condiviso
-        g.setColour (look::trackColour (track()));
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
+        drawStrip (g, getLocalBounds(), mixer.engine.isRecording() && track().arm ? col::panel.overlaidWith (col::red.withAlpha (0.12f)) : col::panel, look::trackColour (track()));
         drawMeter (g, meterArea, level);
         if (! inArea.isEmpty())
         {
             // quello che arriva alla traccia, prima di tutto: si muove anche col Mute o con l'altoparlante spento
-            g.setColour (col::bg);
-            g.fillRect (inArea);
+            g.setColour (col::theme == 0 ? Colour (0xff0f1113) : col::line (0.13f));
+            g.fillRoundedRectangle (inArea.toFloat(), 2.0f);
             const float f = jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (inLevel, -60.0f) + 60.0f) / 60.0f);
             g.setColour (col::accent);
-            g.fillRect (inArea.withTop (inArea.getBottom() - (int) ((float) inArea.getHeight() * f)));
-            if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (inArea, 1); }
-            g.setColour (col::dim);
-            g.setFont (FontOptions (9.0f, Font::bold));
-            g.drawText ("IN", inArea.expanded (6, 0).withY (inArea.getBottom() + 2).withHeight (11), Justification::centred);
+            if (f > 0.01f) g.fillRoundedRectangle (inArea.withTop (inArea.getBottom() - (int) ((float) inArea.getHeight() * f)).toFloat(), 2.0f);
         }
-        if (! clipArea.isEmpty())
+        if (! clipArea.isEmpty() && clipOn)
         {
-            g.setColour (clipOn ? col::red : col::bg);
-            g.fillRoundedRectangle (clipArea.toFloat(), 3.0f);
-            g.setColour (clipOn ? Colours::white : col::dim.withAlpha (0.6f));
+            g.setColour (col::red);
+            g.fillRoundedRectangle (clipArea.toFloat(), 4.0f);
+            g.setColour (Colours::white);
             g.setFont (FontOptions (10.0f, Font::bold));
             g.drawText ("CLIP", clipArea, Justification::centred);
         }
         if (track().midi)
         {
-            g.setColour (midiBlink > 0 ? col::green : col::bg);
+            g.setColour (midiBlink > 0 ? col::green : col::line (0.12f));
             g.fillEllipse (ledArea.toFloat());
         }
     }
@@ -1054,7 +1047,7 @@ public:
     void resized() override
     {
         const Mode mode = mixer.project.mode;
-        auto r = getLocalBounds().reduced (8, 6);
+        auto r = getLocalBounds().reduced (11, 9);
         const bool small = getHeight() < 640;          // schermo piccolo (es. tablet 10")
         auto nr = r.removeFromTop (24);
         ledArea = track().midi ? nr.removeFromRight (12).withSizeKeepingCentre (10, 10) : Rectangle<int>();
@@ -1069,11 +1062,11 @@ public:
         }
         else input.setBounds (r.removeFromTop (28).reduced (0, 2));
         r.removeFromTop (2);
-        chain->setBounds (r.removeFromTop (small ? 14 + 5 * 22 + 14 : 14 + 5 * 30 + 14));
+        chain->setBounds (r.removeFromTop (mixer.chainRows() * (small ? 25 : 31)));
         if (track().midi) midiOut.setBounds (r.removeFromTop (26).reduced (0, 2));
         if (output.isVisible()) output.setBounds (r.removeFromTop (28).reduced (0, 2));
         if (mode == Mode::Studio && toMaster.isVisible()) toMaster.setBounds (r.removeFromTop (22));
-        r.removeFromTop (4);
+        r.removeFromTop (8);
 
         // pulsanti M S R IN: sempre in fondo, sempre visibili
         auto bottomBtns = r.removeFromBottom (mode == Mode::Bridge ? 30 : 60);
@@ -1146,9 +1139,9 @@ public:
             }
             r.removeFromTop (4);
         }
-        meterArea = r.removeFromRight (12).withTrimmedBottom (22);
+        meterArea = r.removeFromRight (10).withTrimmedBottom (22);
         r.removeFromRight (4);
-        inArea = track().fx ? Rectangle<int>() : r.removeFromRight (6).withTrimmedBottom (22);
+        inArea = track().fx ? Rectangle<int>() : r.removeFromRight (5).withTrimmedBottom (22);
         r.removeFromRight (2);
         fader.setBounds (r);
     }
@@ -1182,7 +1175,8 @@ private:
     int lastMidi = 0, midiBlink = 0;
 
 public:
-    TextButton mute { "M" }, arm { "R" };
+    TextButton mute { "M" };
+    ArmButton arm;
     SpeakerButton mon;
     RecLed led;
     SoloButton solo;
@@ -1400,8 +1394,8 @@ public:
         name.setText (mixer.project.outputName (o), dontSendNotification);
         name.setFont (FontOptions (15.0f, Font::bold));
         name.setJustificationType (Justification::centred);
-        name.setColour (Label::textColourId, col::orange);
         name.setInterceptsMouseClicks (false, false);
+        menu.getProperties().set ("piatto", true);
         kind.setText (o.stereo ? "stereo" : "mono", dontSendNotification);
         kind.setFont (FontOptions (11.0f));
         kind.setJustificationType (Justification::centred);
@@ -1473,7 +1467,7 @@ public:
         addAndMakeVisible (fader);
         hold.setClickingTogglesState (true);
         hold.setWantsKeyboardFocus (false);
-        hold.setColour (TextButton::buttonOnColourId, col::orange.darker (0.3f));
+        hold.setColour (TextButton::buttonOnColourId, col::orange);
         hold.setTooltip ("Blocca il volume di questa uscita: non si sposta per sbaglio mentre suoni");
         hold.onClick = [this] {
             if (index < (int) mixer.project.outputs.size()) mixer.project.outputs[(size_t) index].locked = hold.getToggleState();
@@ -1498,10 +1492,7 @@ public:
 
     void paint (Graphics& g) override
     {
-        g.setColour (col::orange.withAlpha (0.10f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
-        g.setColour (col::orange);
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
+        drawStrip (g, getLocalBounds(), col::panel, col::orange);
         if (index >= (int) mixer.project.outputs.size()) return;
         auto& o = mixer.project.outputs[(size_t) index];
         auto m = meterArea;
@@ -1515,7 +1506,7 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (6, getHeight() < 640 ? 4 : 8);
+        auto r = getLocalBounds().reduced (9, getHeight() < 640 ? 7 : 10);
         auto nr = r.removeFromTop (24);
         menu.setBounds (nr);
         name.setBounds (nr);
@@ -1573,10 +1564,9 @@ public:
     explicit MasterStrip (MixerPanel& m) : mixer (m)
     {
         const Mode mode = mixer.project.mode;
-        title.setText (mode == Mode::Bridge ? "RIASCOLTO" : "MASTER", dontSendNotification);
-        title.setColour (Label::textColourId, mode == Mode::Bridge ? col::text : col::red.brighter (0.3f));
+        title.setText (mode == Mode::Bridge ? "Riascolto" : "Master", dontSendNotification);
         title.setFont (FontOptions (16.0f, Font::bold));
-        title.setJustificationType (Justification::centred);
+        title.setJustificationType (Justification::centredLeft);
         addAndMakeVisible (title);
         for (auto* l : { &lOut, &lMon, &lMetro, &lMetroVol, &lMode })
         {
@@ -1736,13 +1726,7 @@ public:
     void paint (Graphics& g) override
     {
         const bool isMaster = mixer.project.mode != Mode::Bridge;
-        g.setColour (isMaster ? col::red.withAlpha (0.10f) : col::lift (0.06f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2), 6.0f);
-        if (isMaster)
-        {
-            g.setColour (col::red);
-            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2).removeFromTop (5.0f), 2.0f);
-        }
+        drawStrip (g, getLocalBounds(), col::panel, isMaster ? col::red : col::dim);
         auto m = meterArea;
         drawMeter (g, m.removeFromLeft (m.getWidth() / 2).reduced (1, 0), lvL);
         drawMeter (g, m.reduced (1, 0), lvR);
@@ -1751,7 +1735,7 @@ public:
     void resized() override
     {
         const Mode mode = mixer.project.mode;
-        auto r = getLocalBounds().reduced (8, 6);
+        auto r = getLocalBounds().reduced (12, 9);
         const int lh = getHeight() < 640 ? 13 : 16, ch = getHeight() < 640 ? 24 : 28;
         title.setBounds (r.removeFromTop (24));
         lOut.setBounds (r.removeFromTop (lh));
@@ -1783,28 +1767,6 @@ private:
     float lvL = 0.0f, lvR = 0.0f;
 };
 
-void PanKnob::paint (Graphics& g)
-{
-    const auto lay = getLookAndFeel().getSliderLayout (*this);
-    const auto r = lay.sliderBounds.toFloat().reduced (10.0f);
-    const float radius = jmin (r.getWidth(), r.getHeight()) * 0.5f, lw = jmin (8.0f, radius * 0.5f), arc = radius - lw * 0.5f;
-    const auto c = r.getCentre();
-    const float a0 = MathConstants<float>::pi * 1.2f - MathConstants<float>::twoPi, a1 = MathConstants<float>::pi * 0.8f;
-    const float a = (float) getValue() * a1;
-    Path track, val;
-    track.addCentredArc (c.x, c.y, arc, arc, 0.0f, a0, a1, true);
-    g.setColour (findColour (Slider::rotarySliderOutlineColourId));
-    g.strokePath (track, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
-    if (std::abs (getValue()) > 0.004)
-    {
-        val.addCentredArc (c.x, c.y, arc, arc, 0.0f, jmin (0.0f, a), jmax (0.0f, a), true);
-        g.setColour (findColour (Slider::rotarySliderFillColourId));
-        g.strokePath (val, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
-    }
-    g.setColour (col::text);
-    g.drawLine (Line<float> (c.getPointOnCircumference (arc * 0.25f, a), c.getPointOnCircumference (arc + lw * 0.3f, a)), 3.0f);
-}
-
 //==============================================================================
 MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), project (p), host (h)
 {
@@ -1827,7 +1789,7 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
         {
             views[i]->setRadioGroupId (700);
             views[i]->setClickingTogglesState (true);
-            views[i]->setColour (TextButton::buttonOnColourId, col::accent);
+            views[i]->getProperties().set ("segmento", true);
             views[i]->onClick = [this, i] { project.rehearsalView = i; host.markDirty(); refresh(); };
             addAndMakeVisible (views[i]);
         }
@@ -1841,6 +1803,7 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
         bAddFx.onClick = [this] { if (! engine.isRecording()) addEffect(); };
         bAddTrack.setTooltip (TR ("Aggiungi una traccia"));
         bAddTrack.onClick = [this] { if (! engine.isRecording()) host.newTrackMenu (&bAddTrack); };
+        for (auto* b : { &bAddFx, &bAddTrack, &bAddOut }) b->getProperties().set ("piatto", true);
         addAndMakeVisible (bAddFx);
         addAndMakeVisible (bAddTrack);
     }
@@ -2152,15 +2115,45 @@ void MixerPanel::timerCallback()
     for (auto& o : outStrips) o->updateLevels();
 }
 
-void MixerPanel::paint (Graphics& g) { g.fillAll (col::bg); }
+void MixerPanel::paint (Graphics& g)
+{
+    g.fillAll (col::bg);
+    if (project.mode == Mode::Rehearsal)
+    {
+        g.setColour (col::line (0.07f));
+        g.fillRoundedRectangle (bViewTracks.getBounds().getUnion (bViewMatrix.getBounds()).expanded (3).toFloat(), 9.0f);
+    }
+}
+
+// quante righe servono alla catena piu lunga: tutte le strisce usano la stessa altezza, cosi restano allineate
+int MixerPanel::chainRows() const
+{
+    int most = 2;
+    for (auto& t : project.tracks)
+    {
+        int n = 1, full = 0;
+        for (auto& p : t.plugins) if (p.activeId().isNotEmpty()) ++full;
+        n += full + (full < 4 ? 1 : 0);
+        most = jmax (most, n);
+    }
+    return most;
+}
+
+void MixerPanel::checkChainRows()
+{
+    const int n = chainRows();
+    if (n == shownChainRows) return;
+    shownChainRows = n;
+    for (auto& st : strips) st->resized();
+}
 
 void MixerPanel::resized()
 {
     auto r = getLocalBounds();
     if (project.mode == Mode::Rehearsal)
     {
-        auto top = r.removeFromTop (38).reduced (4, 4);
-        for (auto* b : { &bViewTracks, &bViewOut, &bViewMatrix }) b->setBounds (top.removeFromLeft (110).reduced (2, 0));
+        auto top = r.removeFromTop (42).reduced (8, 6);
+        for (auto* b : { &bViewTracks, &bViewOut, &bViewMatrix }) b->setBounds (top.removeFromLeft (104).reduced (1, 0));
         top.removeFromLeft (14);
         bPages.setBounds (top.removeFromRight (100).reduced (2, 0));
         bAddFx.setBounds (top.removeFromRight (110).reduced (2, 0));
@@ -2197,7 +2190,7 @@ void MixerPanel::resized()
     // le strisce occupano tutta l'altezza; sotto il minimo si scorre in verticale
     bool fxKnobs = false;
     if (project.mode == Mode::Studio) for (auto& t : project.tracks) fxKnobs = fxKnobs || t.fx;
-    int h = jmax (project.mode != Mode::Studio ? 420 : fxKnobs ? 530 : 470, viewport.getMaximumVisibleHeight());
+    int h = jmax ((project.mode != Mode::Studio ? 420 : fxKnobs ? 500 : 440) + jmax (0, chainRows() - 3) * 25, viewport.getMaximumVisibleHeight());
     const int w = 170;
     holder.setSize ((int) strips.size() * w, h);
     for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);
