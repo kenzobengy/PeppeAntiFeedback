@@ -77,6 +77,7 @@ public:
     void fixPlugins() override;
     void soloClick (int track, bool exclusive) override;
     void trackMenu (int track, juce::Component* target) override;
+    void newTrackMenu (juce::Component* target) override;
 
     // geometria della timeline (coordinate della corsia)
     static constexpr int headerW = 300, rulerH = 34;
@@ -101,8 +102,18 @@ public:
     void undo();
     void redo();
     void copySelection (bool cut);
-    void paste();
+    void paste (juce::int64 at = -1);
+    void duplicateSelection();
+    void zoomAll();
+    void zoomAt (double f, float laneX);
+    bool scrolled (const juce::MouseEvent& e, const juce::MouseWheelDetails& w);   // vero = gestito qui
+    void scrollTo (double sec);
+    void addMarker (juce::int64 at);
+    void clipActions (juce::PopupMenu& m, juce::int64 at);
+    void clipAction (int id, juce::int64 at);
+    bool followPlay = true;                               // la vista insegue la linea del tempo
     void splitAtPlayhead();
+    void splitAt (juce::int64 at);
     void deleteSelectedClips();
     void clipsEdited();
     void loopOnClips();                                   // loop sulle clip selezionate
@@ -133,6 +144,7 @@ public:
     AudioEngine& engine;
     Project& project;
 
+    friend class CleanPanel;
 private:
     class TrackRow;
     class Ruler;
@@ -178,6 +190,13 @@ private:
     void fillTemplates (juce::PopupMenu& m, const juce::Array<juce::File>& files);
     void templatePicked (int r, const juce::Array<juce::File>& files);
     void saveAs();
+    bool canClean (int track) const;
+    void showClean (int track);
+    void addCleanedTrack (int from, const juce::String& name, const juce::File& wav, juce::int64 start, juce::int64 length);
+    int projectBits() const { return project.bits; }
+    double projectRate() const { return project.sampleRate; }
+    juce::File audioFolder() const { return project.audioFolder(); }
+    void askNameAndPlace (const juce::String& title, const juce::File& where, const juce::String& name, std::function<void (juce::File, juce::String)> done);
     void collectAll();
     void packProject (juce::int64 maxBytes);
     void showInfo();
@@ -198,6 +217,7 @@ private:
     // riga 2: vista e strumenti della modalita
     juce::TextButton bViews[2];
     LensButton bZoomOut { false }, bZoomIn { true };
+    IconButton bZoomAll { "M2 5V19 M22 5V19 M6 12H18 M9 8.5L5.5 12L9 15.5 M15 8.5L18.5 12L15 15.5" }, bMarker { "M6 22V3 M6 4H19L15.5 8.5L19 13H6" };
     juce::TextButton bSplit { TR ("Dividi") }, bUndo { lang::undoWord() }, bRedo { TR ("Ripeti") }, bSoundcheck { "SOUNDCHECK" },
                      bNoSolo { TR ("Togli tutti i Solo") }, bStudio { "Passa a Studio" };
     juce::TextButton bSnap { TR ("Blocca griglia") };
@@ -249,6 +269,7 @@ private:
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs;
     std::map<juce::String, std::vector<std::array<juce::int64, 3>>> midiNotes;
     juce::int64 lastPos = -1;
+    juce::uint32 lastPluginRead = 0;
     int autosaveTicks = 0;
     juce::Component* keyTarget = nullptr;
 

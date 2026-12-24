@@ -3,6 +3,7 @@
 #include "Style.h"
 #include "AudioEngine.h"
 #include "TrackLook.h"
+#include "Lang.h"
 
 // Funzioni che il mixer chiede alla vista del progetto
 struct MixerHost
@@ -18,6 +19,7 @@ struct MixerHost
     virtual void fixPlugins() = 0;                         // plugin mancanti o dell'altro sistema
     virtual void soloClick (int track, bool exclusive) = 0;
     virtual void trackMenu (int track, juce::Component* target) = 0;
+    virtual void newTrackMenu (juce::Component* target) = 0;
 };
 
 // Manopola con regolazione fine (Shift o due dita), doppio clic per tornare al valore di partenza
@@ -33,6 +35,18 @@ private:
         const bool fine = e.mods.isShiftDown() || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1;
         setMouseDragSensitivity (fine ? 2400 : 250);
     }
+};
+
+// Pan: l'arco parte dal centro e va verso il lato scelto
+class PanKnob : public FineSlider
+{
+public:
+    static juce::String text (double v)
+    {
+        const int p = juce::roundToInt (std::abs (v) * 100.0);
+        return p == 0 ? juce::String ("C") : (v < 0 ? "L " : "R ") + juce::String (p);
+    }
+    void paint (juce::Graphics&) override;
 };
 
 // Bilanciamento di una mandata stereo: cursore piccolo col centro segnato (doppio clic = centro)
@@ -136,5 +150,5 @@ private:
     std::vector<int> tabPages;             // pagina di ogni linguetta (-1 = Tutte)
     std::vector<bool> tabClips;            // una traccia di quella pagina e in clip
     juce::TextButton bPages { "Pagine..." }, bViewTracks { "TRACCE" }, bViewOut { "PER USCITA" }, bViewMatrix { "MATRICE" },
-                     bAddOut { "+ Uscita" }, bAddFx { "+ Effetto" };
+                     bAddOut { "+ Uscita" }, bAddFx { TR ("+ Effetto") }, bAddTrack { TR ("+ Traccia") };
 };

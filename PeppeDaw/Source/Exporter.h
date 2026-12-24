@@ -8,6 +8,7 @@ struct ExportOptions
 {
     juce::int64 start = 0, end = 0;
     juce::File folder;
+    juce::String name;          // nome dei file (vuoto = quello del progetto)
     bool stems = true, als = true, mix = true;
     bool live10 = false;        // progetto per Ableton 10 e successivi
     bool mixMono = false;
@@ -77,11 +78,14 @@ private:
     AudioEngine& engine;
     Project& project;
     juce::int64 selS, selE;
-    juce::Label lRange, lFrom, lTo, lFolder, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
+    juce::Label lRange, lFrom, lTo, lFolder, lName, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, note;
     juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox, liveBox;
     juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als)") },
                        tMix { TR ("Mix completo in un file") }, tZip { TR ("Crea anche un file ZIP della cartella") };
     void updateFolderText();
+    juce::String exportName() const;
+    juce::File target() const;                 // dove finira: una cartella, o un file solo se esporti soltanto il mix
+    juce::TextEditor nameEd;
     bool hasFx = false;
     juce::TextButton bFolder { TR ("Scegli cartella...") }, bExport { TR ("Esporta") }, bClose { TR ("Chiudi") };
     juce::File folder;

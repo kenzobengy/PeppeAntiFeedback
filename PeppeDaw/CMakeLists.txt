@@ -52,15 +52,15 @@ else()
     juce_add_binary_data(PalcoRemote SOURCES Remote/telecomando.html Resources/ableton12.xml Resources/ableton10.xml)
 endif()
 
-file(GLOB SHINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/shine/*.c")
+file(GLOB LAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/lame/*.c")
 
 target_sources(${APP} PRIVATE
     Source/Main.cpp Source/Project.cpp Source/AudioEngine.cpp Source/PluginHost.cpp
     Source/ResourceCheck.cpp Source/StartScreen.cpp Source/ProjectView.cpp Source/Mixer.cpp Source/TrackLook.cpp
     Source/Exporter.cpp Source/AlsWriter.cpp Source/MidiWatch.cpp Source/Templates.cpp Source/EqEditor.cpp
     Source/ProjectFiles.cpp Source/ProjectPack.cpp Source/PluginFix.cpp Source/PluginChooser.cpp Source/AudioImporter.cpp
-    Source/SystemProbe.cpp Source/MidiEditor.cpp Source/Lang.cpp
-    ${SHINE_SOURCES})
+    Source/SystemProbe.cpp Source/MidiEditor.cpp Source/Cleaner.cpp Source/CleanPanel.cpp Source/Lang.cpp
+    ${LAME_SOURCES})
 if(STUDIO_FREE)
     target_sources(${APP} PRIVATE Source/LangEn.cpp)
     target_compile_definitions(${APP} PRIVATE PALCO_STUDIO_FREE=1)
@@ -69,7 +69,7 @@ else()
         ThirdParty/qrcodegen/qrcodegen.cpp)
 endif()
 
-set_source_files_properties(${SHINE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+set_source_files_properties(${LAME_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS "HAVE_CONFIG_H=1;_USE_MATH_DEFINES=1")
 
 target_compile_definitions(${APP} PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0

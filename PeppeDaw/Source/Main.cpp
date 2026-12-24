@@ -1,5 +1,6 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "ProjectPack.h"
+#include "Updater.h"
 #include "Style.h"
 #include "AudioEngine.h"
 #include "StartScreen.h"
@@ -28,6 +29,10 @@ class MainComponent : public Component, public FileDragAndDropTarget, public Men
 public:
     MainComponent()
     {
+        updater.settings = [this] () -> PropertiesFile& { return engine.settings(); };
+        updater.quietNow = [this] { return engine.liveInUse() || ModalComponentManager::getInstance()->getNumModalComponents() > 0; };
+        Timer::callAfterDelay (6000, [sp = Component::SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->updater.check (false); });
+
         lang::init (engine.settings().getIntValue ("lingua", 0));
         setTheme (engine.settings().getIntValue ("tema", 0));
         recent.restoreFromString (engine.settings().getValue ("recenti"));
@@ -44,7 +49,7 @@ public:
         remote.onChanged = [this] { if (view) view->setRemoteStatus (remote.isOn(), remote.numClients()); };
        #endif
         setSize (1200, 760);
-        Diag::log ("Scheda audio: " + engine.deviceDescription());
+        Diag::log ("Scheda audio: " + engine.deviceDetails());
         // dopo una chiusura brutta: ripristino del lavoro e rapporto
         MessageManager::callAsync ([this] { checkRecovery(); });
         // controllo silenzioso dei plugin nuovi poco dopo l'avvio
@@ -363,7 +368,12 @@ public:
             m.addSubMenu (TR ("Progetti recenti"), r, names.size() > 0);
             if (view) m.addSeparator();
         }
-        if (view) { view->fillMenu (name, m); return m; }
+        if (view)
+        {
+            view->fillMenu (name, m);
+            if (name == TR ("Aiuto") && Updater::available()) add (m, 9402, TR ("Controlla gli aggiornamenti..."), [] (MainComponent& c) { c.updater.check (true); }, ok);
+            return m;
+        }
         if (name == "Audio") add (m, 9201, TR ("Scheda audio..."), [] (MainComponent& c) { c.showAudioSettings(); });
         if (name == TR ("Vista"))
         {
@@ -376,6 +386,7 @@ public:
             for (int i = 0; i < 3; ++i) add (m, 9311 + i, langs[i], [i] (MainComponent& c) { c.changeLanguage (i); }, true, cur == i);
            #endif
         }
+        if (name == TR ("Aiuto") && Updater::available()) add (m, 9402, TR ("Controlla gli aggiornamenti..."), [] (MainComponent& c) { c.updater.check (true); }, ok);
         if (name == TR ("Aiuto")) add (m, 9401, TR ("Crea rapporto per l'assistenza"), [] (MainComponent& c) { c.createReport(); });
         return m;
     }
@@ -548,7 +559,7 @@ public:
         auto extra = reportFiles();
         if (project) { engine.backupProject(); extra.add (AudioEngine::backupFile()); }
         String info;
-        info << APP_NAME " " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDescription() << "\n"
+        info << APP_NAME " " << DAW_VERSION_TEXT << "\n" << "Scheda: " << engine.deviceDetails() << "\n"
              << "CPU audio: " << String (engine.getCpuLoad() * 100.0, 1) << "%   picchi: " << engine.getXRuns() << "\n";
         if (project) info << "Progetto: " << project->name << "  (" << Project::modeName (project->mode) << ")  " << project->folder.getFullPathName() << "\n";
         auto z = Diag::createReport (extra, info);
@@ -719,12 +730,13 @@ private:
         auto* dw = o.create();
         dw->enterModalState (true, ModalCallbackFunction::create ([this] (int) {
             engine.saveDeviceState();
-            Diag::log ("Scheda audio: " + engine.deviceDescription());
+            Diag::log ("Scheda audio: " + engine.deviceDetails());
             if (view) view->deviceChanged();
         }), true);
     }
 
     AudioEngine engine;
+    Updater updater;
     std::unique_ptr<QuietScan> scanner;
     uint32 lastScan = 0;
     RecentlyOpenedFilesList recent;

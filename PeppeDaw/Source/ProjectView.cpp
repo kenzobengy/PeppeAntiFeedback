@@ -2,6 +2,7 @@
 #include "MidiEditor.h"
 #include "Lang.h"
 #include "ResourceCheck.h"
+#include "CleanPanel.h"
 #include "Exporter.h"
 #include "EqEditor.h"
 #include "Templates.h"
@@ -93,8 +94,8 @@ public:
         }
         else
         {
-            double step = 1.0;
-            for (double s : { 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0 })
+            double step = 7200.0;
+            for (double s : { 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0 })
                 if (s * view.pxPerSec >= 70.0) { step = s; break; }
             const double first = std::floor (view.scrollSec / step) * step;
             for (double t = first; ; t += step)
@@ -139,19 +140,18 @@ public:
     {
         if (e.x < headerW) return;
         const int mk = markerAt (e.x);
-        if (e.mods.isPopupMenu() && mk >= 0)
-        {
-            PopupMenu m;
-            m.addItem (1, TR ("Rinomina marker"));
-            m.addItem (2, TR ("Elimina marker"));
-            m.showMenuAsync (PopupMenu::Options(), [this, mk] (int r) {
-                if (mk >= (int) view.project.markers.size()) return;
-                if (r == 1) rename (mk);
-                if (r == 2) { view.project.markers.erase (view.project.markers.begin() + mk); view.markDirty(); view.repaint(); }
-            });
-            return;
-        }
+        dragMk = -1;
+        if (e.mods.isPopupMenu() && mk >= 0) { markerMenu (mk); return; }
+        if (e.mods.isPopupMenu()) { rulerMenu (e.x); return; }
+        ++pressToken;
+        Timer::callAfterDelay (650, [sp = Component::SafePointer<Ruler> (this), token = pressToken, x = e.x, mk] {
+            if (sp == nullptr || sp->pressToken != token) return;
+            ++sp->pressToken;
+            if (mk < 0) sp->rulerMenu (x); else if (! sp->mkMoved) { sp->dragMk = -1; sp->markerMenu (mk); }
+        });
         view.grabKeyboardFocus();
+        dragMk = mk;
+        mkMoved = false;
         downSample = mk >= 0 ? view.project.markers[(size_t) mk].pos : view.snapped (view.sampleFor ((float) (e.x - headerW)), e.mods);
         view.engine.setPosition (downSample);
         view.selStart = view.selEnd = -1;
@@ -164,11 +164,66 @@ public:
     }
     void mouseDrag (const MouseEvent& e) override
     {
+        if (e.getDistanceFromDragStart() > 6) ++pressToken;
         if (e.mouseDownPosition.x < headerW || e.mods.isPopupMenu()) return;
+        if (dragMk >= 0 && dragMk < (int) view.project.markers.size())
+        {
+            // si trascina la bandierina
+            if (! mkMoved && e.getDistanceFromDragStart() < 4) return;
+            mkMoved = true;
+            view.project.markers[(size_t) dragMk].pos = view.snapped (view.sampleFor ((float) jmax (0, e.x - headerW)), e.mods);
+            view.repaint();
+            return;
+        }
         const auto s = view.snapped (view.sampleFor ((float) jmax (0, e.x - headerW)), e.mods);
         view.selStart = jmax ((int64) 0, jmin (downSample, s));
         view.selEnd = jmax (downSample, s);
         view.repaint();
+    }
+
+    void mouseUp (const MouseEvent&) override
+    {
+        ++pressToken;
+        if (dragMk >= 0 && mkMoved)
+        {
+            auto& ms = view.project.markers;
+            std::sort (ms.begin(), ms.end(), [] (const Marker& a, const Marker& b) { return a.pos < b.pos; });
+            view.markDirty();
+            view.repaint();
+        }
+        dragMk = -1;
+    }
+    void mouseMove (const MouseEvent& e) override
+    {
+        setMouseCursor (e.x >= headerW && markerAt (e.x) >= 0 ? MouseCursor::LeftRightResizeCursor : MouseCursor::NormalCursor);
+    }
+
+    void markerMenu (int mk)
+    {
+        PopupMenu m;
+        m.addItem (1, TR ("Rinomina marker"));
+        m.addItem (2, TR ("Elimina marker"));
+        m.addItem (3, TR ("Elimina tutti i marker"), view.project.markers.size() > 1);
+        m.showMenuAsync (PopupMenu::Options(), [sp = Component::SafePointer<Ruler> (this), mk] (int r) {
+            if (sp == nullptr) return;
+            auto& ms = sp->view.project.markers;
+            if (mk >= (int) ms.size()) return;
+            if (r == 1) sp->rename (mk);
+            if (r == 2) ms.erase (ms.begin() + mk);
+            if (r == 3) ms.clear();
+            if (r >= 2) { sp->view.markDirty(); sp->view.repaint(); }
+        });
+    }
+    void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override { view.scrolled (e, w); }
+    void mouseMagnify (const MouseEvent& e, float f) override { view.zoomAt (f, (float) jmax (0, e.x - headerW)); }
+
+    void rulerMenu (int x)
+    {
+        const auto at = view.snapped (view.sampleFor ((float) (x - headerW)), ModifierKeys());
+        PopupMenu m;
+        m.addItem (506, TR ("Marker qui"));
+        m.addItem (507, TR ("Vedi tutto il progetto"));
+        m.showMenuAsync (PopupMenu::Options(), [sp = Component::SafePointer<ProjectView> (&view), at] (int r) { if (sp != nullptr) sp->clipAction (r, at); });
     }
 
     void rename (int mk)
@@ -187,6 +242,8 @@ public:
 private:
     ProjectView& view;
     int64 downSample = 0;
+    int pressToken = 0, dragMk = -1;
+    bool mkMoved = false;
 };
 
 //==============================================================================
@@ -343,9 +400,10 @@ public:
         playLabel.setAlpha (on ? 1.0f : 0.4f);
     }
 
-    void setLevel (float l)
+    void setLevel (float l, bool input)
     {
         enablePlay();
+        if (input != showsInput) { showsInput = input; repaint (0, 0, headerW, getHeight()); }
         // lo stesso volume si muove anche dal mixer o dal telecomando
         const double v = jlimit (-60.0, 12.0, (double) track().volumeDb);
         if (play.isVisible() && ! play.isMouseButtonDown() && std::abs (play.getValue() - v) > 0.06) play.setValue (v, dontSendNotification);
@@ -363,7 +421,7 @@ public:
         else if (! view.engine.isRecording() && ! recPeaks.empty()) recPeaks.clear();
     }
     std::vector<float> recPeaks;
-    bool clipOn = false;
+    bool clipOn = false, showsInput = true;
     Rectangle<int> clipArea;
 
     void resized() override
@@ -419,10 +477,10 @@ public:
         g.fillRect (meterArea);
         const float db = Decibels::gainToDecibels (level, -60.0f);
         const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-        g.setColour (db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
+        g.setColour (showsInput ? (db > -1.0f ? col::red : col::accent) : db > -3.0f ? col::red : db > -12.0f ? col::orange : col::green);
         g.fillRect (meterArea.withWidth ((int) (meterArea.getWidth() * frac)));
         if (col::isLight()) { g.setColour (col::dim.withAlpha (0.45f)); g.drawRect (meterArea, 1); }
-        if (! track().midi && ! track().fx)
+        if (showsInput && ! track().midi && ! track().fx)      // spia CLIP dell'ingresso: solo quando si guarda l'ingresso
         {
             g.setColour (clipOn ? col::red : col::bg);
             g.fillRect (clipArea);
@@ -597,6 +655,13 @@ public:
         PopupMenu m;
         auto sp = Component::SafePointer<ProjectView> (&view);
         const int idx = index;
+        view.clipActions (m, at);
+        if (! view.isStudio())
+        {
+            m.showMenuAsync (PopupMenu::Options(), [sp, at] (int r) { if (sp != nullptr) sp->clipAction (r, at); });
+            return;
+        }
+        m.addSeparator();
        #if PALCO_STUDIO_FREE
         if (track().midi)
         {
@@ -605,6 +670,7 @@ public:
             m.addItem (2, TR ("Importa file MIDI..."), ok);
             m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) {
                 if (sp == nullptr) return;
+                sp->clipAction (r, at);
                 if (r == 1) sp->newMidiClip (idx, at);
                 if (r == 2) sp->chooseMidi (idx, at);
             });
@@ -612,17 +678,24 @@ public:
         }
        #endif
         m.addItem (1, can ? TR ("Importa audio...") : TR ("Importa audio... (solo sulle tracce audio)"), can);
-        m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) { if (r == 1 && sp != nullptr) sp->chooseImport (idx, at); });
+        m.showMenuAsync (PopupMenu::Options(), [sp, idx, at] (int r) {
+            if (sp == nullptr) return;
+            sp->clipAction (r, at);
+            if (r == 1) sp->chooseImport (idx, at);
+        });
     }
 
     // menu di una registrazione: tasto destro o pressione lunga
-    void clipMenu()
+    void clipMenu (int x)
     {
         drag = DragNone;
         view.setRubberBand ({});
         const int n = (int) view.selClips.size();
         if (n == 0) return;
+        const auto at = view.snapped (view.sampleFor ((float) (x - headerW)), ModifierKeys());
         PopupMenu m;
+        view.clipActions (m, at);
+        m.addSeparator();
         m.addItem (1, n == 1 ? TR ("Loop su questa clip") : TR ("Loop sulle ") + String (n) + TR (" clip selezionate"), ! view.engine.isRecording());
         m.addItem (2, TR ("Togli il loop"), view.project.loopOn);
         m.addSeparator();
@@ -636,8 +709,9 @@ public:
        #endif
         m.addItem (3, n == 1 ? TR ("Elimina...") : TR ("Elimina le ") + String (n) + TR (" clip..."), ! view.engine.isRecording());
         auto sp = Component::SafePointer<ProjectView> (&view);
-        m.showMenuAsync (PopupMenu::Options(), [sp] (int r) {
+        m.showMenuAsync (PopupMenu::Options(), [sp, at] (int r) {
             if (sp == nullptr) return;
+            sp->clipAction (r, at);
             if (r == 1) sp->loopOnClips();
             if (r == 2) { sp->bLoop.setToggleState (false, dontSendNotification); sp->toggleLoop(); }
             if (r == 3) sp->deleteSelectedClips();
@@ -653,7 +727,7 @@ public:
         view.grabKeyboardFocus();      // chiude un nome che si stava scrivendo: Canc e Spazio agiscono subito
         view.selTrack = index;
         drag = DragNone;
-        if (clipArea.expanded (6).contains (e.getPosition())) { view.engine.resetClip (index); clipOn = false; repaint (clipArea); return; }
+        if (showsInput && clipArea.expanded (6).contains (e.getPosition())) { view.engine.resetClip (index); clipOn = false; repaint (clipArea); return; }
         if (e.x < headerW) { view.repaint(); return; }
         const int ci = clipAt (e.x);
         auto& p = view.project;
@@ -701,23 +775,23 @@ public:
             {
                 view.selClips.insert (key);
                 view.repaint();
-                clipMenu();
+                clipMenu (e.x);
                 return;
             }
             if (view.isStudio()) { drag = DragMove; moved = false; downSample = view.sampleFor ((float) (e.x - headerW)); }
             else if (view.project.mode == Mode::Bridge) { drag = DragRubber; moved = false; clickSeeks = false; }   // qui le clip non si spostano: si trascina il riquadro
             if (view.selClips.count (key) > 0)
-                Timer::callAfterDelay (650, [sp = Component::SafePointer<TrackRow> (this), token = pressToken] {
-                    if (sp != nullptr && sp->pressToken == token) { ++sp->pressToken; sp->clipMenu(); }
+                Timer::callAfterDelay (650, [sp = Component::SafePointer<TrackRow> (this), token = pressToken, x = e.x] {
+                    if (sp != nullptr && sp->pressToken == token) { ++sp->pressToken; sp->clipMenu (x); }
                 });
         }
         else
         {
             if (! e.mods.isShiftDown()) view.selClips.clear();
-            if (view.isStudio() && e.mods.isPopupMenu()) { view.repaint(); laneMenu (e.x); return; }
+            if (e.mods.isPopupMenu()) { view.repaint(); laneMenu (e.x); return; }
             if (view.isStudio())
             {
-                drag = DragRubber;
+                drag = DragRubber; moved = false; clickSeeks = true;      // clic semplice: la linea del tempo va li
                 // dito (o mouse) tenuto fermo: stesso menu del tasto destro
                 Timer::callAfterDelay (650, [sp = Component::SafePointer<TrackRow> (this), token = pressToken, x = e.x] {
                     if (sp != nullptr && sp->pressToken == token) { ++sp->pressToken; sp->laneMenu (x); }
@@ -773,7 +847,7 @@ public:
         if (drag == DragRubber)
         {
             auto ev = e.getEventRelativeTo (&view.rowsComponent());
-            if (! view.isStudio() && ! moved && e.getDistanceFromDragStart() < 5) return;
+            if (! moved && e.getDistanceFromDragStart() < 5) return;
             moved = true;
             view.selectInRubber (Rectangle<int> (ev.getMouseDownPosition(), ev.getPosition()));
             return;
@@ -806,13 +880,16 @@ public:
         }
     }
 
+    void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override { if (! view.scrolled (e, w)) Component::mouseWheelMove (e, w); }
+    void mouseMagnify (const MouseEvent& e, float f) override { view.zoomAt (f, (float) jmax (0, e.x - headerW)); }
+
     void mouseUp (const MouseEvent& e) override
     {
         ++pressToken;
         if (drag == DragRubber)
         {
             view.setRubberBand ({});
-            if (! view.isStudio() && ! moved && clickSeeks) { view.engine.setPosition (view.sampleFor ((float) (e.x - headerW))); view.repaint(); }
+            if (! moved && clickSeeks) { view.engine.setPosition (view.sampleFor ((float) (e.x - headerW))); view.repaint(); }
         }
         if ((drag == DragTrimL || drag == DragTrimR) && moved) view.clipsEdited();
         // spostamento su un'altra traccia (una sola registrazione, stesso tipo di traccia)
@@ -1190,7 +1267,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     for (auto* c : { (Component*) &bSave, (Component*) &nameLabel, (Component*) &status, (Component*) &bStart, (Component*) &bPlay, (Component*) &bStop,
                      (Component*) &bRec, (Component*) &bLoop, (Component*) &bLoopMenu, (Component*) &timeLabel, (Component*) &lBpm, (Component*) &bpmEd,
                      (Component*) &sigEd, (Component*) &metroBtn, (Component*) &bViews[0], (Component*) &bViews[1],
-                     (Component*) &bZoomOut, (Component*) &bZoomIn, (Component*) &bNoSolo })
+                     (Component*) &bZoomOut, (Component*) &bZoomIn, (Component*) &bZoomAll, (Component*) &bMarker, (Component*) &bNoSolo })
         addAndMakeVisible (c);
     if (project.mode == Mode::Studio)
         for (auto* c : { &bSplit, &bUndo, &bRedo, &bSnap }) addAndMakeVisible (*c);
@@ -1212,7 +1289,7 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     cpuBtn.onClick = [this] { engine.resetXRuns(); lastXruns = 0; Diag::log ("Picchi azzerati"); };
     addAndMakeVisible (cpuBtn);
     bStart.onClick = [this] { if (! engine.isPlaying()) { engine.setPosition (0); scrollSec = 0; updateScrollBar(); repaint(); } };
-    bPlay.onClick = [this] { if (! engine.play()) deviceChanged(); updateTransportButtons(); };
+    bPlay.onClick = [this] { followPlay = true; if (! engine.play()) deviceChanged(); updateTransportButtons(); };
     bStop.onClick = [this] {
         const bool wasRec = engine.isRecording() || engine.isCounting();
         engine.stop();
@@ -1224,6 +1301,10 @@ ProjectView::ProjectView (AudioEngine& e, Project& p) : engine (e), project (p)
     bZoomOut.onClick = [this] { zoom (1.0 / 1.5); };
     bZoomIn.setTooltip (TR ("Ingrandisci la timeline (") + shortcut ("+") + ")");
     bZoomOut.setTooltip (TR ("Riduci la timeline (") + shortcut ("-") + ")");
+    bZoomAll.onClick = [this] { zoomAll(); };
+    bZoomAll.setTooltip (TR ("Vedi tutto il progetto"));
+    bMarker.onClick = [this] { addMarker(); };
+    bMarker.setTooltip (TR ("Metti un marker dove sta la linea del tempo (tasto M)"));
     bRemote.setTooltip ("Telecomando Wi-Fi: regola il mixer da un tablet o da un telefono");
     bRemote.onClick = [this] { if (onRemote) onRemote(); };
    #if ! PALCO_STUDIO_FREE
@@ -1448,19 +1529,62 @@ void ProjectView::updateScrollBar()
 
 void ProjectView::scrollBarMoved (ScrollBar*, double newStart)
 {
-    scrollSec = jmax (0.0, newStart);
-    ruler->repaint();
-    for (auto& r : rows) r->repaint();
+    scrollTo (newStart);
 }
 
 void ProjectView::zoom (double f)
 {
-    const double centre = engine.getPosition() / project.sampleRate;
-    pxPerSec = jlimit (2.0, 2000.0, pxPerSec * f);
-    const double visible = jmax (100, timelineArea.getWidth() - headerW) / pxPerSec;
-    scrollSec = jmax (0.0, centre - visible * 0.3);
+    // attorno alla linea del tempo, se si vede; altrimenti al centro di quello che stai guardando
+    const double laneW = jmax (100, timelineArea.getWidth() - headerW);
+    const double x = xFor (engine.getPosition());
+    zoomAt (f, (float) (x >= 0.0 && x <= laneW ? x : laneW * 0.5));
+}
+
+void ProjectView::zoomAt (double f, float x)
+{
+    const double laneW = jmax (100, timelineArea.getWidth() - headerW);
+    const double under = x / pxPerSec + scrollSec;
+    const double fit = laneW / jmax (1.0, project.endSample() / project.sampleRate * 1.03);      // tutto il progetto, anche di ore
+    pxPerSec = jlimit (jmin (2.0, fit), 2000.0, pxPerSec * f);
+    scrollSec = jmax (0.0, under - x / pxPerSec);
     updateScrollBar();
     repaint();
+}
+
+void ProjectView::zoomAll()
+{
+    const double laneW = jmax (100, timelineArea.getWidth() - headerW);
+    pxPerSec = jlimit (0.001, 2000.0, laneW / jmax (1.0, project.endSample() / project.sampleRate * 1.03));
+    scrollSec = 0.0;
+    updateScrollBar();
+    repaint();
+}
+
+void ProjectView::scrollTo (double sec)
+{
+    const double laneW = jmax (100, timelineArea.getWidth() - headerW);
+    scrollSec = jlimit (0.0, jmax (0.0, hScroll.getMaximumRangeLimit() - laneW / pxPerSec), sec);
+    // hai spostato tu la vista: non si torna indietro da soli finche la linea del tempo non rientra
+    const double x = xFor (engine.getPosition());
+    followPlay = x >= 0.0 && x <= laneW * 0.9;
+    updateScrollBar();
+    repaint();
+}
+
+// due dita sul touchpad o rotella: destra-sinistra nel tempo, con Cmd/Ctrl lo zoom
+bool ProjectView::scrolled (const MouseEvent& e, const MouseWheelDetails& w)
+{
+    const float x = (float) jmax (0, e.x - headerW);
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    {
+        if (w.deltaY != 0.0f) zoomAt (std::pow (4.0, (double) w.deltaY), x);
+        return true;
+    }
+    const bool shift = e.mods.isShiftDown();
+    if (! shift && std::abs (w.deltaX) <= std::abs (w.deltaY)) return false;
+    const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
+    scrollTo (scrollSec - d * (w.isSmooth ? 600.0 : 300.0) / pxPerSec);
+    return true;
 }
 
 //==============================================================================
@@ -1709,6 +1833,7 @@ void ProjectView::trackMenu (int track, Component* target)
     m.addItem (3, TR ("Sposta a sinistra / in alto"), track > 0);
     m.addItem (4, TR ("Sposta a destra / in basso"), track + 1 < (int) project.tracks.size());
     m.addItem (5, TR ("Apri EQ..."));
+    if (canClean (track)) m.addItem (8, TR ("Pulisci..."), ! engine.isRecording());
     const bool pagesOn = project.mode == Mode::Rehearsal || (project.mode == Mode::Bridge && project.pages.size() > 0);
     if (! t.fx)
     {
@@ -1777,6 +1902,7 @@ void ProjectView::trackPicked (int track, int r)
             refreshTracks();
         }
         else if (r == 5) openEqEditor (track);
+        else if (r == 8) showClean (track);
         else if (r >= 1200)
         {
             const auto keys = look::iconKeys();
@@ -1787,6 +1913,19 @@ void ProjectView::trackPicked (int track, int r)
         else if (r >= 1000) setTracksColour (track, r >= 1100, r % 100);
         else if (r >= 100) { tk.page = r - 100; markDirty(); refreshTracks(); }
         else if (r == 9) { selTrack = track; deleteSelectedTrack(); }
+}
+
+void ProjectView::newTrackMenu (Component* target)
+{
+    PopupMenu m;
+    m.addItem (1, TR ("Nuova traccia audio"));
+    m.addItem (2, TR ("Nuova traccia stereo"));
+    m.addItem (3, TR ("Nuova traccia MIDI"));
+    auto sp = Component::SafePointer<ProjectView> (this);
+    // la traccia nuova ricostruisce il mixer: si fa a menu chiuso
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [sp] (int r) {
+        if (r > 0) MessageManager::callAsync ([sp, r] { if (sp != nullptr && ! sp->engine.isRecording()) sp->addTrack (r == 3, r == 2); });
+    });
 }
 
 void ProjectView::addTrack (bool midi, bool stereo)
@@ -1816,9 +1955,10 @@ void ProjectView::addTrack (bool midi, bool stereo)
     viewport.setViewPosition (0, rowsHolder.getHeight());
 }
 
-void ProjectView::addMarker()
+void ProjectView::addMarker() { addMarker (engine.getPosition()); }
+
+void ProjectView::addMarker (int64 pos)
 {
-    const auto pos = engine.getPosition();
     project.markers.push_back ({ "Marker " + String ((int) project.markers.size() + 1), pos });
     std::sort (project.markers.begin(), project.markers.end(), [] (const Marker& a, const Marker& b) { return a.pos < b.pos; });
     markDirty();
@@ -1945,11 +2085,11 @@ void ProjectView::copySelection (bool cut)
     if (cut) deleteSelectedClips();
 }
 
-void ProjectView::paste()
+void ProjectView::paste (int64 where)
 {
     if (clipboard.empty() || engine.isRecording()) return;
     pushUndo();
-    const auto at = snapped (engine.getPosition(), ModifierKeys::currentModifiers);
+    const auto at = where >= 0 ? where : snapped (engine.getPosition(), ModifierKeys::currentModifiers);
     selClips.clear();
     for (auto& cc : clipboard)
     {
@@ -1963,10 +2103,65 @@ void ProjectView::paste()
     clipsEdited();
 }
 
-void ProjectView::splitAtPlayhead()
+void ProjectView::duplicateSelection()
+{
+    if (selClips.empty() || engine.isRecording()) return;
+    pushUndo();
+    int64 a = std::numeric_limits<int64>::max(), b = 0;
+    for (auto& k : selClips) { auto& c = project.tracks[(size_t) k.first].clips[(size_t) k.second]; a = jmin (a, c.start); b = jmax (b, c.end()); }
+    std::set<std::pair<int, int>> fresh;
+    for (auto& k : selClips)
+    {
+        auto& clips = project.tracks[(size_t) k.first].clips;
+        auto c = clips[(size_t) k.second];
+        c.start += b - a;
+        clips.push_back (c);
+        fresh.insert ({ k.first, (int) clips.size() - 1 });
+    }
+    selClips = fresh;
+    clipsEdited();
+}
+
+// voci del tasto destro (o dito tenuto premuto) comuni a clip e spazio vuoto
+void ProjectView::clipActions (PopupMenu& m, int64)
+{
+    const bool ok = ! engine.isRecording(), sel = ! selClips.empty();
+    if (isStudio())
+    {
+        if (sel)
+        {
+            m.addItem (501, TR ("Taglia"), ok);
+            m.addItem (502, TR ("Copia"));
+        }
+        m.addItem (503, TR ("Incolla qui"), ok && ! clipboard.empty());
+        if (sel)
+        {
+            m.addItem (504, TR ("Duplica"), ok);
+            m.addItem (505, TR ("Dividi qui"), ok);
+        }
+    }
+    m.addItem (506, TR ("Marker qui"));
+    m.addItem (507, TR ("Vedi tutto il progetto"));
+    if (sel && canClean (selClips.begin()->first)) { m.addSeparator(); m.addItem (508, TR ("Pulisci..."), ok); }
+}
+
+void ProjectView::clipAction (int id, int64 at)
+{
+    if (id == 501) copySelection (true);
+    if (id == 502) copySelection (false);
+    if (id == 503) paste (at);
+    if (id == 504) duplicateSelection();
+    if (id == 505) splitAt (at);
+    if (id == 506) addMarker (at);
+    if (id == 507) zoomAll();
+    if (id == 508 && ! selClips.empty()) showClean (selClips.begin()->first);
+}
+
+void ProjectView::splitAtPlayhead() { splitAt (snapped (engine.getPosition(), ModifierKeys::currentModifiers)); }
+
+void ProjectView::splitAt (int64 at)
 {
     if (engine.isRecording()) return;
-    const auto at = snapped (engine.getPosition(), ModifierKeys::currentModifiers);
     std::vector<std::pair<int, int>> targets (selClips.begin(), selClips.end());
     if (targets.empty() && selTrack >= 0 && selTrack < (int) project.tracks.size())
         for (int i = 0; i < (int) project.tracks[(size_t) selTrack].clips.size(); ++i) targets.push_back ({ selTrack, i });
@@ -2328,7 +2523,16 @@ void ProjectView::closePluginEditors (int track)
 void ProjectView::closePluginWindow (PluginWindow* w)
 {
     auto sp = Component::SafePointer<ProjectView> (this);
-    MessageManager::callAsync ([sp, w] { if (sp != nullptr) sp->pluginWindows.removeObject (w); });
+    MessageManager::callAsync ([sp, w] {
+        if (sp == nullptr || ! sp->pluginWindows.contains (w)) return;
+        const int t = w->track, s = w->slot;
+        sp->pluginWindows.removeObject (w);
+        if (sp->engine.isRecording() || t >= (int) sp->project.tracks.size()) return;
+        auto& slot = sp->project.tracks[(size_t) t].plugins[(size_t) s];
+        const auto before = slot.activeState();
+        sp->engine.capturePluginState (t, s);
+        if (slot.activeState() != before) sp->markDirty();
+    });
 }
 
 void ProjectView::openEqEditor (int track)
@@ -2834,6 +3038,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             if (t.midi) add (m, TR ("Nuova clip MIDI al cursore"), [track] (ProjectView& v) { v.newMidiClip (track, v.engine.getPosition()); }, ok);
             add (m, TR ("Importa file MIDI al cursore..."), [track] (ProjectView& v) { v.chooseMidi (track, v.engine.getPosition()); }, ok);
            #endif
+            if (canClean (track)) add (m, TR ("Pulisci..."), [track] (ProjectView& v) { v.showClean (track); }, ok);
             add (m, TR ("Elimina traccia..."), [track] (ProjectView& v) { v.selTrack = track; v.deleteSelectedTrack(); }, ok);
         }
         m.addSeparator();
@@ -2844,7 +3049,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
             withActions (p, [sp] (int r) { if (sp != nullptr) sp.getComponent()->mixer->pagePicked (r); });
             m.addSubMenu ("Pagine", p);
         }
-        add (m, TR ("Nuovo marker al cursore"), [] (ProjectView& v) { v.addMarker(); });
+        add (m, TR ("Nuovo marker al cursore"), [] (ProjectView& v) { v.addMarker(); }, true, false, "M");
     }
     else if (name == "Audio")
     {
@@ -2892,6 +3097,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         }
         add (m, TR ("Ingrandisci"), [] (ProjectView& v) { v.zoom (1.5); }, true, false, shortcut ("+"));
         add (m, TR ("Riduci"), [] (ProjectView& v) { v.zoom (1.0 / 1.5); }, true, false, shortcut ("-"));
+        add (m, TR ("Vedi tutto il progetto"), [] (ProjectView& v) { v.zoomAll(); });
         m.addSeparator();
         PopupMenu th;
         const bool can = ok && ! stressRunning();
@@ -2990,6 +3196,74 @@ void ProjectView::checkPluginsAfterOpen()
     }
 }
 
+// "Pulisci": toglie da una traccia i rientri delle altre
+bool ProjectView::canClean (int track) const
+{
+    if (project.mode == Mode::Bridge || track < 0 || track >= (int) project.tracks.size()) return false;
+    auto& t = project.tracks[(size_t) track];
+    return ! t.midi && ! t.fx && ! t.clips.empty();
+}
+
+void ProjectView::showClean (int track)
+{
+    if (! canClean (track) || engine.isRecording()) return;
+    engine.stop();
+    updateTransportButtons();
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (new CleanPanel (*this, engine, project, track));
+    o.dialogTitle = TR ("Pulisci: ") + project.tracks[(size_t) track].name;
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    o.launchAsync();
+}
+
+void ProjectView::addCleanedTrack (int from, const String& name, const File& wav, int64 start, int64 length)
+{
+    if (engine.isRecording()) engine.stop();
+    if (from < 0 || from >= (int) project.tracks.size() || project.tracks[(size_t) from].name != name) from = (int) project.tracks.size() - 1;
+    // la traccia nuova nasce uguale alla prima (volume, pan, EQ, mandate, plugin) e le sta sotto
+    engine.stop();
+    engine.capturePluginStates();
+    Track t = project.tracks[(size_t) from];
+    const auto plugs = t.plugins;
+    for (auto& p : t.plugins) p = {};
+    t.name = name + TR (" pulita");
+    t.arm = t.monitor = t.mute = t.solo = false;
+    t.input = -1;
+    t.clips.clear();
+    Clip c;
+    c.file = wav.getRelativePathFrom (project.folder).replaceCharacter ('\\', '/');
+    c.start = start;
+    c.length = length;
+    t.clips.push_back (c);
+    const int at = from + 1;
+    for (int i = at; i < (int) project.tracks.size(); ++i) closePluginEditors (i);
+    eqWindows.clear();
+    midiWindow.reset();
+    project.tracks[(size_t) from].mute = true;              // l'originale resta, zitto: se no si sentirebbero tutte e due
+    project.tracks.insert (project.tracks.begin() + at, t);
+    engine.addTrackChain();
+    engine.moveTrackChain ((int) project.tracks.size() - 1, at);
+    undoStack.clear(); redoStack.clear();                   // le fotografie delle clip sono in ordine di traccia
+    engine.rebuild();
+    for (int s = 0; s < 4; ++s)
+        if (plugs[(size_t) s].id.isNotEmpty())
+        {
+            String err;
+            if (engine.setPlugin (at, s, plugs[(size_t) s], err) && plugs[(size_t) s].bypass) engine.setBypass (at, s, true);
+        }
+    engine.updateTrackFlags();
+    selTrack = at;
+    selClips.clear();
+    markDirty();
+    refreshTracks();
+    AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Pulisci"),
+        TR ("Fatto: la traccia pulita \xc3\xa8 sotto l'originale. L'originale \xc3\xa8 rimasta com'era, con il Mute acceso: usa M per confrontarle."));
+}
+
 void ProjectView::showExport()
 {
     engine.stop();
@@ -3075,18 +3349,9 @@ void ProjectView::saveCommand (std::function<void (File)> onSaved)
         return;
     }
     // primo salvataggio: nome e cartella scelti adesso
-    auto* aw = new AlertWindow (TR ("Salva il progetto"), TR ("Nome del progetto (dopo scegli la cartella):"), MessageBoxIconType::NoIcon, this);
-    aw->addTextEditor ("n", Project::modeName (project.mode) + " " + Time::getCurrentTime().formatted ("%d-%m-%Y"));
-    aw->addButton (TR ("Avanti"), 1, KeyPress (KeyPress::returnKey));
-    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
-    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw, onSaved] (int r) {
-        auto n = aw->getTextEditorContents ("n").trim();
-        if (r != 1 || n.isEmpty()) return;
-        chooser = std::make_unique<FileChooser> (TR ("Cartella dove salvare il progetto"), dawDocumentsFolder());
-        dawDocumentsFolder().createDirectory();
-        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, n, onSaved] (const FileChooser& fc) {
-            auto dir = fc.getResult();
-            if (! dir.isDirectory()) return;
+    dawDocumentsFolder().createDirectory();
+    askNameAndPlace (TR ("Salva il progetto"), dawDocumentsFolder(), Project::modeName (project.mode) + " " + Time::getCurrentTime().formatted ("%d-%m-%Y"),
+        [this, onSaved] (File dir, String n) {
             File pdaw;
             String err;
             project.untitled = false;   // la copia non e piu "senza nome"
@@ -3098,23 +3363,24 @@ void ProjectView::saveCommand (std::function<void (File)> onSaved)
             Diag::log ("Progetto nuovo salvato: " + pdaw.getFullPathName());
             if (onSaved) onSaved (pdaw);
         });
-    }), true);
+}
+
+// una finestra sola: il nome si scrive in alto e il posto si sceglie sotto
+void ProjectView::askNameAndPlace (const String& title, const File& where, const String& name, std::function<void (File, String)> done)
+{
+    chooser = std::make_unique<FileChooser> (title, where.getChildFile (File::createLegalFileName (name)));
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles, [done] (const FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (f == File()) return;
+        const auto n = (f.hasFileExtension ("pdaw") ? f.getFileNameWithoutExtension() : f.getFileName()).trim();
+        if (n.isNotEmpty() && f.getParentDirectory().isDirectory()) done (f.getParentDirectory(), n);
+    });
 }
 
 void ProjectView::saveAs()
 {
     engine.stop();
-    auto* aw = new AlertWindow (TR ("Salva con nome"), TR ("Nuovo nome del progetto (dopo scegli la cartella):"), MessageBoxIconType::NoIcon, this);
-    aw->addTextEditor ("n", project.name + TR (" copia"));
-    aw->addButton (TR ("Avanti"), 1, KeyPress (KeyPress::returnKey));
-    aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
-    aw->enterModalState (true, ModalCallbackFunction::create ([this, aw] (int r) {
-        auto n = aw->getTextEditorContents ("n").trim();
-        if (r != 1 || n.isEmpty()) return;
-        chooser = std::make_unique<FileChooser> (TR ("Cartella dove salvare"), project.folder.getParentDirectory());
-        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this, n] (const FileChooser& fc) {
-            auto dir = fc.getResult();
-            if (! dir.isDirectory()) return;
+    askNameAndPlace (TR ("Salva con nome"), project.folder.getParentDirectory(), project.name + TR (" copia"), [this] (File dir, String n) {
             File pdaw;
             String err;
             if (! ProjectFiles::copyTo (engine, project, dir, n, pdaw, err))
@@ -3123,8 +3389,7 @@ void ProjectView::saveAs()
                 return;
             }
             if (onOpenFile) onOpenFile (pdaw);
-        });
-    }), true);
+    });
 }
 
 void ProjectView::collectAll()
@@ -3218,7 +3483,7 @@ void ProjectView::showInfo()
 {
     String s;
     s << APP_NAME " " << DAW_VERSION_TEXT << "\n"
-      << String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia\n\n")
+      << String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia\n") << "MP3: LAME (lame.sourceforge.io)\n\n"
       << TR ("Progetto: ") << (project.untitled ? String (TR ("nuovo, non ancora salvato")) : project.name) << "\n"
       << TR ("Cartella: ") << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
       << TR ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"
@@ -3285,6 +3550,7 @@ bool ProjectView::keyPressed (const KeyPress& k)
     if (code == KeyPress::spaceKey) { togglePlay(); return true; }
     if (! cmd && (ch == 'r' || code == 'R')) { toggleRecord(); return true; }
     if (! cmd && (ch == 'l' || code == 'L')) { bLoop.setToggleState (! bLoop.getToggleState(), dontSendNotification); toggleLoop(); return true; }
+    if (! cmd && (ch == 'm' || code == 'M')) { addMarker(); return true; }
     if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey) { deleteSelectedClips(); return true; }
     if (code == KeyPress::homeKey) { bStart.onClick(); return true; }
     if (cmd && (code == 'S' || ch == 's')) { bSave.onClick(); return true; }
@@ -3320,14 +3586,23 @@ void ProjectView::timerCallback()
     if (! counting && bRec.getToggleState() != engine.isRecording()) updateTransportButtons();
     if (bPlay.getToggleState() != (engine.isPlaying() && ! engine.isRecording())) updateTransportButtons();
 
-    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setLevel (engine.getInputLevel (i));
+    // una barra sola: PLAY = quello che va al mix; REC e fermo con R acceso = ingresso. Nel Bridge sempre l'ingresso
+    for (int i = 0; i < (int) rows.size() && i < (int) project.tracks.size(); ++i)
+    {
+        const bool bridge = project.mode == Mode::Bridge, armed = project.tracks[(size_t) i].arm && ! project.tracks[(size_t) i].fx;
+        const bool rec = engine.isRecording(), play = engine.isPlaying() && ! rec;
+        const bool input = bridge || (armed && ! play);
+        const bool off = ! input && ! play && ! rec && project.mode == Mode::Studio;
+        rows[(size_t) i]->setLevel (off ? 0.0f : input ? engine.getInputLevel (i) : engine.getOutputLevel (i), input);
+    }
 
     if (pos != lastPos)
     {
         lastPos = pos;
         const double laneW = jmax (100, timelineArea.getWidth() - headerW);
         const double x = (pos / project.sampleRate - scrollSec) * pxPerSec;
-        if (engine.isPlaying() && (x > laneW * 0.9 || x < 0))
+        if (x >= 0 && x <= laneW * 0.9) followPlay = true;
+        if (engine.isPlaying() && followPlay && (x > laneW * 0.9 || x < 0))
             scrollSec = jmax (0.0, pos / project.sampleRate - laneW * 0.1 / pxPerSec);
         updateScrollBar();
         ruler->repaint();
@@ -3338,8 +3613,13 @@ void ProjectView::timerCallback()
     if (engine.takeNewRecordings()) { keepNewClips(); markDirty(); refreshTracks(); }
     if (project.dirty && ++autosaveTicks > 2 * uiHz && ! engine.isRecording())
     {
+        // mai interrogare i plugin mentre si suona: qualcuno (Kontakt, Guitar Rig) si inceppa. Le loro impostazioni
+        // si leggono quando chiudi la finestra, quando salvi e ogni tanto da fermo
         autosaveTicks = 0;
-        engine.backupProject();
+        const auto now = Time::getMillisecondCounter();
+        const bool plugins = ! engine.liveInUse() && now - lastPluginRead > 30000;
+        if (plugins) lastPluginRead = now;
+        engine.backupProject (plugins);
     }
     if (status.getTooltip() != status.getText()) status.setTooltip (status.getText());      // lo spazio e poco: il testo intero si legge fermandosi sopra
     if (noteTicks > 0 && --noteTicks == 0) note.setVisible (false);
@@ -3434,6 +3714,8 @@ void ProjectView::resized()
     auto row2 = top.removeFromTop (h2);
     bZoomIn.setBounds (row2.removeFromRight (46).reduced (2, 0));
     bZoomOut.setBounds (row2.removeFromRight (46).reduced (2, 0));
+    bZoomAll.setBounds (row2.removeFromRight (46).reduced (2, 0));
+    bMarker.setBounds (row2.removeFromRight (46).reduced (2, 0));
     // tablet in verticale: nomi piu corti, cosi si leggono interi
     const int full2 = (project.mode == Mode::Studio ? 1042 : bStress.isVisible() ? 890 : 754) + 6;
     const bool tight = row2.getWidth() < full2;

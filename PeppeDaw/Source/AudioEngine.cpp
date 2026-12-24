@@ -164,19 +164,32 @@ void AudioEngine::setProject (Project* p)
     rebuild();
 }
 
+void AudioEngine::capturePluginState (int track, int s)
+{
+    if (project == nullptr || track < 0 || track >= (int) project->tracks.size() || track >= (int) chains.size() || s < 0 || s > 3) return;
+    if (auto* p = chains[(size_t) track]->slot[(size_t) s].get())
+    {
+        MemoryBlock mb;
+        p->getStateInformation (mb);
+        auto& slot = project->tracks[(size_t) track].plugins[(size_t) s];
+        slot.setActiveState (mb.toBase64Encoding());
+        slot.params = PluginHost::snapshotParams (*p);
+    }
+}
+
 void AudioEngine::capturePluginStates()
 {
     if (project == nullptr) return;
-    for (size_t i = 0; i < project->tracks.size() && i < chains.size(); ++i)
-        for (int s = 0; s < 4; ++s)
-            if (auto* p = chains[i]->slot[(size_t) s].get())
-            {
-                MemoryBlock mb;
-                p->getStateInformation (mb);
-                auto& slot = project->tracks[i].plugins[(size_t) s];
-                slot.setActiveState (mb.toBase64Encoding());
-                slot.params = PluginHost::snapshotParams (*p);
-            }
+    for (int i = 0; i < (int) project->tracks.size(); ++i)
+        for (int s = 0; s < 4; ++s) capturePluginState (i, s);
+}
+
+bool AudioEngine::liveInUse() const
+{
+    if (project == nullptr) return false;
+    if (playing.load() || recording.load() || isCounting() || project->mode == Mode::Bridge) return true;
+    for (auto& t : project->tracks) if (t.monitor && ! t.fx) return true;
+    return false;
 }
 
 void AudioEngine::saveProject()
@@ -189,10 +202,10 @@ void AudioEngine::saveProject()
 
 File AudioEngine::backupFile() { return PluginHost::dataFolder().getChildFile ("Backup").getChildFile ("lavoro_non_salvato.pdaw"); }
 
-bool AudioEngine::backupProject()
+bool AudioEngine::backupProject (bool readPlugins)
 {
     if (project == nullptr) return false;
-    capturePluginStates();
+    if (readPlugins) capturePluginStates();
     return project->saveTo (backupFile(), true);
 }
 
@@ -225,6 +238,7 @@ bool AudioEngine::loadSlot (int track, int slot, String& error)
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
     auto inst = plugins.create (ps.activeId(), ps.activeState(), curRate, curBlock, error);
     if (inst == nullptr) { Diag::error ("Plugin non caricato: " + ps.activeName() + "  (" + error + ")"); return false; }
+    inst->setPlayHead (&clock);
     std::unique_ptr<AudioProcessor> old;
     {
         const SpinLock::ScopedLockType sl (chains[(size_t) track]->lock);
@@ -251,6 +265,7 @@ bool AudioEngine::setPlugin (int track, int slot, const PluginSlot& s, String& e
     if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
     auto inst = plugins.create (s.activeId(), s.activeState(), curRate, curBlock, error);
     if (inst == nullptr) return false;
+    inst->setPlayHead (&clock);
     std::unique_ptr<AudioProcessor> old;
     {
         const SpinLock::ScopedLockType sl (chains[(size_t) track]->lock);
@@ -726,6 +741,18 @@ String AudioEngine::deviceDescription() const
     return TR ("Nessuna scheda audio");
 }
 
+// per il registro: ingresso e uscita sono la stessa scheda o due diverse?
+String AudioEngine::deviceDetails() const
+{
+    const auto s = deviceManager.getAudioDeviceSetup();
+    String t = deviceDescription();
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+        t << "   ingresso: " << (s.inputDeviceName.isEmpty() ? String ("nessuno") : s.inputDeviceName) << " (" << d->getActiveInputChannels().countNumberOfSetBits() << " canali)"
+          << "   uscita: " << (s.outputDeviceName.isEmpty() ? String ("nessuna") : s.outputDeviceName) << " (" << d->getActiveOutputChannels().countNumberOfSetBits() << " canali)"
+          << "   ritardo in/out: " << d->getInputLatencyInSamples() << "/" << d->getOutputLatencyInSamples();
+    return t;
+}
+
 StringArray AudioEngine::getInputNames() const
 {
     StringArray out;
@@ -824,6 +851,7 @@ void AudioEngine::fadeOutputs (bool down)
 bool AudioEngine::play()
 {
     if (project == nullptr || ! rateMatches()) return false;
+    if (! playing.load()) startExam();
     playing = true;
     return true;
 }
@@ -957,6 +985,7 @@ void AudioEngine::stop()
             }
         }
     }
+    endExam ("play");
     if (done.empty() || project == nullptr) return;
     Diag::log ("Registrazione fermata");
     bool added = false;
@@ -1003,10 +1032,59 @@ void AudioEngine::beginExport()
         for (auto& c : t->clips) c->reader->setReadTimeout (5000);
         if (t->chain) t->chain->allNotesOff = true;
     }
+    startExam();
+}
+
+
+void AudioEngine::setAudition (std::shared_ptr<Audition> a)
+{
+    const ScopedLock sl (lock);
+    if (audition == nullptr) auditionPos = 0;
+    std::swap (audition, a);        // quello vecchio si libera qui, fuori dal thread audio
+}
+
+// Esame del suono: parte con il play e con l'esportazione, il risultato va nel registro
+void AudioEngine::startExam()
+{
+    for (auto& c : chains)
+    {
+        const SpinLock::ScopedLockType sl (c->lock);
+        for (auto& x : c->exam) x = {};
+    }
+    mixExam = {};
+    exportPeak = 0.0;
+    examXruns = getXRuns();
+    examOn = true;
+}
+
+void AudioEngine::endExam (const String& what)
+{
+    if (! examOn.exchange (false) || project == nullptr) return;
+    StringArray lines;
+    for (size_t t = 0; t < chains.size() && t < project->tracks.size(); ++t)
+        for (int s = 0; s < 4; ++s)
+        {
+            PluginExam x;
+            {
+                const SpinLock::ScopedLockType sl (chains[t]->lock);
+                if (chains[t]->slot[(size_t) s] == nullptr) continue;
+                x = chains[t]->exam[(size_t) s];
+            }
+            if (x.blocks < 100) continue;       // spento o provato per un attimo
+            lines.add ("   " + project->tracks[t].name + ", " + project->tracks[t].plugins[(size_t) s].activeName() + ": " + x.describe());
+        }
+    const bool exported = mixExam.blocks > 0;
+    if (lines.isEmpty() && ! exported) return;
+    Diag::log ("Esame del suono (" + what + "), blocco " + String (curBlock) + ", " + String (curRate, 0) + " Hz, progetto " + String (project->sampleRate, 0)
+               + " Hz" + (exported ? String() : ", picchi della scheda durante il play: " + String (jmax (0, getXRuns() - examXruns))));
+    for (auto& l : lines) Diag::log (l);
+    if (exported) Diag::log ("   Mix finale: regolarita " + String (mixExam.worst(), 2) + ", livello massimo " + String (Decibels::gainToDecibels (exportPeak), 1) + " dB"
+                             + (exportPeak > 1.0 ? "  <<< SUPERA LO ZERO: abbassare il master" : ""));
 }
 
 void AudioEngine::endExport()
 {
+    endExam ("esportazione");
     {
         const ScopedLock sl (lock);
         for (auto& t : rt)
@@ -1023,9 +1101,19 @@ void AudioEngine::renderOffline (int64 pos, int n, AudioBuffer<float>& master)
     const ScopedLock sl (lock);
     trackMidi.clear();
     midiValid = false;
-    renderTracks (nullptr, 0, nullptr, 0, n, 0, pos, true, false, true, master, listenBuf);
-    // Bridge: il mix esportato e quello del riascolto
-    if (project->mode == Mode::Bridge) for (int c = 0; c < 2; ++c) master.copyFrom (c, 0, listenBuf, c, 0, n);
+    // mai blocchi piu lunghi di quelli per cui i plugin sono stati preparati: come quando si suona
+    const int step = jmax (16, curBlock);
+    for (int done = 0; done < n; done += step)
+    {
+        const int len = jmin (step, n - done);
+        trackMidi.clear();
+        renderTracks (nullptr, 0, nullptr, 0, len, 0, pos + done, true, false, true, masterBuf, listenBuf);
+        // Bridge: il mix esportato e quello del riascolto
+        auto& from = project->mode == Mode::Bridge ? listenBuf : masterBuf;
+        for (int c = 0; c < 2; ++c) master.copyFrom (c, done, from, c, 0, len);
+        if (len == curBlock) mixExam.add (from.getReadPointer (0), len);
+        exportPeak = jmax (exportPeak, (double) from.getMagnitude (0, len));
+    }
 }
 
 void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
@@ -1203,10 +1291,21 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         {
             const ScopedLock pl (p->getCallbackLock());
             Diag::audioSpot() = ch.spot[(size_t) s];
-            const bool timed = stats.on.load (std::memory_order_relaxed);
+            const bool look = examOn.load (std::memory_order_relaxed) && n == curBlock;
+            const bool timed = look || stats.on.load (std::memory_order_relaxed);
+            if (look) ch.exam[(size_t) s].in.add (pluginBuf.getReadPointer (0), n);
             const int64 t0 = timed ? Time::getHighResolutionTicks() : 0;
             if (! p->isSuspended()) p->processBlock (view, midi);
-            if (timed) ch.ticks[(size_t) s] += Time::getHighResolutionTicks() - t0;
+            if (timed)
+            {
+                const int64 dt = Time::getHighResolutionTicks() - t0;
+                ch.ticks[(size_t) s] += dt;
+                if (look)
+                {
+                    ch.exam[(size_t) s].time (Time::highResolutionTicksToSeconds (dt) * 1000.0, 1000.0 * n / jmax (1.0, curRate));
+                    ch.exam[(size_t) s].out.add (pluginBuf.getReadPointer (0), n);
+                }
+            }
             Diag::audioSpot() = nullptr;
         }
         if (isBad (pluginBuf.getReadPointer (0), n) || (chs > 1 && isBad (pluginBuf.getReadPointer (1), n)))
@@ -1245,11 +1344,32 @@ static void rampAdd (float* dst, const float* src, float g0, float g1, int n)
     for (int i = 0; i < n; ++i) { dst[i] += src[i] * g; g += step; }
 }
 
+void AudioEngine::updateClock (int64 pos, bool play, bool rec)
+{
+    const double quarter = project->sampleRate * 60.0 / jmax (1.0, project->bpm);     // campioni in un quarto
+    const double ppq = (double) pos / quarter, bar = project->barSamples() / quarter;
+    auto& c = clock.info;
+    c.setTimeInSamples (pos);
+    c.setTimeInSeconds ((double) pos / project->sampleRate);
+    c.setBpm (project->bpm);
+    c.setTimeSignature (AudioPlayHead::TimeSignature { project->sigNum, project->sigDen });
+    c.setPpqPosition (ppq);
+    if (bar > 0.0)
+    {
+        const double b = std::floor (ppq / bar);
+        c.setPpqPositionOfLastBarStart (b * bar);
+        c.setBarCount ((int64) b);
+    }
+    c.setIsPlaying (play);
+    c.setIsRecording (play && rec);
+}
+
 void AudioEngine::renderTracks (const float* const* in, int numIn, float* const* out, int numOut, int n, int midiOffset,
                                 int64 pos, bool play, bool rec, bool offline, AudioBuffer<float>& master, AudioBuffer<float>& listen)
 {
     master.clear (0, n);
     listen.clear (0, n);
+    updateClock (pos, play, rec);
     const Mode mode = project->mode;
     const bool bridge = mode == Mode::Bridge, rehearsal = mode == Mode::Rehearsal, studio = mode == Mode::Studio;
     const bool check = bridge && soundcheck.load() && play;
@@ -1646,7 +1766,7 @@ void AudioEngine::processDevice (const float* const* in, int numIn, float* const
     int done = 0;
     while (done < n)
     {
-        int len = n - done;
+        int len = jmin (n - done, jmax (16, curBlock));
         const bool counting = countRemaining.load() > 0;
         if (counting) len = (int) jmin ((int64) len, countRemaining.load());
         const bool play = playing.load();
@@ -1714,6 +1834,29 @@ void AudioEngine::processDevice (const float* const* in, int numIn, float* const
             position.store (next);
         }
         done += len;
+    }
+
+    if (audition != nullptr && ! playing.load() && ! recording.load() && countRemaining.load() <= 0)
+    {
+        auto& a = *audition;
+        const int len = jmin (a.before.getNumSamples(), a.after.getNumSamples()), chs = jmin (a.before.getNumChannels(), a.after.getNumChannels());
+        const int pair = jmax (0, masterPair);
+        const float target = auditionAfter.load() ? 1.0f : 0.0f, step = 1.0f / (0.015f * (float) curRate), edge = 0.01f * (float) curRate;
+        if (len > 0 && chs > 0)
+            for (int i = 0; i < n; ++i)
+            {
+                if (auditionPos >= len) auditionPos = 0;
+                auditionMix = target > auditionMix ? jmin (target, auditionMix + step) : jmax (target, auditionMix - step);
+                const float g = jmin (1.0f, (float) auditionPos / edge, (float) (len - 1 - auditionPos) / edge);
+                for (int c = 0; c < 2; ++c)
+                {
+                    if (pair + c >= numOut || out[pair + c] == nullptr) continue;
+                    const int s = jmin (c, chs - 1);
+                    const float x = a.before.getSample (s, auditionPos), y = a.after.getSample (s, auditionPos);
+                    out[pair + c][i] += g * (x + (y - x) * auditionMix);
+                }
+                ++auditionPos;
+            }
     }
 
     // ultima protezione, su ogni uscita e in ogni modalita

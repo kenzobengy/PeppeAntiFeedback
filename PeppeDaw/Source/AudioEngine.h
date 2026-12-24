@@ -1,4 +1,5 @@
 #pragma once
+#include "PluginExam.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -20,6 +21,7 @@ struct Chain
     std::atomic<bool> allNotesOff { false };
     juce::SpinLock lock;
     std::array<std::atomic<juce::int64>, 4> ticks {};       // tempo speso da ogni plugin (prova di tenuta)
+    std::array<PluginExam, 4> exam;                         // esame durante play ed esportazione (vedi PluginExam.h)
     std::array<const char*, 4> spot { nullptr, nullptr, nullptr, nullptr };   // nome per la diagnostica
 };
 
@@ -65,10 +67,12 @@ public:
     void rebuild();                     // dopo modifiche a tracce o registrazioni
     void updateTrackFlags();            // arm/mute/solo/ingressi/uscite/volumi/EQ/matrice cambiati
     void saveProject();                 // salva anche lo stato dei plugin
-    bool backupProject();               // backup silenzioso (non tocca il progetto salvato)
+    bool backupProject (bool readPlugins = true);               // backup silenzioso (non tocca il progetto salvato)
     static juce::File backupFile();
     bool takeNewRecordings() { return newRecordings.exchange (false); }
     void capturePluginStates();         // copia nel progetto lo stato dei plugin
+    void capturePluginState (int track, int slot);
+    bool liveInUse() const;             // si sta suonando dal vivo attraverso il programma
 
     // catena plugin
     void syncChains();
@@ -91,6 +95,12 @@ public:
     bool isCounting() const  { return countRemaining.load() > 0; }
     int countBeatsLeft() const;
     juce::int64 getPosition() const { return position.load(); }
+
+    // prova prima/dopo di "Pulisci": un pezzo che gira a ripetizione, a trasporto fermo
+    struct Audition { juce::AudioBuffer<float> before, after; };
+    void setAudition (std::shared_ptr<Audition>);
+    std::atomic<bool> auditionAfter { true };
+    double lastExportPeak() const { return exportPeak; }
     juce::int64 getRecordStart() const { return recordStart; }
     void setPosition (juce::int64 p);
     juce::PropertiesFile& settings() { return *props; }
@@ -123,6 +133,7 @@ public:
     bool rateMatches() const;
     void applyProjectRate();
     juce::String deviceDescription() const;
+    juce::String deviceDetails() const;
     double getCpuLoad() const { return deviceManager.getCpuUsage(); }
     int getXRuns() const;               // picchi (audio arrivato in ritardo) dall'ultimo azzeramento, -1 = non disponibile
     void resetXRuns();
@@ -260,6 +271,24 @@ private:
     std::vector<std::unique_ptr<TrackRt>> rt;
     std::vector<std::shared_ptr<Chain>> chains;
     juce::CriticalSection lock;
+
+    // l'orologio che i plugin leggono a ogni blocco: posizione, tempo, battuta, play e rec.
+    // Senza, vedono sempre "tempo 0, posizione 0" e quelli che si agganciano al tempo possono scattare a ogni blocco
+    struct Clock : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return info; }
+        PositionInfo info;
+    } clock;
+    PluginExam::Side mixExam;
+    std::shared_ptr<Audition> audition;
+    int auditionPos = 0;
+    float auditionMix = 1.0f;
+    std::atomic<bool> examOn { false };
+    double exportPeak = 0.0;
+    int examXruns = 0;
+    void startExam();
+    void endExam (const juce::String& what);
+    void updateClock (juce::int64 pos, bool play, bool rec);
     juce::TimeSliceThread readThread { "PalcoDaw lettura" }, writeThread { "PalcoDaw scrittura" };
     std::atomic<bool> playing { false }, recording { false }, exporting { false }, inCallback { false }, soundcheck { false };
     std::atomic<juce::int64> position { 0 }, countRemaining { 0 };

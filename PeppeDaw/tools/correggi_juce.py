@@ -59,3 +59,16 @@ elif old in s:
     p.write_text(s.replace(old, new, 1)); print("JUCE (LV2) corretto")
 else:
     sys.exit("Correzione JUCE per LV2: testo non trovato")
+
+# Mac: quando ingresso e uscita sono due schede separate (succede anche con molti adattatori USB) JUCE le tiene insieme
+# con un margine cosi stretto che un plugin pesante fa saltare ogni blocco. Un blocco in piu di margine.
+p = pathlib.Path(sys.argv[1]) / "modules/juce_audio_devices/native/juce_CoreAudio_mac.cpp"
+s = p.read_text()
+old = "        targetLatency = bufferSize;\n"
+new = "        targetLatency = bufferSize * 2;      // PalcoDaw: un blocco di margine in piu\n"
+if "PalcoDaw: un blocco" in s:
+    print("JUCE (schede separate) gia corretto")
+elif s.count(old) == 1:
+    p.write_text(s.replace(old, new, 1)); print("JUCE (schede separate) corretto")
+else:
+    sys.exit("Correzione JUCE per schede separate: testo non trovato")

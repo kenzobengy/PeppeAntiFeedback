@@ -756,16 +756,6 @@ public:
         faderLabel.setColour (Label::textColourId, col::text);
         if (mode == Mode::Bridge) { addAndMakeVisible (lock); addAndMakeVisible (faderLabel); }
 
-        // Studio: pan
-        pan.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-        pan.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
-        pan.setRange (-1.0, 1.0, 0.01);
-        pan.setDoubleClickReturnValue (true, 0.0);
-        pan.onValueChange = [this] { track().pan = (float) pan.getValue(); panLabel.setText (panText(), dontSendNotification); changed (false); };
-        panLabel.setFont (FontOptions (12.0f));
-        panLabel.setJustificationType (Justification::centred);
-        if (mode == Mode::Studio) { addAndMakeVisible (pan); addAndMakeVisible (panLabel); }
-
         fader.setSliderStyle (Slider::LinearVertical);
         fader.setTextBoxStyle (Slider::TextBoxBelow, false, 70, 20);
         if (mode == Mode::Bridge) fader.setRange (-12.0, 12.0, 0.1);
@@ -806,7 +796,7 @@ public:
         mon.setVisible (mode != Mode::Bridge && ! track().fx);
         arm.setVisible (! track().fx);
         if (! track().fx) addAndMakeVisible (led);
-        if (track().fx) { input.setVisible (false); fxLabel.setText ("EFFETTO CONDIVISO", dontSendNotification); }
+        if (track().fx) { input.setVisible (false); fxLabel.setText (TR ("EFFETTO CONDIVISO"), dontSendNotification); }
         fxLabel.setFont (FontOptions (11.0f, Font::bold));
         fxLabel.setJustificationType (Justification::centred);
         fxLabel.setColour (Label::textColourId, col::violet);
@@ -822,6 +812,23 @@ public:
     {
         sends.clear(); sendLabels.clear(); sendMap.clear(); preBtns.clear(); preFx.clear(); bals.clear();
         auto& p = mixer.project;
+        if (p.mode == Mode::Studio)
+        {
+            auto* s = sends.add (new PanKnob());
+            setupKnob (*s, -1.0, 1.0, 0.01, 0.0);
+            s->textFromValueFunction = [] (double v) { return PanKnob::text (v); };
+            s->updateText();
+            s->setTooltip (TR ("Pan: sinistra o destra. Doppio clic: centro."));
+            s->onValueChange = [this, s] { track().pan = (float) s->getValue(); changed (false); };
+            knobHolder.addAndMakeVisible (s);
+            auto* l = sendLabels.add (new Label());
+            l->setText ("Pan", dontSendNotification);
+            l->setFont (FontOptions (11.0f, Font::bold));
+            l->setJustificationType (Justification::centred);
+            l->setColour (Label::textColourId, col::text);
+            knobHolder.addAndMakeVisible (l);
+            sendMap.push_back ({ 2, 0 });
+        }
         // una manopola per ogni uscita controllata
         for (int oi = 0; p.mode == Mode::Rehearsal && oi < (int) p.outputs.size(); ++oi)
         {
@@ -916,13 +923,6 @@ public:
         for (int i = 0; i < outs.size(); ++i) output.addItem ("Out " + String (i + 1) + ": " + outs[i], i + 2);
     }
 
-    String panText() const
-    {
-        const float p = mixer.project.tracks[(size_t) index].pan;
-        if (std::abs (p) < 0.01f) return "C";
-        return (p < 0 ? "L " : "R ") + String ((int) std::round (std::abs (p) * 100.0f));
-    }
-
     void sync()
     {
         auto& t = track();
@@ -948,8 +948,6 @@ public:
         output.setSelectedId (t.output >= 0 && t.output < outs ? t.output + 2 : 1, dontSendNotification);
         toMaster.setToggleState (t.toMaster, dontSendNotification);
         toMaster.setVisible (mixer.project.mode == Mode::Studio && t.output >= 0);
-        pan.setValue (t.pan, dontSendNotification);
-        panLabel.setText (panText(), dontSendNotification);
         const bool bridge = mixer.project.mode == Mode::Bridge;
         fader.setValue (bridge ? t.returnDb : t.volumeDb, dontSendNotification);
         fader.setEnabled (! bridge || ! t.returnLock);
@@ -963,6 +961,7 @@ public:
         for (int i = 0; i < sends.size(); ++i)
         {
             const auto [kind, v] = sendMap[(size_t) i];
+            if (kind == 2) { sends[i]->setValue (t.pan, dontSendNotification); continue; }
             float db = -100.0f;
             if (kind == 0 && v < (int) mixer.project.outputs.size()) db = t.sendDb (mixer.project.outputs[(size_t) v].first);
             if (kind == 1) if (auto* m = t.findSend (v)) db = m->db;
@@ -1112,12 +1111,6 @@ public:
             faderLabel.setBounds (lr);
             r.removeFromTop (2);
         }
-        if (mode == Mode::Studio)
-        {
-            auto panArea = r.removeFromTop (small ? 42 : 50);
-            panLabel.setBounds (panArea.removeFromBottom (14));
-            pan.setBounds (panArea);
-        }
         if (mode != Mode::Bridge && ! sends.isEmpty())
         {
             // griglia di manopole: due per riga (uscite in arancione, effetti in viola)
@@ -1165,14 +1158,14 @@ public:
 private:
     MixerPanel& mixer;
     int index;
-    Label name, faderLabel, panLabel;
+    Label name, faderLabel;
     TrackIcon icon;
     TextButton nameBtn;
     ComboBox input, midiDev, midiCh, midiOut, output;
     ToggleButton toMaster;
     std::unique_ptr<ChainView> chain;
     TextButton lock { "Blocca" };
-    Slider pan, fader;
+    Slider fader;
     Viewport knobView;
     Component knobHolder;
     OwnedArray<FineSlider> sends;
@@ -1790,6 +1783,28 @@ private:
     float lvL = 0.0f, lvR = 0.0f;
 };
 
+void PanKnob::paint (Graphics& g)
+{
+    const auto lay = getLookAndFeel().getSliderLayout (*this);
+    const auto r = lay.sliderBounds.toFloat().reduced (10.0f);
+    const float radius = jmin (r.getWidth(), r.getHeight()) * 0.5f, lw = jmin (8.0f, radius * 0.5f), arc = radius - lw * 0.5f;
+    const auto c = r.getCentre();
+    const float a0 = MathConstants<float>::pi * 1.2f - MathConstants<float>::twoPi, a1 = MathConstants<float>::pi * 0.8f;
+    const float a = (float) getValue() * a1;
+    Path track, val;
+    track.addCentredArc (c.x, c.y, arc, arc, 0.0f, a0, a1, true);
+    g.setColour (findColour (Slider::rotarySliderOutlineColourId));
+    g.strokePath (track, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
+    if (std::abs (getValue()) > 0.004)
+    {
+        val.addCentredArc (c.x, c.y, arc, arc, 0.0f, jmin (0.0f, a), jmax (0.0f, a), true);
+        g.setColour (findColour (Slider::rotarySliderFillColourId));
+        g.strokePath (val, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    g.setColour (col::text);
+    g.drawLine (Line<float> (c.getPointOnCircumference (arc * 0.25f, a), c.getPointOnCircumference (arc + lw * 0.3f, a)), 3.0f);
+}
+
 //==============================================================================
 MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), project (p), host (h)
 {
@@ -1818,10 +1833,16 @@ MixerPanel::MixerPanel (AudioEngine& e, Project& p, MixerHost& h) : engine (e), 
         }
         bAddOut.setTooltip ("Aggiungi un'uscita da controllare: singola o coppia stereo");
         bAddOut.onClick = [this] { addOutput (&bAddOut); };
-        bAddFx.setTooltip ("Aggiungi un effetto condiviso (es. un riverbero per piu tracce)");
-        bAddFx.onClick = [this] { addEffect(); };
         addAndMakeVisible (bAddOut);
+    }
+    if (project.mode != Mode::Bridge)
+    {
+        bAddFx.setTooltip (TR ("Aggiungi un effetto condiviso (es. un riverbero per pi\xc3\xb9 tracce)"));
+        bAddFx.onClick = [this] { if (! engine.isRecording()) addEffect(); };
+        bAddTrack.setTooltip (TR ("Aggiungi una traccia"));
+        bAddTrack.onClick = [this] { if (! engine.isRecording()) host.newTrackMenu (&bAddTrack); };
         addAndMakeVisible (bAddFx);
+        addAndMakeVisible (bAddTrack);
     }
     if (hasPages())
     {
@@ -2100,6 +2121,9 @@ void MixerPanel::refresh()
             outHolder.addAndMakeVisible (*outStrips.back());
         }
     master->refreshLists();
+    // due dita sul touchpad scorrono il mixer: non devono girare quello che sta sotto il puntatore
+    std::function<void (Component&)> still = [&] (Component& c) { for (auto* k : c.getChildren()) { if (auto* sl = dynamic_cast<Slider*> (k)) sl->setScrollWheelEnabled (false); still (*k); } };
+    still (*this);
     resized();
     repaint();
 }
@@ -2141,7 +2165,14 @@ void MixerPanel::resized()
         bPages.setBounds (top.removeFromRight (100).reduced (2, 0));
         bAddFx.setBounds (top.removeFromRight (110).reduced (2, 0));
         bAddOut.setBounds (top.removeFromRight (100).reduced (2, 0));
+        bAddTrack.setBounds (top.removeFromRight (110).reduced (2, 0));
         for (auto* b : pageTabs) b->setBounds (top.removeFromLeft (jmin (150, jmax (90, top.getWidth() / jmax (1, pageTabs.size())))).reduced (2, 0));
+    }
+    if (project.mode == Mode::Studio)
+    {
+        auto top = r.removeFromTop (38).reduced (4, 4);
+        bAddTrack.setBounds (top.removeFromLeft (120).reduced (2, 0));
+        bAddFx.setBounds (top.removeFromLeft (120).reduced (2, 0));
     }
     if (project.mode == Mode::Bridge)
     {
@@ -2166,7 +2197,7 @@ void MixerPanel::resized()
     // le strisce occupano tutta l'altezza; sotto il minimo si scorre in verticale
     bool fxKnobs = false;
     if (project.mode == Mode::Studio) for (auto& t : project.tracks) fxKnobs = fxKnobs || t.fx;
-    int h = jmax (fxKnobs ? 530 : 420, viewport.getMaximumVisibleHeight());
+    int h = jmax (project.mode != Mode::Studio ? 420 : fxKnobs ? 530 : 470, viewport.getMaximumVisibleHeight());
     const int w = 170;
     holder.setSize ((int) strips.size() * w, h);
     for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);

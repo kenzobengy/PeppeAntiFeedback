@@ -1,9 +1,7 @@
 #include "Exporter.h"
 #include "Lang.h"
 #include "AlsWriter.h"
-extern "C" {
-#include "../ThirdParty/shine/layer3.h"
-}
+#include "../ThirdParty/lame/lame.h"
 
 using namespace juce;
 
@@ -42,7 +40,7 @@ private:
     std::vector<std::vector<float>> fifo;
 };
 
-// Scrittura MP3 con l'encoder shine (incluso nella Daw)
+// Scrittura MP3 con LAME (incluso nel programma)
 class Mp3Writer
 {
 public:
@@ -50,52 +48,45 @@ public:
     {
         f.deleteFile();
         stream = f.createOutputStream();
-        shine_config_t cfg;
-        shine_set_config_mpeg_defaults (&cfg.mpeg);
-        cfg.wave.channels = channels == 1 ? PCM_MONO : PCM_STEREO;
-        cfg.wave.samplerate = rate;
-        cfg.mpeg.mode = channels == 1 ? MONO : STEREO;
-        cfg.mpeg.bitr = kbps;
-        if (shine_check_config (rate, kbps) < 0) return;
-        enc = shine_initialise (&cfg);
-        if (enc != nullptr) perPass = shine_samples_per_pass (enc);
+        enc = lame_init();
+        if (enc == nullptr) return;
+        lame_set_in_samplerate (enc, rate);
+        lame_set_out_samplerate (enc, rate);
+        lame_set_num_channels (enc, channels);
+        lame_set_mode (enc, channels == 1 ? MONO : JOINT_STEREO);
+        lame_set_brate (enc, kbps);
+        lame_set_quality (enc, 2);
+        lame_set_bWriteVbrTag (enc, 0);
+        lame_set_write_id3tag_automatic (enc, 0);
+        if (lame_init_params (enc) < 0) { lame_close (enc); enc = nullptr; }
     }
     ~Mp3Writer()
     {
         if (enc == nullptr) return;
-        if (! pending.empty())
-        {
-            pending.resize ((size_t) (perPass * chans), 0);
-            encode();
-        }
-        int written = 0;
-        auto* data = shine_flush (enc, &written);
-        if (stream != nullptr && written > 0) stream->write (data, (size_t) written);
-        shine_close (enc);
+        out.resize (16384);
+        const int n = lame_encode_flush (enc, out.data(), (int) out.size());
+        if (stream != nullptr && n > 0) stream->write (out.data(), (size_t) n);
+        lame_close (enc);
     }
     bool isOk() const { return enc != nullptr && stream != nullptr; }
     void write (const float* const* data, int n)
     {
-        for (int i = 0; i < n; ++i)
-            for (int c = 0; c < chans; ++c)
-            {
-                pending.push_back ((int16_t) jlimit (-32768, 32767, (int) std::lrint (jlimit (-1.0f, 1.0f, data[c][i]) * 32767.0f)));
-                if ((int) pending.size() == perPass * chans) encode();
-            }
+        // sopra lo zero si taglia, come farebbe un WAV: il programma avvisa a fine esportazione
+        for (int c = 0; c < 2; ++c)
+        {
+            buf[c].resize ((size_t) n);
+            FloatVectorOperations::clip (buf[c].data(), data[jmin (c, chans - 1)], -1.0f, 1.0f, n);
+        }
+        out.resize ((size_t) (n * 5 / 4 + 7200));
+        const int k = lame_encode_buffer_ieee_float (enc, buf[0].data(), buf[1].data(), n, out.data(), (int) out.size());
+        if (stream != nullptr && k > 0) stream->write (out.data(), (size_t) k);
     }
 
 private:
-    void encode()
-    {
-        int written = 0;
-        auto* data = shine_encode_buffer_interleaved (enc, pending.data(), &written);
-        if (stream != nullptr && written > 0) stream->write (data, (size_t) written);
-        pending.clear();
-    }
     int chans;
-    shine_t enc = nullptr;
-    int perPass = 1152;
-    std::vector<int16_t> pending;
+    lame_t enc = nullptr;
+    std::vector<float> buf[2];
+    std::vector<unsigned char> out;
     std::unique_ptr<FileOutputStream> stream;
 };
 
@@ -151,8 +142,11 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
         if (! os.openedOk() || ! b.writeToStream (os, nullptr)) { ok = false; result = TR ("Impossibile creare il file ZIP."); }
     }
     if (threadShouldExit()) result = TR ("Esportazione annullata.");
-    else if (ok) result = TR ("Esportazione completata in:\n") + opt.folder.getFullPathName() + (opt.zip ? TR ("\n(e file ZIP accanto)") : "");
+    else if (ok) result = TR ("Esportazione completata in:\n") + (opt.stems || opt.name.isEmpty() ? opt.folder : opt.folder.getChildFile (opt.name + (opt.mp3 ? ".mp3" : ".wav"))).getFullPathName() + (opt.zip ? TR ("\n(e file ZIP accanto)") : "");
     else if (result.isEmpty()) result = TR ("Errore durante l'esportazione.");
+    if (ok && opt.mix && engine.lastExportPeak() > 1.01 && ! threadShouldExit())
+        result << TR ("\n\nAttenzione: nei punti pi\xc3\xb9 forti il mix supera lo zero e distorce. Abbassa il Master di circa ")
+               << String ((int) std::ceil (Decibels::gainToDecibels (engine.lastExportPeak()) + 0.5)) << TR (" dB ed esporta di nuovo.");
 }
 
 bool ExportWorker::exportStems (double outRate)
@@ -267,7 +261,8 @@ bool ExportWorker::exportMix (double outRate)
 {
     setStatusMessage (TR ("Mix completo..."));
     const int chans = opt.mixMono ? 1 : 2;
-    const auto base = File::createLegalFileName (project.name) + " - Mix" + (opt.mixMono ? " mono" : " stereo");
+    const auto base = opt.name.isNotEmpty() ? opt.name + (opt.stems ? " - Mix" : "")
+                                            : File::createLegalFileName (project.name) + " - Mix" + (opt.mixMono ? " mono" : " stereo");
     std::unique_ptr<AudioFormatWriter> wav;
     std::unique_ptr<Mp3Writer> mp3;
     if (opt.mp3)
@@ -324,6 +319,12 @@ bool ExportWorker::exportMix (double outRate)
         setProgress ((opt.stems ? 0.5 : 0.0) + (double) (pos - opt.start) / (double) total * (opt.stems ? 0.5 : 1.0));
     }
     engine.endExport();
+    if (! okRun)       // annullato: niente file tagliati a meta
+    {
+        mp3.reset();
+        wav.reset();
+        opt.folder.getChildFile (base + (opt.mp3 ? ".mp3" : ".wav")).deleteFile();
+    }
     return okRun;
 }
 
@@ -362,7 +363,7 @@ bool ExportWorker::writeAls (double outRate)
         }
         tracks.push_back (ti);
     }
-    auto f = opt.folder.getChildFile (File::createLegalFileName (project.name) + ".als");
+    auto f = opt.folder.getChildFile ((opt.name.isNotEmpty() ? opt.name : File::createLegalFileName (project.name)) + ".als");
     if (! AlsWriter::write (f, tracks, outRate, project.bpm, project.sigNum, project.sigDen, result, opt.live10)) return false;
     return true;
 }
@@ -440,6 +441,13 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
 
     // sempre nello stesso posto, fuori dalla cartella di lavoro: cosi non si perde chiudendo il progetto
     folder = dawDocumentsFolder().getChildFile (TR ("Esportazioni"));
+    label (lName, TR ("Nome"));
+    nameEd.setFont (FontOptions (16.0f));
+    nameEd.setText (project.name, false);
+    nameEd.setSelectAllWhenFocused (true);
+    nameEd.setTooltip (TR ("Il nome dei file esportati, per ricordarti cosa sono"));
+    nameEd.onTextChange = [this] { updateFolderText(); };
+    addAndMakeVisible (nameEd);
     updateFolderText();
 
     for (auto* cb : { &rangeBox, &formatBox }) cb->onChange = [this] { updateEnabled(); };
@@ -454,13 +462,30 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     bExport.onClick = [this] { doExport(); };
     bClose.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
     updateEnabled();
-    setSize (720, 680);
+    setSize (720, 660);
 }
 
 void ExportPanel::updateFolderText()
 {
-    const String kind = tStems.getToggleState() && tAls.getToggleState() ? " - Ableton" : tStems.getToggleState() ? TR (" - Tracce") : " - Mix";
-    folderPath.setText (folder.getChildFile (File::createLegalFileName (project.name) + kind).getFullPathName(), dontSendNotification);
+    folderPath.setText (target().getFullPathName(), dontSendNotification);
+    folderPath.setTooltip (folderPath.getText());
+}
+
+String ExportPanel::exportName() const
+{
+    const auto n = File::createLegalFileName (nameEd.getText().trim()).trim();
+    return n.isNotEmpty() ? n : File::createLegalFileName (project.name);
+}
+
+File ExportPanel::target() const
+{
+    const bool single = ! tStems.getToggleState();
+    const String ext = formatBox.getSelectedItemIndex() == 1 ? ".mp3" : ".wav";
+    const auto base = exportName() + (single ? "" : tAls.getToggleState() ? " - Ableton" : String (TR (" - Tracce")));
+    auto make = [&] (const String& n) { return folder.getChildFile (n + (single ? ext : String())); };
+    auto f = make (base);
+    for (int k = 2; f.exists(); ++k) f = make (base + " (" + String (k) + ")");       // non si sovrascrive mai niente
+    return f;
 }
 
 void ExportPanel::updateEnabled()
@@ -473,6 +498,7 @@ void ExportPanel::updateEnabled()
     mixBox.setEnabled (mix); formatBox.setEnabled (mix);
     kbpsBox.setEnabled (mix && formatBox.getSelectedItemIndex() == 1);
     versionBox.setEnabled (hasFx && tStems.getToggleState());
+    tZip.setEnabled (tStems.getToggleState());
     updateFolderText();
 }
 
@@ -494,14 +520,13 @@ void ExportPanel::doExport()
         return;
     }
     o.stems = tStems.getToggleState();
+    folder.createDirectory();
     {
-        const String kind = o.stems && tAls.getToggleState() ? " - Ableton" : o.stems ? TR (" - Tracce") : " - Mix";
-        folder.createDirectory();
-        auto base = File::createLegalFileName (project.name) + kind;
-        o.folder = folder.getChildFile (base);
-        for (int k = 2; o.folder.exists(); ++k) o.folder = folder.getChildFile (base + " (" + String (k) + ")");
+        const auto t = target();
+        o.folder = o.stems ? t : folder;                                  // solo il mix: un file, senza cartella attorno
+        o.name = o.stems ? exportName() : t.getFileNameWithoutExtension();
     }
-    o.zip = tZip.getToggleState();
+    o.zip = o.stems && tZip.getToggleState();
     o.useFx = hasFx && versionBox.getSelectedId() == 2;
     o.als = o.stems && tAls.getToggleState();
     o.live10 = liveBox.getSelectedId() == 2;
@@ -548,8 +573,9 @@ void ExportPanel::resized()
         lFolder.setBounds (rr.removeFromLeft (150));
         bFolder.setBounds (rr.removeFromRight (180).reduced (0, 3));
         folderPath.setBounds (rr);
-        r.removeFromTop (8);
+        r.removeFromTop (4);
     }
+    row (lName, nameEd);
     tStems.setBounds (r.removeFromTop (30));
     {
         auto rr = r.removeFromTop (34).withTrimmedLeft (24);

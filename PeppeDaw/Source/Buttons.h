@@ -67,6 +67,27 @@ private:
 };
 
 // lente di ingrandimento con + o -
+// icona semplice disegnata (24 x 24)
+class IconButton : public juce::Button
+{
+public:
+    explicit IconButton (const char* svg) : Button ("icona"), path (svg) {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace juce;
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (col::lift (down ? 0.3f : over ? 0.18f : 0.08f));
+        g.fillRoundedRectangle (r, 4.0f);
+        Path p;
+        PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded).createStrokedPath (p, Drawable::parseSVGPath (path), {}, 4.0f);
+        const float k = jmin (r.getWidth(), r.getHeight()) * 0.62f / 24.0f;
+        g.setColour (col::text);
+        g.fillPath (p, AffineTransform::scale (k).translated (r.getCentreX() - 12.0f * k, r.getCentreY() - 12.0f * k));
+    }
+private:
+    const char* path;
+};
+
 class LensButton : public juce::Button
 {
 public:
