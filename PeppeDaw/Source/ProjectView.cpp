@@ -264,9 +264,11 @@ public:
         play.setWantsKeyboardFocus (false);
         play.setMouseClickGrabsKeyboardFocus (false);
         play.setScrollWheelEnabled (false);          // la rotella serve a scorrere le tracce
-        play.setTooltip ("Volume della registrazione quando la riascolti con PLAY. Non tocca il ritorno al mixer. Doppio clic: 0 dB.");
+        const bool bridge = view.project.mode == Mode::Bridge;
+        play.setTooltip (bridge ? String ("Volume della registrazione quando la riascolti con PLAY. Non tocca il ritorno al mixer. Doppio clic: 0 dB.")
+                                : TR ("Volume della traccia, lo stesso del mixer. Doppio clic: 0 dB."));
         play.onValueChange = [this] { track().volumeDb = (float) play.getValue(); view.engine.updateTrackFlags(); view.markDirty(); };
-        playLabel.setText ("Riascolto", dontSendNotification);
+        playLabel.setText (bridge ? String ("Riascolto") : TR ("Volume"), dontSendNotification);
         playLabel.setFont (FontOptions (13.0f));
         playLabel.setColour (Label::textColourId, col::dim);
         playLabel.setInterceptsMouseClicks (false, false);
@@ -308,7 +310,8 @@ public:
         mute.setToggleState (t.mute, dontSendNotification);
         solo.setToggleState (t.solo, dontSendNotification);
         mon.setToggleState (t.monitor, dontSendNotification);
-        const bool pv = view.project.mode == Mode::Bridge && ! t.fx && ! t.midi;
+        const bool pv = view.project.mode == Mode::Studio || (view.project.mode == Mode::Bridge && ! t.fx && ! t.midi);
+        input.setVisible (! t.fx);
         play.setVisible (pv);
         playLabel.setVisible (pv);
         play.setValue (t.volumeDb, dontSendNotification);
@@ -333,7 +336,7 @@ public:
     // nel soundcheck il riascolto non agisce: il fader si spegne
     void enablePlay()
     {
-        const bool on = ! view.engine.isSoundcheck();
+        const bool on = view.project.mode != Mode::Bridge || ! view.engine.isSoundcheck();
         if (play.isEnabled() == on && play.getAlpha() == (on ? 1.0f : 0.4f)) return;
         play.setEnabled (on);
         play.setAlpha (on ? 1.0f : 0.4f);
@@ -343,6 +346,9 @@ public:
     void setLevel (float l)
     {
         enablePlay();
+        // lo stesso volume si muove anche dal mixer o dal telecomando
+        const double v = jlimit (-60.0, 12.0, (double) track().volumeDb);
+        if (play.isVisible() && ! play.isMouseButtonDown() && std::abs (play.getValue() - v) > 0.06) play.setValue (v, dontSendNotification);
         if (std::abs (l - level) > 0.01f) { level = l; repaint (0, 0, headerW, getHeight()); }
         const bool c = view.engine.getClip (index);
         if (c != clipOn) { clipOn = c; repaint (clipArea); }
@@ -404,7 +410,7 @@ public:
         {
             g.setColour (col::violet);
             g.setFont (FontOptions (12.0f, Font::bold));
-            g.drawText (TR ("Effetto condiviso"), 12, getHeight() - 28, headerW - 20, 20, Justification::centredLeft);
+            g.drawText (TR ("Effetto condiviso"), 12, 50, headerW - 90, 24, Justification::centredLeft);
         }
         g.setColour (Colours::black.withAlpha (col::isLight() ? 0.22f : 0.4f));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());

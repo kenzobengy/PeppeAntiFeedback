@@ -777,8 +777,9 @@ public:
         if (mode == Mode::Rehearsal) fader.setTooltip ("Volume della traccia: abbassa insieme tutto quello che manda alle uscite");
         addAndMakeVisible (fader);
 
-        // Rehearsal: una manopola per ogni coppia d'uscita (due se la coppia e sbloccata)
-        if (mode == Mode::Rehearsal)
+        // Rehearsal: una manopola per ogni coppia d'uscita (due se la coppia e sbloccata).
+        // Studio: solo le mandate agli effetti condivisi, se ce ne sono
+        if (mode != Mode::Bridge)
         {
             knobView.setViewedComponent (&knobHolder, false);
             knobView.setScrollBarsShown (true, false);
@@ -822,7 +823,7 @@ public:
         sends.clear(); sendLabels.clear(); sendMap.clear(); preBtns.clear(); preFx.clear(); bals.clear();
         auto& p = mixer.project;
         // una manopola per ogni uscita controllata
-        for (int oi = 0; oi < (int) p.outputs.size(); ++oi)
+        for (int oi = 0; p.mode == Mode::Rehearsal && oi < (int) p.outputs.size(); ++oi)
         {
             auto* s = sends.add (new FineSlider());
             setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
@@ -857,7 +858,7 @@ public:
             auto* s = sends.add (new FineSlider());
             setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
             s->textFromValueFunction = [] (double v) { return sendText (v); };
-            s->setTooltip ("Mandata all'effetto condiviso");
+            s->setTooltip (TR ("Mandata all'effetto condiviso"));
             s->setColour (Slider::rotarySliderFillColourId, col::violet);
             s->onValueChange = [this, s, id] { mixer.setFxSend (index, id, (float) s->getValue(), -1); };
             knobHolder.addAndMakeVisible (s);
@@ -869,7 +870,7 @@ public:
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 1, id });
             auto* b = preBtns.add (new TextButton ("PRE"));
-            b->setTooltip ("PRE: la mandata non cambia col volume della traccia. POST: segue il volume.");
+            b->setTooltip (TR ("PRE: la mandata non cambia col volume della traccia. POST: segue il volume."));
             b->setColour (TextButton::buttonColourId, col::violet.withAlpha (0.5f));
             b->onClick = [this, id] {
                 auto* m = track().findSend (id);
@@ -1031,6 +1032,9 @@ public:
 
     void setLevel (float l, int midiAct)
     {
+        // lo stesso volume si muove anche dalla timeline
+        const double v = jlimit (fader.getMinimum(), fader.getMaximum(), (double) (mixer.project.mode == Mode::Bridge ? track().returnDb : track().volumeDb));
+        if (! fader.isMouseButtonDown() && std::abs (fader.getValue() - v) > 0.06) fader.setValue (v, dontSendNotification);
         if (midiAct != lastMidi) { lastMidi = midiAct; midiBlink = 4; repaint (ledArea); }
         else if (midiBlink > 0 && --midiBlink == 0) repaint (ledArea);
         if (std::abs (l - level) > 0.005f) { level = l; repaint (meterArea); }
@@ -1114,7 +1118,7 @@ public:
             panLabel.setBounds (panArea.removeFromBottom (14));
             pan.setBounds (panArea);
         }
-        if (mode == Mode::Rehearsal)
+        if (mode != Mode::Bridge && ! sends.isEmpty())
         {
             // griglia di manopole: due per riga (uscite in arancione, effetti in viola)
             const int rowsN = (sends.size() + 1) / 2;
@@ -2160,7 +2164,9 @@ void MixerPanel::resized()
     if (outputView) outputView->setBounds (r);
     if (matrixView) matrixView->setBounds (r);
     // le strisce occupano tutta l'altezza; sotto il minimo si scorre in verticale
-    int h = jmax (420, viewport.getMaximumVisibleHeight());
+    bool fxKnobs = false;
+    if (project.mode == Mode::Studio) for (auto& t : project.tracks) fxKnobs = fxKnobs || t.fx;
+    int h = jmax (fxKnobs ? 530 : 420, viewport.getMaximumVisibleHeight());
     const int w = 170;
     holder.setSize ((int) strips.size() * w, h);
     for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);

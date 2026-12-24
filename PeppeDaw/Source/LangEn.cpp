@@ -1232,5 +1232,9 @@ const LangPair langEn[] = {
     { "Torna al plugin originale: ",
       "Go back to the original plugin: " },
     { "Prima ferma la registrazione.", "Stop recording first." },
+    { "Mandata all'effetto condiviso", "Send to the shared effect" },
+    { "PRE: la mandata non cambia col volume della traccia. POST: segue il volume.", "PRE: the send does not change with the track volume. POST: it follows the volume." },
+    { "Volume della traccia, lo stesso del mixer. Doppio clic: 0 dB.", "Track volume, the same as in the mixer. Double-click: 0 dB." },
+    { "Volume", "Volume" },
 };
 const int langEnCount = (int) (sizeof (langEn) / sizeof (langEn[0]));

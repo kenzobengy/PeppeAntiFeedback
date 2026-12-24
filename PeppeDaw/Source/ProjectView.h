@@ -80,8 +80,8 @@ public:
 
     // geometria della timeline (coordinate della corsia)
     static constexpr int headerW = 300, rulerH = 34;
-    // Bridge: riga piu alta, per il fader del riascolto
-    int rowH() const { return project.mode == Mode::Bridge ? 108 : 84; }
+    // Bridge e Studio: riga piu alta, per il fader del riascolto o del volume
+    int rowH() const { return project.mode == Mode::Rehearsal ? 84 : 108; }
     double pxPerSec = 40.0, scrollSec = 0.0;
     juce::int64 selStart = -1, selEnd = -1;
     int selTrack = 0;
