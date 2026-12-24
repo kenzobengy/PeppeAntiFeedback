@@ -441,14 +441,14 @@ void TrackCleaner::guess (std::function<bool()> stop)
     const int ord = fftOrder - 1, W = 1 << ord, H = W / 4;
     Stft st (ord);
     const int f0 = (int) (5000.0 * W / rate), f1 = jmin (W / 2, (int) (14000.0 * W / rate)), nb = f1 - f0;
-    const int n = (int) (rate * 20.0);
+    const int n = (int) (rate * 60.0);         // con tanti colpi il caso pesa poco
     const int64 b = begin(), len = end() - b;
     struct Acc { double sim = 0, chance = 0, level = 0; int num = 0; };
     std::vector<Acc> acc (refs.size());
     std::vector<float> x ((size_t) n);
-    for (int k = 0; k < 6; ++k)
+    for (int k = 0; k < 8; ++k)
     {
-        const int64 at = b + (int64) ((k + 0.5) / 6.0 * (double) jmax ((int64) 0, len - n));
+        const int64 at = b + (int64) ((k + 0.5) / 8.0 * (double) jmax ((int64) 0, len - n));
         read (target, -1, at, n, x.data());
         Spec Y; st.forward (x.data(), n, Y);
         const int T = Y.T;
@@ -484,7 +484,7 @@ void TrackCleaner::guess (std::function<bool()> stop)
             double best = 0, bg = 0, xOn = 0;
             for (int d = -6; d <= 6; ++d) { best = jmax (best, coh (d)); bg = jmax (bg, coh (d + 197)); }
             for (int f = f0; f < f1; ++f) for (int t : on) xOn += X.r (f)[t] * X.r (f)[t] + X.i (f)[t] * X.i (f)[t];
-            auto& a = acc[m]; a.sim += best; a.chance += bg; a.level += 10.0 * std::log10 (xOn / yOn + 1.0e-12); ++a.num;
+            auto& a = acc[m]; const int w = (int) on.size(); a.sim += best * w; a.chance += bg * w; a.level += w * 10.0 * std::log10 (xOn / yOn + 1.0e-12); a.num += w;
         }
     }
     for (size_t m = 0; m < refs.size(); ++m)
