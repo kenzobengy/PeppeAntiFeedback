@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     paths: [ 'PalcoMix/**', 'PeppeDaw/Source/OurFx.h', '.github/workflows/mix.yml' ]
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -52,3 +52,11 @@ jobs:
             registro.txt
             u.xml
           retention-days: 3
+      # bozza privata: serve solo per prendere l'app da firmare e le foto della prova
+      - name: Bozza
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view mix-bozza-${{ github.run_number }} > /dev/null 2>&1 || gh release create mix-bozza-${{ github.run_number }} --draft --title "Bozza di lavoro" --notes "Non pubblicata"
+          gh release upload mix-bozza-${{ github.run_number }} PalcoDawMix.apk apksigner.jar foto_*.png registro.txt u.xml --clobber || true
