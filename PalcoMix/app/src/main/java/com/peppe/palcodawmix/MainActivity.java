@@ -122,6 +122,8 @@ public final class MainActivity extends Activity {
             String last = "", err = "";
             for (int k = 0; k < list.size() && !cancel; k++) {
                 String[] id = { "" };
+                String snd = keepSound(list.get(k), false);           // aperto un .nam invece di un brano: va fra i suoni
+                if (!snd.isEmpty()) { js("UI.say(" + q("Suono NAM aggiunto: " + snd) + ")"); continue; }
                 try { importOne(list.get(k), list.size() > 1 ? " (" + (k + 1) + " di " + list.size() + ")" : "", id); last = id[0]; }
                 catch (Exception e) { err = cancel ? "" : e instanceof ZipException || e.getMessage() == null ? "Il file non si apre: riscaricalo e riprova." : e.getMessage(); }
             }

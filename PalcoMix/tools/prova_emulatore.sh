@@ -11,7 +11,9 @@ U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 adb shell mkdir -p /data/data/$P/cache/fuori
 adb push prova.zip /data/data/$P/cache/fuori/prova.zip
 adb shell chown -R $U:$U /data/data/$P/cache; adb shell restorecon -R /data/data/$P/cache
-D="/sdcard/Android/data/$P/files"; adb shell ls -la $D; adb shell "mkdir -p '$D/Suoni NAM'"; adb push NeuralAmpModelerCore/example_models/A2.nam "$D/Suoni NAM/A2.nam"; adb shell "chown -R $U:$U '$D/Suoni NAM'; chmod -R 777 '$D/Suoni NAM'; ls -la '$D/Suoni NAM'"
+# il suono NAM entra dalla porta vera, come un file mandato all'app
+adb push NeuralAmpModelerCore/example_models/A2.nam /data/data/$P/cache/fuori/A2.nam; adb shell chown -R $U:$U /data/data/$P/cache; adb shell restorecon -R /data/data/$P/cache
+adb shell am start -W -a android.intent.action.VIEW -t application/octet-stream -d content://$P.file/A2.nam -n $P/.MainActivity; sleep 5
 adb shell am start -W -a android.intent.action.VIEW -t application/zip -d content://$P.file/prova.zip -n $P/.MainActivity; sleep 10
 adb exec-out screencap -p > foto_2_mix.png
 for k in 1 2 3; do adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; grep -q 'Play' u.xml && break; sleep 3; done
@@ -29,7 +31,7 @@ adb exec-out screencap -p > foto_4_esporta.png
 adb shell 'ls -la "/sdcard/Music/PalcoDaw Mix/"'
 adb pull "/sdcard/Music/PalcoDaw Mix/Brano di prova.mp3" mix.mp3 && ffprobe -v error -show_entries format=duration,bit_rate mix.mp3 || exit 1
 adb logcat -d > registro.txt
-grep palcomix-ampli registro.txt || exit 1
+grep -E 'palcomix-ampli: t1 1 (due|uno)' registro.txt || exit 1
 grep -E 'CONSOLE|palcodawmix' registro.txt | grep -v ActivityTask | tail -30
 # solo gli errori della nostra app: nell'emulatore ne fanno anche i programmi di Google
 N=$(grep -oE 'Start proc [0-9]+:com.peppe.palcodawmix/' registro.txt | grep -oE '[0-9]+' | sort -u | tr '\n' '|' | sed 's/|$//')
