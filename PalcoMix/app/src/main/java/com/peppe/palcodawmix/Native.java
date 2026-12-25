@@ -18,6 +18,9 @@ final class Native {
     static native float[] meters(long h);
     static native float[] measure(long h, int track);
     static native float[] hum(long h, int track);
+    static native long makeAmp(String nam, String ir, boolean full, double rate);
+    static native String ampNote(long ready);
+    static native void giveAmp(long h, long ready, String who, int at);
     static native boolean unpack(String in, String out, boolean mono, float head, int perPeak, Step cb);
     static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, Step cb);
 }

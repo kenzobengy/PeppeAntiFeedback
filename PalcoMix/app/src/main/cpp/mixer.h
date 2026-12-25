@@ -1,6 +1,7 @@
 #pragma once
 // Motore dell'app: legge le tracce del brano, applica i nostri effetti (gli stessi di PalcoDaw) e fa il mix.
 #include "OurFx.h"
+#include "amp.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -65,13 +66,14 @@ private:
 // un effetto della catena: gli stessi di PalcoDaw, senza ritardo
 struct Node
 {
-    enum { none, eq, dyn, hum, wide, rev, echo };
+    enum { none, eq, dyn, hum, wide, rev, echo, amp };
     const int kind; bool on = true; float mx = -1;
     float lo = 0, mi = 0, hi = 0, mf = 1000; bool eqNew = true; Biq q[3];
     ourfx::DynSet d; ourfx::Dynamics dy; ourfx::HumProfile hp; ourfx::HumRemover hr; float much = 1; bool only = false;
     ourfx::WideSet ws; ourfx::Wide wi; ourfx::RevSet rs; ourfx::Reverb re; ourfx::EchoSet es; ourfx::Echo ec;
-    Node (int k, double sr) : kind (k) { d.ahead = false; if (k == dyn) dy.prepare (sr); if (k == hum) hr.prepare (sr); if (k == wide) wi.prepare (sr); if (k == rev) re.prepare (sr); if (k == echo) ec.prepare (sr); }
-    void reset() { mx = -1; for (auto& e : q) e.z[0][0] = e.z[0][1] = e.z[1][0] = e.z[1][1] = 0; if (kind == dyn) dy.reset(); if (kind == hum) hr.reset(); if (kind == wide) wi.reset(); if (kind == rev) re.reset(); if (kind == echo) ec.reset(); }
+    std::unique_ptr<Tone> tone; std::unique_ptr<Cab> cab; float gain = 5, bass = 5, mid = 5, treb = 5, vol = 5; bool cabOn = true; float gNow = -1, vNow = -1, dcx = 0, dcy = 0; std::vector<float> am, ao;
+    Node (int k, double sr) : kind (k) { d.ahead = false; if (k == dyn) dy.prepare (sr); if (k == hum) hr.prepare (sr); if (k == wide) wi.prepare (sr); if (k == rev) re.prepare (sr); if (k == echo) ec.prepare (sr); if (k == amp) { am.assign (512, 0); ao.assign (512, 0); } }
+    void reset() { mx = -1; dcx = dcy = 0; if (cab) cab->reset(); for (auto& e : q) e.z[0][0] = e.z[0][1] = e.z[1][0] = e.z[1][1] = 0; if (kind == dyn) dy.reset(); if (kind == hum) hr.reset(); if (kind == wide) wi.reset(); if (kind == rev) re.reset(); if (kind == echo) ec.reset(); }
     void set (const std::string& k, float v)
     {
         const bool b = v > 0.5f;
@@ -88,6 +90,22 @@ struct Node
         else if (kind == wide) { if (k == "width") ws.width = v; else if (k == "apri") ws.open = v; else if (k == "mono") ws.mono = (int) std::lrint (v); else if (k == "bass") ws.bass = b; else if (k == "freq") ws.freq = v; }
         else if (kind == rev) { if (k == "mix") rs.mix = v; else if (k == "time") rs.time = v; else if (k == "size") rs.size = v; else if (k == "pre") rs.pre = v; else if (k == "low") rs.lowCut = v; else if (k == "high") rs.highCut = v; else if (k == "damp") rs.damp = v; else if (k == "width") rs.width = v; }
         else if (kind == echo) { if (k == "mix") es.mix = v; else if (k == "ms") es.ms = v; else if (k == "fb") es.feedback = v; else if (k == "low") es.lowCut = v; else if (k == "high") es.highCut = v; else if (k == "ping") es.ping = b; else if (k == "duck") es.duck = v; else if (k == "throw") es.throwOnly = b; else if (k == "now") es.throwNow = b; }
+        else if (kind == amp) { if (k == "gain") gain = v; else if (k == "bass") bass = v; else if (k == "middle") mid = v; else if (k == "treble") treb = v; else if (k == "volume") vol = v; else if (k == "cab") cabOn = b; eqNew = true; }
+    }
+    void amplify (float* l, float* r, int n, double sr)      // n al massimo 512; una chitarra e una sola: si somma in mono
+    {
+        float* d = am.data(); for (int i = 0; i < n; ++i) d[i] = 0.5f * (l[i] + r[i]);
+        auto ramp = [n, d] (float& now, float to) { if (now < 0) now = to; const float st = (to - now) / (float) n; float g = now; for (int i = 0; i < n; ++i) { d[i] *= g; g += st; } now = to; };
+        ramp (gNow, toGain ((gain - 5) * 4));
+        float* a[] = { d }; float* b[] = { ao.data() }; tone->dsp->process (a, b, n);
+        const float c = (float) (1.0 - 2.0 * M_PI * 12.0 / sr);  // toglie la corrente continua
+        for (int i = 0; i < n; ++i) { const float x = ao[(size_t) i] * tone->level, y = x - dcx + c * dcy; dcx = x; dcy = std::fabs (y) < 1e-20f ? 0 : y; d[i] = y; }
+        if (eqNew) { eqNew = false; q[0].copy (Biq::shelf (sr, 140, (bass - 5) * 2.4, false)); q[1].copy (Biq::peak (sr, 600, 0.7, (mid - 5) * 2.4)); q[2].copy (Biq::shelf (sr, 2600, (treb - 5) * 2.4, true)); }
+        for (auto& e : q) e.run (d, n, 0);
+        if (cab && cabOn) cab->run (d, n);
+        const float v = vol / 5; ramp (vNow, v < 0.004f ? 0 : v * v);
+        for (int i = 0; i < n; ++i) if (! std::isfinite (d[i])) { std::fill (d, d + n, 0.0f); dcx = dcy = 0; for (auto& e : q) e.z[0][0] = e.z[0][1] = 0; if (cab) cab->reset(); break; }
+        std::copy (d, d + n, l); std::copy (d, d + n, r);
     }
     void run (float* l, float* r, int n, double sr, float* dl, float* dr)
     {
@@ -99,7 +117,7 @@ struct Node
             if (eqNew) { eqNew = false; q[0].copy (Biq::shelf (sr, 120, lo, false)); q[1].copy (Biq::peak (sr, mf, 0.8, mi)); q[2].copy (Biq::shelf (sr, 8000, hi, true)); }
             const float gain[3] = { lo, mi, hi }; for (int k = 0; k < 3; ++k) if (std::fabs (gain[k]) > 0.05f) { q[k].run (l, n, 0); q[k].run (r, n, 1); }
         }
-        else if (kind == dyn) dy.process (l, r, n, d); else if (kind == hum) hr.process (l, r, n, hp, much, only); else if (kind == wide) wi.process (l, r, n, ws); else if (kind == rev) re.process (l, r, n, rs); else if (kind == echo) ec.process (l, r, n, es);
+        else if (kind == dyn) dy.process (l, r, n, d); else if (kind == hum) hr.process (l, r, n, hp, much, only); else if (kind == wide) wi.process (l, r, n, ws); else if (kind == rev) re.process (l, r, n, rs); else if (kind == echo) ec.process (l, r, n, es); else if (kind == amp && tone) amplify (l, r, n, sr);
         if (fade) { const float st = (float) (1.0 / (0.01 * sr)); for (int i = 0; i < n; ++i) { mx = to > mx ? std::min (to, mx + st) : std::max (to, mx - st); l[i] = dl[i] + (l[i] - dl[i]) * mx; r[i] = dr[i] + (r[i] - dr[i]) * mx; } }
     }
 };
@@ -170,6 +188,17 @@ public:
         else if (k == "rev") t.toRev = v; else if (k == "echo") t.toEcho = v;
         else if (k[0] == 'w' && k.size() > 1 && k[1] >= '0' && k[1] <= '9') { const int f = std::atoi (k.c_str() + 1); for (auto& s : t.wets) if (s.fx == f) s.db = v; }
     }
+
+    // suono e cassa di un Ampli NAM: si preparano fuori, qui si scambiano soltanto
+    void giveAmp (const std::string& who, int at, std::unique_ptr<Tone> tone, std::unique_ptr<Cab> cab)
+    {
+        const std::lock_guard<std::mutex> g (lock);
+        const size_t i = (size_t) std::atoi (who.c_str() + 1);
+        Chain* c = who[0] == 'f' ? (i < fx.size() ? &fx[i]->chain : nullptr) : i < tracks.size() ? &tracks[i]->chain : nullptr;
+        if (c == nullptr || at < 0 || at >= (int) Chain::maxNodes || ! c->n[(size_t) at] || c->n[(size_t) at]->kind != Node::amp) return;
+        std::swap (c->n[(size_t) at]->tone, tone); std::swap (c->n[(size_t) at]->cab, cab);
+    }
+    double sampleRate() const { return sr; }
 
     void seek (int64_t p) { const std::lock_guard<std::mutex> g (lock); pos = std::max<int64_t> (0, std::min (p, length)); wantReset = true; }
     void setLoop (int64_t a, int64_t b) { const std::lock_guard<std::mutex> g (lock); loopA = a; loopB = b; }

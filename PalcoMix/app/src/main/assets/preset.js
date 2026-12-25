@@ -26,7 +26,8 @@ const ECHO={
 const SYNC=[[0,'Millisecondi'],[1,'1/4'],[.75,'1/8 puntato'],[.5,'1/8'],[2/3,'1/4 terzina'],[1/3,'1/8 terzina'],[.25,'1/16'],[2,'1/2']];
 const dynFor=n=>{n=n.toLowerCase();for(const[k,p]of[['pano','Panoramico batteria'],['overhead','Panoramico batteria'],['cassa','Cassa'],['kick','Cassa'],['rull','Rullante'],['snare','Rullante'],['timpano','Timpano'],['tom','Tom'],['piatt','Piatti'],['batt','Panoramico batteria'],['drum','Panoramico batteria'],['acust','Acustico'],['bass','Basso'],['chit','Chitarra'],['guit','Chitarra'],['voc','Voce in sala piccola']])if(n.includes(k))return p;return'Acustico'};
 // effetti della catena: gli stessi di PalcoDaw
-const FXN={eq:'EQ',dyn:'Dinamica',hum:'Togli ronzio',wide:'Stereo/Mono',rev:'Riverbero',echo:'Echo / Delay'},FXK={eq:1,dyn:2,hum:3,wide:4,rev:5,echo:6},MAXFX=8;
-const newFx=(k,name)=>({k,on:1,...(k==='eq'?{lo:0,mi:0,hi:0,mf:1000}:k==='dyn'?{q:50,mix:100,out:0,gofs:0,preset:dynFor(name),...DYN[dynFor(name)]}:k==='hum'?{q:100}:k==='wide'?{preset:'Com\'è',...WIDE['Com\'è']}:k==='rev'?{mix:20,width:1,preset:'Voce',...REV.Voce}:{mix:25,throw:0,preset:'Voce',...ECHO.Voce})});
+const AMP={'Neutro':{gain:5,bass:5,middle:5,treble:5,volume:5}};
+const FXN={amp:'Ampli NAM',eq:'EQ',dyn:'Dinamica',hum:'Togli ronzio',wide:'Stereo/Mono',rev:'Riverbero',echo:'Echo / Delay'},FXK={eq:1,dyn:2,hum:3,wide:4,rev:5,echo:6,amp:7},MAXFX=8;
+const newFx=(k,name)=>({k,on:1,...(k==='eq'?{lo:0,mi:0,hi:0,mf:1000}:k==='dyn'?{q:50,mix:100,out:0,gofs:0,preset:dynFor(name),...DYN[dynFor(name)]}:k==='hum'?{q:100}:k==='amp'?{nam:'',ir:'',full:0,cab:1,preset:'Neutro',...AMP.Neutro}:k==='wide'?{preset:'Com\'è',...WIDE['Com\'è']}:k==='rev'?{mix:20,width:1,preset:'Voce',...REV.Voce}:{mix:25,throw:0,preset:'Voce',...ECHO.Voce})});
 // dal computer: li le percentuali vanno da 0 a 100
 function fromPc(o){const n={...o};if(n.k==='rev'){n.size/=100;n.damp/=100;n.width/=100}if(n.k==='echo'){n.fb/=100;n.duck/=100;n.sync=n.beats||0;delete n.beats}for(const k in n)if(typeof n[k]==='number')n[k]=+n[k].toFixed(4);return n}

@@ -22,5 +22,15 @@ F (void, render) (JNIEnv* e, jclass, jlong h, jfloatArray out, jint n) { jfloat*
 F (jfloatArray, meters) (JNIEnv* e, jclass, jlong h) { return arr (e, M (h)->meters()); }
 F (jfloatArray, measure) (JNIEnv* e, jclass, jlong h, jint t) { return arr (e, M (h)->measure (t)); }
 F (jfloatArray, hum) (JNIEnv* e, jclass, jlong h, jint t) { return arr (e, M (h)->hum (t)); }
+struct Ready { std::unique_ptr<pm::Tone> tone; std::unique_ptr<pm::Cab> cab; std::string note; };
+F (jlong, makeAmp) (JNIEnv* e, jclass, jstring nam, jstring ir, jboolean full, jdouble rate)
+{
+    auto* r = new Ready(); const auto n = str (e, nam), c = str (e, ir); std::string err;
+    if (! n.empty()) { r->tone = pm::loadTone (n, full, Mixer::maxN, err); if (! r->tone) r->note = "nam:" + err; else r->note = std::string (r->tone->sizes ? "due" : "uno") + (std::fabs (r->tone->rate - rate) > 1 ? ":" + std::to_string ((int) r->tone->rate) : ""); }
+    if (! c.empty()) { r->cab = pm::Cab::load (c, rate); if (! r->cab) r->note = "ir"; }
+    return reinterpret_cast<jlong> (r);
+}
+F (jstring, ampNote) (JNIEnv* e, jclass, jlong r) { return e->NewStringUTF (reinterpret_cast<Ready*> (r)->note.c_str()); }
+F (void, giveAmp) (JNIEnv* e, jclass, jlong h, jlong r, jstring who, jint at) { std::unique_ptr<Ready> p (reinterpret_cast<Ready*> (r)); if (h != 0) M (h)->giveAmp (str (e, who), at, std::move (p->tone), std::move (p->cab)); }
 F (jboolean, unpack) (JNIEnv* e, jclass, jstring in, jstring out, jboolean mono, jfloat head, jint per, jobject cb) { return pm::unpack (str (e, in), str (e, out), mono, head, per, Cb (e, cb)); }
 F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }

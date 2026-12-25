@@ -49,6 +49,8 @@ final class Player {
     synchronized long position() { return h != 0 ? Native.position(h) : 0; }
     float[] measure(int t) { return h != 0 ? Native.measure(h, t) : new float[0]; }
     float[] hum(int t) { return h != 0 ? Native.hum(h, t) : new float[0]; }
+    /** suono e cassa si preparano fuori dal motore: la musica non si ferma */
+    String amp(String who, int at, String nam, String ir, boolean full) { long r = Native.makeAmp(nam, ir, full, rate); String n = Native.ampNote(r); synchronized (this) { Native.giveAmp(h, r, who, at); } return n; }
     String bounce(String out, long a, long b, int kbps, boolean norm, Native.Step cb) { stop(); return Native.bounce(h, out, rate, a, b, kbps, norm, cb); }
     boolean isPlaying() { return playing; }
     float cpu() { return playing ? cpu : 0; }

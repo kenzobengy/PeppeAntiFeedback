@@ -1,5 +1,8 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V3:
+- Ampli NAM: carichi i tuoi file .nam e le casse IR (.wav) direttamente sul dispositivo, versione Lite o Full
+
 Novità della V2:
 - Gli effetti di PalcoDaw (Dinamica, Riverbero, Echo / Delay, Togli ronzio, Stereo/Mono) arrivano dal computer ancora regolabili
 - Fino a 8 effetti per traccia: si aggiungono, si spostano, si tolgono

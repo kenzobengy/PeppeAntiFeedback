@@ -69,10 +69,32 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
+        if ((req == 2 || req == 3) && res == RESULT_OK && d != null) {
+            final List<Uri> l = new ArrayList<>();
+            if (d.getClipData() != null) for (int k = 0; k < d.getClipData().getItemCount(); k++) l.add(d.getClipData().getItemAt(k).getUri());
+            else if (d.getData() != null) l.add(d.getData());
+            final boolean ir = req == 3;
+            work.execute(() -> { String first = "", bad = ""; for (Uri u : l) { String n = keepSound(u, ir); if (n.isEmpty()) bad = "1"; else if (first.isEmpty()) first = n; } js("UI.sound(" + ir + "," + q(first) + "," + q(bad) + ")"); });
+            return;
+        }
         if (req != 1 || res != RESULT_OK || d == null) return;
         if (d.getClipData() != null) for (int k = 0; k < d.getClipData().getItemCount(); k++) waiting.add(d.getClipData().getItemAt(k).getUri());
         else if (d.getData() != null) waiting.add(d.getData());
         importWaiting();
+    }
+
+    // ---------------------------------------------------------------- suoni NAM e casse, tenuti nell'app
+    private File sounds(boolean ir) { File d = getExternalFilesDir(ir ? "Casse" : "Suoni NAM"); if (d == null) d = new File(getFilesDir(), ir ? "Casse" : "Suoni NAM"); d.mkdirs(); return d; }
+    private String keepSound(Uri u, boolean ir) {
+        String n = "";
+        try (android.database.Cursor c = getContentResolver().query(u, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) { if (c != null && c.moveToFirst()) n = c.getString(0); } catch (Exception ignored) { }
+        if (n == null || n.isEmpty()) n = String.valueOf(u.getLastPathSegment());
+        n = new File(n).getName().replaceAll("[\\\\/:*?\"<>|;=\\n]", " ").trim();
+        if (!n.toLowerCase(Locale.ROOT).endsWith(ir ? ".wav" : ".nam")) return "";
+        File to = new File(sounds(ir), n), t = new File(to.getPath() + ".tmp");
+        try (InputStream i = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(t)) { byte[] b = new byte[65536]; long all = 0; for (int k; (k = i.read(b)) > 0; ) { o.write(b, 0, k); if ((all += k) > 64L << 20) throw new IOException(); } }
+        catch (Exception e) { t.delete(); return ""; }
+        return t.renameTo(to) ? n : "";
     }
 
     private void js(String s) { runOnUiThread(() -> { if (web != null) web.evaluateJavascript("window.UI&&" + s, null); }); }
@@ -243,6 +265,18 @@ public final class MainActivity extends Activity {
         private String list(float[] v) { StringBuilder s = new StringBuilder(); for (float f : v) s.append(s.length() > 0 ? "," : "").append(f); return s.toString(); }
         @JavascriptInterface public String measure(int t) { Player p = player; return p != null ? list(p.measure(t)) : ""; }
         @JavascriptInterface public String hum(int t) { Player p = player; return p != null ? list(p.hum(t)) : ""; }
+
+        @JavascriptInterface public String sounds(boolean ir) { JSONArray a = new JSONArray(); String[] l = MainActivity.this.sounds(ir).list(); if (l != null) { Arrays.sort(l, String.CASE_INSENSITIVE_ORDER); for (String n : l) if (!n.endsWith(".tmp")) a.put(n); } return a.toString(); }
+        @JavascriptInterface public void deleteSound(boolean ir, String n) { new File(MainActivity.this.sounds(ir), new File(n).getName()).delete(); }
+        @JavascriptInterface public void pickSound(boolean ir) {
+            runOnUiThread(() -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), ir ? 3 : 2); } catch (ActivityNotFoundException e) { js("UI.say(" + q("Non trovo l'app per scegliere i file.") + ")"); } });
+        }
+        @JavascriptInterface public void amp(String who, int at, String nam, String ir, boolean full) {
+            final Player p = player;
+            if (p == null) return;
+            String a = nam.isEmpty() ? "" : new File(MainActivity.this.sounds(false), new File(nam).getName()).getPath(), c = ir.isEmpty() ? "" : new File(MainActivity.this.sounds(true), new File(ir).getName()).getPath();
+            work.execute(() -> { if (player == p) js("UI.ampReady(" + q(who) + "," + at + "," + q(p.amp(who, at, a, c, full)) + ")"); });
+        }
 
         @JavascriptInterface public void export(String name, double a, double b, int kbps, boolean norm) {
             final Player p = player;

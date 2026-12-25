@@ -11,6 +11,7 @@ U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
 adb shell mkdir -p /data/data/$P/cache/fuori
 adb push prova.zip /data/data/$P/cache/fuori/prova.zip
 adb shell chown -R $U:$U /data/data/$P/cache; adb shell restorecon -R /data/data/$P/cache
+D="/sdcard/Android/data/$P/files"; adb shell ls -la $D; adb shell "mkdir -p '$D/Suoni NAM'"; adb push NeuralAmpModelerCore/example_models/A2.nam "$D/Suoni NAM/A2.nam"; adb shell "chown -R $U:$U '$D/Suoni NAM'; chmod -R 777 '$D/Suoni NAM'; ls -la '$D/Suoni NAM'"
 adb shell am start -W -a android.intent.action.VIEW -t application/zip -d content://$P.file/prova.zip -n $P/.MainActivity; sleep 10
 adb exec-out screencap -p > foto_2_mix.png
 for k in 1 2 3; do adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; grep -q 'Play' u.xml && break; sleep 3; done
@@ -19,6 +20,7 @@ python3 PalcoMix/tools/tocca.py Play; OK=$?
 if [ $OK != 0 ]; then W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); adb shell input tap $((${W%x*} - 976)) 108; fi
 sleep 5
 adb exec-out screencap -p > foto_3_play.png
+python3 PalcoMix/tools/tocca.py 'FX 1'; sleep 2; adb exec-out screencap -p > foto_5_ampli.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
