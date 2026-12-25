@@ -43,7 +43,9 @@ juce_add_plugin(PeppeAntiFeedback
     FORMATS ${PAF_FORMATS})
 
 target_sources(PeppeAntiFeedback PRIVATE
-    Source/Engine.cpp Source/Profile.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Touch.cpp)
+    Source/Engine.cpp Source/Profile.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Look.cpp Source/Touch.cpp)
+
+juce_add_binary_data(PafRisorse SOURCES Resources/fonts/Inter-Medium.ttf Resources/fonts/Inter-SemiBold.ttf)
 
 target_compile_definitions(PeppeAntiFeedback PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
@@ -59,6 +61,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(PeppeAntiFeedback PUBLIC JUCE_JACK=1 JUCE_JACK_CLIENT_NAME="PeppeAntiFeedback")
 endif()
 
-target_link_libraries(PeppeAntiFeedback PRIVATE
+target_link_libraries(PeppeAntiFeedback PRIVATE PafRisorse
     juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)

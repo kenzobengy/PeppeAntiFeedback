@@ -2,25 +2,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
-
-class PafLookAndFeel : public juce::LookAndFeel_V4
-{
-public:
-    PafLookAndFeel();
-    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return juce::Font (juce::FontOptions (juce::jmin (18.0f, h * 0.45f), juce::Font::bold)); }
-    // barra dei menu (solo programma aperto da solo)
-    bool touch = false;
-    juce::Font getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) override { return juce::Font (juce::FontOptions (touch ? 18.0f : 15.5f)); }
-    int getMenuBarItemWidth (juce::MenuBarComponent& b, int i, const juce::String& t) override
-    { return juce::GlyphArrangement::getStringWidthInt (getMenuBarFont (b, i, t), t) + (touch ? 36 : 24); }
-    void drawMenuBarBackground (juce::Graphics& g, int w, int h, bool, juce::MenuBarComponent&) override;
-    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
-    {
-        LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
-        if (touch && ! isSeparator) idealHeight = juce::jmax (idealHeight, 38);
-    }
-    juce::Font getLabelFont (juce::Label& l) override { return l.getFont(); }
-};
+#include "Look.h"
+#include "Updater.h"
 
 class SpectrumView : public juce::Component
 {
@@ -61,7 +44,8 @@ private:
 
     struct Knob
     {
-        juce::Slider slider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        explicit Knob (bool round) : slider (round) {}
+        TickSlider slider;
         juce::Label label;
         std::unique_ptr<SA> att;
     };
@@ -82,7 +66,11 @@ private:
     };
 
     void timerCallback() override;
-    void setupKnob (Knob&, juce::Component& parent, const juce::String& id, const juce::String& text);
+    void setupKnob (Knob&, juce::Component& parent, const juce::String& id, const juce::String& text, const juce::String& unit);
+    void applyTheme();                // colori delle scritte, dopo il cambio di aspetto
+    void switchTheme();
+    void showAbout();
+    void moreMenu();
     void showPage (int p);
     void refreshProfiles();
     void refreshNotches();
@@ -102,37 +90,38 @@ private:
     int barHeight() const { return menuBar == nullptr ? 0 : lnf.touch ? 36 : 27; }
 
     PafProcessor& proc;
-    PafLookAndFeel lnf;
+    juce::SharedResourcePointer<SharedLook> look;          // prima di tutti i comandi
+    PafLookAndFeel& lnf { look->lnf };
 
     // barra superiore
-    juce::Label title, credit;
-    juce::TextButton onBtn { "ON" };
-    juce::TextButton micBtn { "MIC" };
+    juce::Label title;
+    IconTextButton onBtn, micBtn;
+    juce::TextButton moreBtn { "..." };
+    Updater updater;
     std::unique_ptr<BA> micAtt;
     std::unique_ptr<BA> onAtt;
     juce::TextButton tabBtns[3];
-    juce::Label profileLabel;
+    juce::Label profileLabel, meterLabel;
     juce::ToggleButton specToggle { "Spettro" };
     std::unique_ptr<BA> specAtt;
     LevelMeter meter;
 
-    juce::Component pages[3];
+    CardPage pages[3];
     int currentPage = 0;
 
     // LIVE
-    juce::TextButton liveBtn;
+    IconTextButton liveBtn;
+    NumberCard nLive, nFixed, nLearned;
     std::unique_ptr<BA> liveAtt;
-    juce::Label liveModeInfo;
     juce::TextButton presetBtns[4];
-    Knob kSens, kConfirm, kDepth, kNum, kRelease;
-    juce::ToggleButton learnToggle { "Memorizza gli inneschi durante il live (crea o migliora il profilo)" };
+    Knob kSens { true }, kConfirm { true }, kDepth { true }, kNum { true }, kRelease { true };
+    juce::ToggleButton learnToggle { "Memorizza gli inneschi durante il live" };
     std::unique_ptr<BA> learnAtt;
-    juce::Label liveInfo, learnedInfo;
-    juce::TextButton reviewBtn { "Inneschi memorizzati" };
+    juce::TextButton reviewBtn { "Vedi" };
 
     // CALIBRAZIONE
     juce::Label manTitle, autoTitle, manStatus, autoStatus, commonTitle;
-    Knob kLimit, kTest, kRamp, kCeiling;
+    Knob kLimit { false }, kTest { false }, kRamp { false }, kCeiling { false };
     juce::TextButton manBtn, autoBtn;
     juce::Label testSigLabel;
     juce::ComboBox testSigBox;
@@ -145,9 +134,9 @@ private:
     juce::ListBox notchList { "notch", &notchModel };
     juce::TextButton bNew { "Nuovo" }, bLoad { "Carica" }, bSave { "Salva" }, bRename { "Rinomina" },
                      bDelete { "Elimina" }, bImport { "Importa" }, bExport { "Esporta" };
-    juce::Label profTitle, notchTitle;
-    juce::Slider notchDepth { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    juce::TextButton bRemoveNotch { "Elimina frequenza" };
+    juce::Label profTitle, notchTitle, depthLabel;
+    TickSlider notchDepth { false };
+    juce::TextButton bRemoveNotch { "Togli frequenza" };
     juce::TextButton bMixerList { "Elenco inneschi" }, bReport { "Rapporto assistenza" };
     void showMixerList();
     juce::String mixerListText() const;

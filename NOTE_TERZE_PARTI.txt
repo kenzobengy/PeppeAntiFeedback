@@ -4,3 +4,6 @@ PeppeAntiFeedback
 Third-party software / Software di terze parti
 - JUCE, https://juce.com (JUCE licence)
 - VST3 SDK, Steinberg Media Technologies GmbH. VST is a trademark of Steinberg Media Technologies GmbH.
+
+Inter (carattere) - Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Licenza SIL Open Font License 1.1: vedi Resources/fonts/OFL.txt
