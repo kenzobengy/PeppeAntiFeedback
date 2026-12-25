@@ -19,7 +19,7 @@ python3 PalcoMix/tools/tocca.py Play; OK=$?
 if [ $OK != 0 ]; then W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); adb shell input tap $((${W%x*} - 976)) 108; fi
 sleep 5
 adb exec-out screencap -p > foto_3_play.png
-adb shell dumpsys media.audio_flinger | grep -iE 'frames written|Total writes' | head
+adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 python3 PalcoMix/tools/tocca.py Esporta; sleep 12
@@ -31,5 +31,4 @@ grep -E 'CONSOLE|palcodawmix' registro.txt | grep -v ActivityTask | tail -30
 grep -E 'FATAL EXCEPTION|libpalcomix.*not found|Uncaught|SyntaxError|TypeError' registro.txt && exit 1
 adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001
 adb shell ls /sdcard/Android/data/$P/files/Brani/prova0001/t1.flac.pk || exit 1
-adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
 exit 0

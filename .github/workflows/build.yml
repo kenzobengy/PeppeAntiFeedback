@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'PeppeDaw/**'
       - 'PeppeAmp/**'
+      - 'PalcoMix/**'
       - 'tools/**'
       - 'NOTE_TERZE_PARTI.txt'
       - 'CMakeLists.txt'
