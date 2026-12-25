@@ -1,0 +1,19 @@
+name: PalcoDaw Mix, pubblica
+# mette nelle Release l'app gia firmata (la chiave privata non sta nel progetto)
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'PalcoMix/pronta/**' ]
+permissions:
+  contents: write
+jobs:
+  pubblica:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=$(tr -d '[:space:]' < PalcoMix/VERSION)
+          test -f PalcoMix/pronta/PalcoDawMix_V$V.apk
+          gh release view PalcoMix-V$V > /dev/null 2>&1 && exit 0
+          gh release create PalcoMix-V$V PalcoMix/pronta/PalcoDawMix_V$V.apk --target main --title "PalcoDaw Mix V$V (Android)" --notes-file PalcoMix/NOVITA.md --latest=false

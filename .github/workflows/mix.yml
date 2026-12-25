@@ -3,7 +3,7 @@ name: PalcoDaw Mix (Android)
 on:
   push:
     branches: [ main ]
-    paths: [ 'PalcoMix/**', 'PeppeDaw/Source/OurFx.h', '.github/workflows/mix.yml' ]
+    paths: [ 'PalcoMix/app/**', 'PalcoMix/tools/**', 'PalcoMix/*.gradle', 'PeppeDaw/Source/OurFx.h' ]
 permissions:
   contents: write
 jobs:
