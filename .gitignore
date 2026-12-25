@@ -4,3 +4,5 @@ build/
 PeppeDaw/build/
 PeppeDaw/pkg/
 PeppeAmp/pkg/
+*.jks
+*.keystore

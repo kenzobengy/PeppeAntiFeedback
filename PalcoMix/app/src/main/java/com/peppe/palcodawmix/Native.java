@@ -1,0 +1,22 @@
+package com.peppe.palcodawmix;
+
+final class Native {
+    static { System.loadLibrary("palcomix"); }
+    interface Step { boolean step(float f); }
+    static native long create(double rate, long len, float head);
+    static native void destroy(long h);
+    static native int addTrack(long h, String path, boolean mono);
+    static native int addFx(long h);
+    static native boolean setCommon(long h, int fx, String path);
+    static native boolean addWet(long h, int track, int fx, String path, boolean pre);
+    static native void set(long h, String key, float v);
+    static native void seek(long h, long pos);
+    static native void loop(long h, long a, long b);
+    static native long position(long h);
+    static native boolean finished(long h);
+    static native void render(long h, float[] out, int n);
+    static native float[] meters(long h);
+    static native float[] measure(long h, int track);
+    static native boolean unpack(String in, String out, boolean mono, float head, int perPeak, Step cb);
+    static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, Step cb);
+}
