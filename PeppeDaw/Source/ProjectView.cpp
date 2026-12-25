@@ -3140,7 +3140,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         add (m, TR ("Cartella del progetto"), [] (ProjectView& v) { v.openFolder(); });
         m.addSeparator();
         add (m, TR ("Esporta..."), [] (ProjectView& v) { v.showExport(); }, ok);
-        add (m, TR ("Esporta per Android..."), [] (ProjectView& v) { v.showAndroidExport(); }, ok);
+        add (m, TR ("Esporta per Android..."), [] (ProjectView& v) { v.showAndroidExport(); }, ok && project.mode != Mode::Bridge);
         if (! studio)
         {
             PopupMenu t;
