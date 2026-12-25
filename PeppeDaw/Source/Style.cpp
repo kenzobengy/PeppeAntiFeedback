@@ -54,7 +54,7 @@ void DawLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&
     const float dimmed = b.isEnabled() ? 1.0f : 0.45f;
     if (pr.contains ("segmento"))
     {
-        if (isOn (b)) { g.setColour (col::theme == 2 ? col::accent : col::isLight() ? Colours::white : Colour (0xff353b43)); g.fillPath (p); }
+        if (isOn (b)) { g.setColour (col::theme == 2 ? col::accent : col::isLight() ? col::raised : Colour (0xff353b43)); g.fillPath (p); }
         else if (over) { g.setColour (col::line (0.05f)); g.fillPath (p); }
         return;
     }
@@ -210,7 +210,7 @@ void DawLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, 
         g.setColour (s.findColour (Slider::trackColourId));
         g.fillRoundedRectangle (left, cy - 2.0f, jmax (0.0f, pos - left), 4.0f, 2.0f);
         const Rectangle<float> t (pos - 5.0f, cy - 8.0f, 10.0f, 16.0f);
-        g.setColour (col::isLight() ? Colours::white : Colour (0xffdfe3e6));
+        g.setColour (col::isLight() ? col::raised : Colour (0xffdfe3e6));
         g.fillRoundedRectangle (t, 4.0f);
         if (col::isLight()) { g.setColour (col::dim); g.drawRoundedRectangle (t.reduced (0.5f), 4.0f, 1.0f); }
         return;
@@ -236,7 +236,7 @@ void DawLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, 
     g.fillRoundedRectangle (cx - 2.0f, (float) y - 4.0f, 4.0f, (float) h + 8.0f, 2.0f);
     const float ch = (float) getSliderThumbRadius (s) * 2.0f, cw = jmin (28.0f, (float) w - 2.0f);
     const auto cap = Rectangle<float> (cw, ch).withCentre ({ cx, pos });
-    g.setColour (col::theme == 0 ? Colour (0xff444b53) : col::theme == 1 ? Colours::white : Colour (0xffd0d4d8));
+    g.setColour (col::theme == 0 ? Colour (0xff444b53) : col::theme == 1 ? col::raised : Colour (0xffd0d4d8));
     g.fillRoundedRectangle (cap, 6.0f);
     g.setColour (col::theme == 0 ? Colour (0xff646d77) : col::dim.withAlpha (0.8f));
     g.drawRoundedRectangle (cap.reduced (0.5f), 6.0f, 1.0f);
@@ -267,7 +267,7 @@ void DawLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, 
         g.strokePath (val, pen);
     }
     const float k = radius - lw - 2.5f;
-    g.setColour (col::theme == 0 ? Colour (0xff383e45) : Colours::white);
+    g.setColour (col::theme == 0 ? Colour (0xff383e45) : col::raised);
     g.fillEllipse (Rectangle<float> (k * 2.0f, k * 2.0f).withCentre (c));
     if (col::isLight()) { g.setColour (col::dim.withAlpha (0.6f)); g.drawEllipse (Rectangle<float> (k * 2.0f - 1.0f, k * 2.0f - 1.0f).withCentre (c), 1.0f); }
     g.setColour ((col::isLight() ? col::text : Colours::white).withMultipliedAlpha (alpha));
@@ -290,7 +290,7 @@ void DawLookAndFeel::drawTickBox (Graphics& g, Component& c, float x, float y, f
         g.strokePath (p, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
         return;
     }
-    g.setColour (col::isLight() ? Colours::white : col::line (0.06f));
+    g.setColour (col::isLight() ? col::raised : col::line (0.06f));
     g.fillRoundedRectangle (r, 5.0f);
     g.setColour ((over ? col::text : col::dim).withMultipliedAlpha (alpha * 0.8f));
     g.drawRoundedRectangle (r, 5.0f, 1.2f);

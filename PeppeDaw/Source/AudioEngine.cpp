@@ -1153,6 +1153,34 @@ void AudioEngine::renderOffline (int64 pos, int n, AudioBuffer<float>& master)
     }
 }
 
+void AudioEngine::renderTap (int64 pos, int n, Tap& t)
+{
+    const ScopedLock sl (lock);
+    midiValid = false;
+    const int step = jmax (16, curBlock);
+    for (size_t i = 0; i < rt.size(); ++i) rt[i]->tapIndex = (int) i;
+    tap = &t;
+    for (int done = 0; done < n; done += step)
+    {
+        const int len = jmin (step, n - done);
+        trackMidi.clear();
+        tapAt = done;
+        renderTracks (nullptr, 0, nullptr, 0, len, 0, pos + done, true, false, true, masterBuf, listenBuf);
+    }
+    tap = nullptr;
+}
+
+void AudioEngine::resetPlugins()
+{
+    for (auto& c : chains)
+    {
+        const SpinLock::ScopedLockType sl (c->lock);
+        c->allNotesOff = true;
+        c->eq.reset();
+        for (auto& p : c->slot) if (p != nullptr) { const ScopedLock pl (p->getCallbackLock()); p->reset(); }
+    }
+}
+
 void AudioEngine::audioDeviceAboutToStart (AudioIODevice* d)
 {
     curRate = d->getCurrentSampleRate();
@@ -1297,7 +1325,7 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
     float* r = trackBuf.getWritePointer (1);
     for (int s = 0; s <= 4; ++s)
     {
-        if (eqPos == s)
+        if (eqPos == s && ! (tap != nullptr && tap->noEq[(size_t) tr.tapIndex]))
         {
             ch.eq.process (l, r, n);
             if (isBad (l, n) || isBad (r, n)) { FloatVectorOperations::clear (l, n); FloatVectorOperations::clear (r, n); ch.eq.reset(); ++tr.badAudio; }
@@ -1305,6 +1333,7 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         if (s == 4) break;
         auto* p = ch.slot[(size_t) s].get();
         if (p == nullptr) continue;
+        if (tap != nullptr && tap->noSlot[(size_t) tr.tapIndex][(size_t) s]) continue;
         // bypass con dissolvenza di 10 ms: niente clic anche suonando
         float& mx = ch.mix[(size_t) s];
         const float target = ch.bypass[(size_t) s].load() ? 0.0f : 1.0f;
@@ -1432,6 +1461,8 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         auto& tr = *trp;
         if (tr.fxBus != (pass == 1)) continue;
         if (tr.off.load()) { tr.level = 0.0f; tr.outLevel = 0.0f; tr.firstBlock = true; continue; }
+        if (tap != nullptr && ! tr.fxBus && ! (tap->from >= 0 ? tr.tapIndex == tap->from : tap->want[(size_t) tr.tapIndex])) continue;
+        if (tap != nullptr && tr.fxBus && tap->from == -1) continue;
         monoReady = false;
         const bool isMidi = tr.midi.load();
         const int inp = tr.input.load();
@@ -1586,6 +1617,13 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
 
         runChain (tr, n, trackMidi);
         if (studio && tr.wide.active()) tr.wide.process (l, r, n);
+        if (tap != nullptr)
+        {
+            if (tap->from == -1 || tr.fxBus) for (int ch = 0; ch < 2; ++ch) tap->out[(size_t) tr.tapIndex].copyFrom (ch, tapAt, trackBuf, ch, 0, n);
+            else for (auto& sd : tr.sends)                       // mandata piena: quanta usarne lo decide l'app
+                if (sd.fxSlot >= 0 && sd.fxSlot < (int) fxIn.size()) for (int ch = 0; ch < 2; ++ch) fxIn[(size_t) sd.fxSlot].addFrom (ch, 0, trackBuf, ch, 0, n, tap->from >= 0 ? 1.0f : tr.mute.load() ? 0.0f : sd.gain * (sd.pre ? 1.0f : tr.gain.load()));
+            continue;
+        }
 
         // uscita MIDI esterna
         if (isMidi && ! offline && ! trackMidi.isEmpty())

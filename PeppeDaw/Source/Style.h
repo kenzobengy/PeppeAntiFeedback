@@ -4,7 +4,7 @@
 // Colori del programma: cambiano col tema scelto
 namespace col
 {
-    inline juce::Colour bg, panel, lane, text, dim, accent, orange, red, violet, green;
+    inline juce::Colour bg, panel, lane, text, dim, accent, orange, red, violet, green, raised;
     inline int theme = 0;                    // 0 scuro, 1 chiaro, 2 sole (contrasto massimo)
     inline bool touch = false;               // schermo tattile: voci dei menu alte, da dito
     inline bool isLight() { return theme > 0; }
@@ -17,19 +17,21 @@ namespace col
         static const Set sets[3] = {
             //  sfondo      pannello    corsia      testo       grigio      blu         arancio     rosso       viola       verde
             { { 0xff15171a, 0xff1d2024, 0xff17191c, 0xffe7e9eb, 0xff959da6, 0xff5fa8dc, 0xffdba14b, 0xffe2574c, 0xffa08be0, 0xff5fbf83 } },
-            { { 0xffe3e6e9, 0xfff8f9fa, 0xffeceef1, 0xff1d2226, 0xff5b646d, 0xff2676b0, 0xffb0660a, 0xffcb3a2f, 0xff7450c6, 0xff26824f } },
+            { { 0xffb0b6bc, 0xffc9cdd1, 0xffbbc0c5, 0xff1d2226, 0xff3e464d, 0xff144f7c, 0xff7a4300, 0xff9c241b, 0xff5637a0, 0xff155835 } },
             { { 0xffffffff, 0xffe9ecef, 0xffffffff, 0xff000000, 0xff2f363d, 0xff00568a, 0xff9c4a00, 0xffb80000, 0xff5a1fb0, 0xff005f24 } }
         };
         const auto& s = sets[theme].v;
+        raised = juce::Colours::white;
         bg = C (s[0]); panel = C (s[1]); lane = C (s[2]); text = C (s[3]); dim = C (s[4]);
         accent = C (s[5]); orange = C (s[6]); red = C (s[7]); violet = C (s[8]); green = C (s[9]);
+        if (theme == 1) raised = C (0xffe2e5e7);         // chiaro: grigio medio, riposa anche dopo ore
     }
     // pannello che risalta un po' (pulsanti, riga scelta): piu chiaro sullo scuro, piu scuro sul chiaro
     inline juce::Colour lift (float amount)
     {
         return theme == 0 ? panel.brighter (amount) : panel.darker (amount * (theme == 2 ? 1.6f : 1.1f));
     }
-    inline juce::Colour button() { return theme == 0 ? juce::Colour (0xff282c32) : theme == 1 ? juce::Colour (0xffe6e9ec) : lift (0.08f); }
+    inline juce::Colour button() { return theme == 0 ? juce::Colour (0xff282c32) : theme == 1 ? panel.darker (0.075f) : lift (0.08f); }
     // linee e segni: bianchi sullo scuro, neri sul chiaro
     inline juce::Colour line (float alpha) { return isLight() ? juce::Colours::black.withAlpha (juce::jmin (1.0f, alpha * (theme == 2 ? 1.7f : 1.25f))) : juce::Colours::white.withAlpha (alpha); }
 }

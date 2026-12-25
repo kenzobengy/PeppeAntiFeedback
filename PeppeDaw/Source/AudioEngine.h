@@ -168,6 +168,17 @@ public:
     void endExport();
     void renderOffline (juce::int64 pos, int n, juce::AudioBuffer<float>& master);
 
+    // tracce gia passate dai plugin, prima di volume e pan (Esporta per Android)
+    struct Tap
+    {
+        int from = -1;                                          // -1: le tracce; 0 in su: i ritorni degli effetti con solo quella traccia, mandata piena; -2: con tutte quelle richieste, mandate di adesso
+        std::vector<bool> want, noEq;                           // per traccia: serve, senza il suo EQ (lo rifa l'app)
+        std::vector<std::array<bool, 4>> noSlot;                // plugin da lasciare fuori
+        std::vector<juce::AudioBuffer<float>> out;              // risultato, un buffer per traccia
+    };
+    void renderTap (juce::int64 pos, int n, Tap& t);
+    void resetPlugins();                                        // code di riverberi ed eco a zero, tra un passaggio e l'altro
+
     // prova di tenuta: contatori scritti dal thread audio e letti (e azzerati) dalla finestra
     struct Stats
     {
@@ -240,6 +251,7 @@ private:
         bool wideReady = false;
         bool fxBus = false;                      // effetto condiviso
         int fxSlot = -1;                         // indice del suo buffer d'ingresso
+        int tapIndex = 0;
         struct SendRt { int fxSlot; float gain; bool pre; float last; };
         std::vector<SendRt> sends;               // aggiornate sotto lock
         // registrazione
@@ -296,6 +308,8 @@ private:
     float auditionMix = 1.0f;
     std::atomic<bool> examOn { false };
     double exportPeak = 0.0;
+    Tap* tap = nullptr;                                         // solo durante Esporta per Android
+    int tapAt = 0;
     int examXruns = 0;
     void startExam();
     void endExam (const juce::String& what);

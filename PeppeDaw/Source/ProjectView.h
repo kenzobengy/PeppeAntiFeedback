@@ -184,6 +184,7 @@ private:
     void layoutContent (juce::Rectangle<int> area);
     void closePluginWindow (PluginWindow* w);
     void showExport();
+    void showAndroidExport();
     void applyTempoFields();
     void toggleRecord();
     void togglePlay();

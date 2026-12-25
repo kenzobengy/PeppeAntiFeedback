@@ -4,6 +4,7 @@
 #include "ResourceCheck.h"
 #include "CleanPanel.h"
 #include "Exporter.h"
+#include "AndroidExport.h"
 #include "EqEditor.h"
 #include "Templates.h"
 #include "ProjectFiles.h"
@@ -3139,6 +3140,7 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         add (m, TR ("Cartella del progetto"), [] (ProjectView& v) { v.openFolder(); });
         m.addSeparator();
         add (m, TR ("Esporta..."), [] (ProjectView& v) { v.showExport(); }, ok);
+        add (m, TR ("Esporta per Android..."), [] (ProjectView& v) { v.showAndroidExport(); }, ok);
         if (! studio)
         {
             PopupMenu t;
@@ -3498,6 +3500,21 @@ void ProjectView::showExport()
     DialogWindow::LaunchOptions o;
     o.content.setOwned (new ExportPanel (engine, project, selStart, selEnd));
     o.dialogTitle = TR ("Esporta");
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    o.launchAsync();
+}
+
+void ProjectView::showAndroidExport()
+{
+    engine.stop();
+    updateTransportButtons();
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (new AndroidPanel (engine, project, selStart, selEnd));
+    o.dialogTitle = TR ("Esporta per Android");
     o.dialogBackgroundColour = col::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
