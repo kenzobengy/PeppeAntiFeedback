@@ -2407,7 +2407,7 @@ void MixerPanel::resized()
         for (auto* b : { &bViewTracks, &bViewOut, &bViewMatrix }) b->setBounds (top.removeFromLeft (104).reduced (1, 0));
         top.removeFromLeft (14);
         bPages.setBounds (top.removeFromRight (100).reduced (2, 0));
-        bAddFx.setBounds (top.removeFromRight (110).reduced (2, 0));
+        bAddFx.setBounds (top.removeFromRight (170).reduced (2, 0));
         bAddOut.setBounds (top.removeFromRight (100).reduced (2, 0));
         bAddTrack.setBounds (top.removeFromRight (110).reduced (2, 0));
         for (auto* b : pageTabs) b->setBounds (top.removeFromLeft (jmin (150, jmax (90, top.getWidth() / jmax (1, pageTabs.size())))).reduced (2, 0));
@@ -2416,7 +2416,7 @@ void MixerPanel::resized()
     {
         auto top = r.removeFromTop (38).reduced (4, 4);
         bAddTrack.setBounds (top.removeFromLeft (120).reduced (2, 0));
-        bAddFx.setBounds (top.removeFromLeft (120).reduced (2, 0));
+        bAddFx.setBounds (top.removeFromLeft (180).reduced (2, 0));
     }
     if (project.mode == Mode::Bridge)
     {

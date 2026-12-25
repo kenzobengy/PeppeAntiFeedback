@@ -1,5 +1,7 @@
 #include "Processor.h"
-#ifndef PAMP_TESTING
+#ifdef PAMP_IN_DAW
+ #include "../../PeppeDaw/Source/Project.h"
+#elif ! defined (PAMP_TESTING)
  #include "Editor.h"
 #endif
 #include "Lang.h"
@@ -43,7 +45,11 @@ PampProcessor::~PampProcessor()
     stopThread (10000);
 }
 
+#ifdef PAMP_IN_DAW
+File PampProcessor::soundsFolder() { return dawDocumentsFolder().getChildFile ("Suoni NAM"); }
+#else
 File PampProcessor::soundsFolder() { return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("PeppeAmp"); }
+#endif
 
 bool PampProcessor::isBusesLayoutSupported (const BusesLayout& b) const
 {
@@ -397,9 +403,11 @@ void PampProcessor::setStateInformation (const void* data, int size)
     if (c != cab().file || cab().problem.isNotEmpty()) setCab (c);
 }
 
-#ifdef PAMP_TESTING
+#if defined (PAMP_TESTING) || defined (PAMP_IN_DAW)
 AudioProcessorEditor* PampProcessor::createEditor() { return nullptr; }
 #else
 AudioProcessorEditor* PampProcessor::createEditor() { return new PampEditor (*this); }
 #endif
+#ifndef PAMP_IN_DAW
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new PampProcessor(); }
+#endif

@@ -16,6 +16,9 @@ on:
 permissions:
   contents: write
 
+env:
+  NAM_COMMIT: 98e6836298529c130241c3a54fc990a2c841f3ec
+
 jobs:
   mac:
     runs-on: macos-latest
@@ -25,6 +28,14 @@ jobs:
         run: echo "VER=$(tr -d '[:space:]' < PeppeDaw/VERSION)" >> $GITHUB_ENV
       - name: Scarica JUCE
         run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Scarica il motore NAM
+        shell: bash
+        run: |
+          git clone https://github.com/sdatkinson/NeuralAmpModelerCore.git NeuralAmpModelerCore
+          cd NeuralAmpModelerCore
+          git checkout -q $NAM_COMMIT
+          for i in 1 2 3; do git submodule update --init Dependencies/eigen && break; sleep 20; done
+          test -f Dependencies/eigen/Eigen/Dense
       - name: Correggi JUCE
         run: python3 PeppeDaw/tools/correggi_juce.py JUCE
       - name: Compila
@@ -76,6 +87,14 @@ jobs:
       - name: Scarica JUCE
         shell: bash
         run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Scarica il motore NAM
+        shell: bash
+        run: |
+          git clone https://github.com/sdatkinson/NeuralAmpModelerCore.git NeuralAmpModelerCore
+          cd NeuralAmpModelerCore
+          git checkout -q $NAM_COMMIT
+          for i in 1 2 3; do git submodule update --init Dependencies/eigen && break; sleep 20; done
+          test -f Dependencies/eigen/Eigen/Dense
       - name: Correggi JUCE
         shell: bash
         run: python PeppeDaw/tools/correggi_juce.py JUCE

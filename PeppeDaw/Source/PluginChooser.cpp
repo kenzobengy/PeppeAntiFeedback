@@ -1,5 +1,6 @@
 #include "PluginChooser.h"
 #include "OurPlugins.h"
+#include "OurAmp.h"
 #include "Lang.h"
 #include <map>
 
@@ -217,6 +218,9 @@ void PluginChooser::buildEntries()
     }
     for (auto& [k, d] : best) all.push_back ({ d, k, categoryOf (d) });
     for (int i = 0; i < OurPlugin::numKinds; ++i) { const auto d = OurPlugin::describe ((OurPlugin::Kind) i); all.push_back ({ d, keyOf (d), categoryOf (d) }); }
+   #if ! PALCO_STUDIO_FREE
+    { const auto d = OurAmp::describe(); all.push_back ({ d, keyOf (d), categoryOf (d) }); }
+   #endif
     // i nostri per primi, poi in ordine alfabetico
     std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { const bool x = OurPlugin::isOurs (a.desc), y = OurPlugin::isOurs (b.desc); if (x != y) return x; return a.desc.name.compareIgnoreCase (b.desc.name) < 0; });
 }

@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "Lang.h"
 #include "Diag.h"
+#include "OurAmp.h"
 #include <cmath>
 #include <map>
 
@@ -1063,6 +1064,10 @@ void AudioEngine::beginExport()
 {
     exporting = true;
     while (inCallback.load()) Thread::sleep (1);
+   #if ! PALCO_STUDIO_FREE
+    // un suono NAM ancora in caricamento uscirebbe muto
+    for (auto& c : chains) for (auto& p : c->slot) if (auto* a = dynamic_cast<OurAmp*> (p.get())) a->waitReady (8000);
+   #endif
     const ScopedLock sl (lock);
     for (auto& t : rt)
     {

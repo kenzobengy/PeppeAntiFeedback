@@ -158,5 +158,5 @@ private:
     void checkChainRows();
     int shownChainRows = 0;
     juce::TextButton bPages { "Pagine..." }, bViewTracks { "Tracce" }, bViewOut { "Per uscita" }, bViewMatrix { "Matrice" },
-                     bAddOut { "+ Uscita" }, bAddFx { TR ("+ Effetto") }, bAddTrack { TR ("+ Traccia") };
+                     bAddOut { "+ Uscita" }, bAddFx { TR ("+ Effetto condiviso") }, bAddTrack { TR ("+ Traccia") };
 };

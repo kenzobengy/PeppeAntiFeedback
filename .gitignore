@@ -6,3 +6,5 @@ PeppeDaw/pkg/
 PeppeAmp/pkg/
 *.jks
 *.keystore
+NeuralAmpModelerCore
+JUCE

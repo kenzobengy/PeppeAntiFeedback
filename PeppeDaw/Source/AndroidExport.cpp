@@ -15,7 +15,8 @@ bool AndroidWorker::isAntiFeedback (const PluginSlot& s) { return s.activeName()
 
 // Cosa resta regolabile nell'app: tutto quello che viene dopo l'ultimo plugin esterno (o l'EQ avanzato)
 struct Live { int from = 0; bool eq = false, wide = false, all = false; };
-static bool isOurs (const PluginSlot& s) { return PluginHost::formatOf (s.activeId()) == OurPlugin::formatName; }
+// l'Ampli NAM no: nell'app non c'e, il suo suono si stampa
+static bool isOurs (const PluginSlot& s) { PluginDescription d; return PluginHost::describe (s.activeId(), d) && OurPlugin::isOurs (d) && OurFormat::kindOf (d) >= 0 && OurFormat::kindOf (d) < OurPlugin::numKinds; }
 static Live liveOf (const Track& t, bool noAnti)
 {
     Live v;

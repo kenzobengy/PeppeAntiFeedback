@@ -990,7 +990,7 @@ public:
     {
         Wrapper (AudioProcessorEditor* e, const String& k, PropertiesFile& st) : ed (e), key (k), settings (st)
         {
-            if (dynamic_cast<OurPlugin*> (&e->processor) != nullptr) barH = 0;
+            if (auto* own = dynamic_cast<AudioPluginInstance*> (&e->processor); own != nullptr && OurPlugin::isOurs (own->getPluginDescription())) barH = 0;
             naturalW = jmax (100, ed->getWidth());
             naturalH = jmax (60, ed->getHeight());
             size.addItem (TR ("Dimensione: automatica"), 1);

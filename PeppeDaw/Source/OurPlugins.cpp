@@ -3,6 +3,7 @@
 #include "Lang.h"
 #include "Templates.h"
 #include "Project.h"
+#include "OurAmp.h"
 
 using namespace juce;
 
@@ -22,6 +23,9 @@ PluginDescription OurPlugin::describe (Kind k)
 int OurFormat::kindOf (const PluginDescription& d)
 {
     if (d.pluginFormatName != OurPlugin::formatName) return -1;
+   #if ! PALCO_STUDIO_FREE
+    if (d.fileOrIdentifier == OurAmp::id) return OurPlugin::numKinds;
+   #endif
     for (int i = 0; i < OurPlugin::numKinds; ++i) if (d.fileOrIdentifier == kindIds[i]) return i;
     return -1;
 }
@@ -30,6 +34,9 @@ void OurFormat::createPluginInstance (const PluginDescription& d, double sr, int
 {
     const int k = kindOf (d);
     if (k < 0) { cb (nullptr, TR ("Questo effetto \xc3\xa8 di una versione pi\xc3\xb9 nuova di PalcoDaw")); return; }
+   #if ! PALCO_STUDIO_FREE
+    if (k == OurPlugin::numKinds) { auto a = std::make_unique<OurAmp>(); a->setRateAndBufferSizeDetails (sr, block); cb (std::move (a), {}); return; }
+   #endif
     auto p = std::make_unique<OurPlugin> ((OurPlugin::Kind) k);
     p->setRateAndBufferSizeDetails (sr, block);
     cb (std::move (p), {});

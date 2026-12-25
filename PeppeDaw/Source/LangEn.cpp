@@ -1266,6 +1266,7 @@ const LangPair langEn[] = {
     { "\n\nSalva il lavoro e chiudi il programma prima di confermare l'installazione.", "\n\nSave your work and close the program before confirming the installation." },
     { "Apri l'installazione", "Open the installer" },
     { "+ Effetto", "+ Effect" },
+    { "+ Effetto condiviso", "+ Shared effect" },
     { "+ Traccia", "+ Track" },
     { "Pulisci...", "Clean up..." },
     { "Pulisci: ", "Clean up: " },
