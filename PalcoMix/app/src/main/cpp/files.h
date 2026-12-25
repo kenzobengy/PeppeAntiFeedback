@@ -62,6 +62,27 @@ inline std::vector<uint8_t> wave (const std::string& path, bool mono, float head
     return o;
 }
 
+// livello ogni 'frame' campioni, per "Livella i cambi di gain": due byte, (dB + 120) * 2 e quanti punti saturi
+inline std::vector<uint8_t> levels (const std::string& path, bool mono, float head, int frame, const std::function<bool (float)>& progress)
+{
+    Pcm f (path, mono); std::vector<uint8_t> o; if (! f.ok() || frame < 100) return o;
+    const int64_t n = f.length() / frame; std::vector<float> l ((size_t) frame), r ((size_t) frame); o.reserve ((size_t) (2 * n));
+    for (int64_t k = 0; k < n; ++k)
+    {
+        f.read (k * frame, frame, head, l.data(), r.data());
+        double e = 0, q = 0; int sat = 0;
+        for (auto* x : { l.data(), r.data() })
+        {
+            int flat = 0;                                  // onda tagliata: piu campioni di fila fermi vicino al massimo
+            for (int i = 0; i < frame; ++i) { const float v = x[i]; (x == l.data() ? e : q) += (double) v * v; if (std::fabs (v) > 0.985f && i > 0 && std::fabs (v - x[i - 1]) < 0.0004f) { if (++flat == 2) ++sat; } else flat = 0; }
+            if (mono) break;
+        }
+        o.push_back ((uint8_t) ourfx::clamp ((float) (10 * std::log10 (std::max (e, q) / frame + 1e-12) + 120) * 2, 0.0f, 255.0f)); o.push_back ((uint8_t) std::min (255, sat));
+        if (k % 600 == 0 && ! progress ((float) k / (float) n)) return {};
+    }
+    return o;
+}
+
 // kbps 0 = WAV 24 bit. norm: punto piu forte a -1 dB. Ritorna "" oppure l'errore
 inline std::string bounce (Mixer& m, const std::string& out, double sr, int64_t from, int64_t to, int kbps, bool norm, const std::string& title, const std::function<bool (float)>& progress)
 {

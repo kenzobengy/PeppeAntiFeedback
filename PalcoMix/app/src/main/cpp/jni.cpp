@@ -42,4 +42,5 @@ F (void, cuts) (JNIEnv* e, jclass, jlong h, jstring who, jboolean whole, jlongAr
     M (h)->setCuts (str (e, who), whole, std::move (v));
 }
 F (jbyteArray, wave) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint per, jlong a, jlong b, jint cols) { const auto v = pm::wave (str (e, path), mono, head, per, a, b, cols); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
+F (jbyteArray, levels) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint frame, jobject cb) { const auto v = pm::levels (str (e, path), mono, head, frame, Cb (e, cb)); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
 F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }

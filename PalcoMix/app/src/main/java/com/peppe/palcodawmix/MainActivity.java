@@ -273,6 +273,35 @@ public final class MainActivity extends Activity {
                 return android.util.Base64.encodeToString(Native.wave(new File(song(p.id), j.getString("file")).getPath(), j.optBoolean("mono"), (float) p.song.getDouble("guadagno"), 2048, (long) a, (long) b, cols), android.util.Base64.NO_WRAP);
             } catch (JSONException e) { return ""; }
         }
+        /** misura i livelli di tutte le tracce (una volta sola, poi restano su file) */
+        @JavascriptInterface public void measureLevels() {
+            final Player p = player;
+            if (p == null) return;
+            work.execute(() -> {
+                busy = true; cancel = false; String err = "";
+                try {
+                    JSONArray t = p.song.getJSONArray("tracce");
+                    for (int i = 0; i < t.length() && !cancel; i++) {
+                        JSONObject j = t.getJSONObject(i);
+                        File f = new File(song(p.id), j.getString("file")), o = new File(f.getPath() + ".lv");
+                        if (o.exists()) continue;
+                        final int at = i, n = t.length();
+                        byte[] b = Native.levels(f.getPath(), j.optBoolean("mono"), (float) p.song.getDouble("guadagno"), (int) Math.round(p.rate / 10), x -> { progress("Ascolto le tracce...", (at + x) / n); return !cancel; });
+                        if (b.length == 0) continue;
+                        File tmp = new File(o.getPath() + ".tmp");
+                        try (OutputStream s = new FileOutputStream(tmp)) { s.write(b); }
+                        tmp.renameTo(o);
+                    }
+                } catch (Exception e) { err = "1"; }
+                busy = false;
+                js("UI.levels(" + q(cancel ? "annullato" : err) + ")");
+            });
+        }
+        @JavascriptInterface public String levels(int t) {
+            Player p = player;
+            try (InputStream in = new FileInputStream(new File(song(p.id), p.song.getJSONArray("tracce").getJSONObject(t).getString("file") + ".lv"))) { return android.util.Base64.encodeToString(all(in), android.util.Base64.NO_WRAP); }
+            catch (Exception e) { return ""; }
+        }
         /** tagli: "inizio,da,a,volume;..." in campioni. "*" = traccia intera */
         @JavascriptInterface public void cuts(String who, String all) {
             Player p = player;

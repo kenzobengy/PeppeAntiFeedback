@@ -1,7 +1,9 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
-Novità della V4:
-- Timeline: le tracce una sotto l'altra. Tagli, elimini, sposti, accorci e riallunghi i pezzi, e cambi il volume di uno solo
+Novità della V5:
+- Livella i cambi di gain: trova dove il livello di una traccia è cambiato durante la registrazione e lo pareggia, un punto alla volta e con il tuo ok
+- Punti saturi segnati in rosso
+- Timeline: le tracce una sotto l'altra. Tagli, elimini, sposti, accorci e riallunghi i pezzi, e cambi il gain di uno solo
 - Una traccia alla volta o tutte insieme. Le registrazioni non si toccano mai
 
 Novità della V3:

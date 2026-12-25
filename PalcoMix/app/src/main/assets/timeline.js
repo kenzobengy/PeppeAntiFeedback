@@ -1,13 +1,13 @@
 'use strict';
 /* ---------- timeline: le tracce una sotto l'altra. I tagli sono solo dati (dove inizia, da dove a dove legge, volume): i file non si toccano ---------- */
 const TL=(()=>{
- let sent={},all=false,x0=0,spp=0,y0=0,clip=null,tiles=new Map(),raw=[],busy=false,want=0,tab=null;const RUL=30,GRAB=30;
+ let sent={},all=false,x0=0,spp=0,y0=0,clip=null,tiles=new Map(),raw=[],busy=false,want=0,tab=null,liv=null,sat=[],lv=[];const RUL=30,GRAB=30;
  const T={pick:null};
  const D=()=>song.durata,R=()=>song.frequenza,el=id=>document.getElementById(id),len=c=>c.b-c.a,end=c=>c.s+c.b-c.a;
  // proprietari dei tagli: tracce, e il suono in comune degli effetti (segue solo quando si lavora su tutte)
  const own=i=>S.tr[i],list=o=>o.cl||[{s:0,a:0,b:D(),g:0}],own_=o=>o.cl||(o.cl=list(o)),com=()=>S.fx.filter((f,i)=>song.effetti[i].comune);
  const name=i=>song.tracce[i].nome;
- T.open=()=>{sent={};T.pick=null;clip=null;tiles.clear();raw=[];spp=0;x0=y0=0;tab=null};
+ T.open=()=>{sent={};T.pick=null;clip=null;tiles.clear();raw=[];liv=null;sat=[];lv=[];spp=0;x0=y0=0;tab=null};
  T.send=()=>{const go=(w,o)=>{const t=o.cl?o.cl.map(c=>[c.s,c.a,c.b,Math.pow(10,c.g/20).toFixed(5)].join()).join(';'):'*';if((sent[w]??'*')!==t){sent[w]=t;A.cuts(w,t);peaks=null}};S.tr.forEach((t,i)=>go('t'+i,t));S.fx.forEach((f,i)=>go('f'+i,f))};
  T.end=()=>{if(!S.tr.some(t=>t.cl))return dur();let e=0;for(const t of S.tr)for(const c of list(t))e=Math.max(e,end(c));return e?e/R():dur()};
  T.overview=n=>{const o=new Uint8Array(n),d=D();if(raw.n!==n){raw=S.tr.map((t,i)=>bytes(A.wave(i,0,d,n)));raw.n=n}S.tr.forEach((t,i)=>{const r=raw[i];if(!r.length)return;for(const c of list(t)){const g=Math.sqrt(Math.pow(10,c.g/20)),p=Math.floor(c.s/d*n),q=Math.min(n,Math.ceil(end(c)/d*n));for(let x=p;x<q;x++){const v=Math.min(255,g*r[clamp(Math.floor((x/n*d-c.s+c.a)/d*n),0,n-1)]);if(v>o[x])o[x]=v}}});return o};
@@ -31,9 +31,36 @@ const TL=(()=>{
   clip={len:q-p,all,i:T.pick.i,tr:all?S.tr.map(part):[part(own(T.pick.i))],fx:all?S.fx.map(part):null};toast(all?'Copiato da tutte le tracce':'Copiato da '+name(T.pick.i));T.build()};
  T.paste=()=>{if(!clip)return;const p=Math.round(pos*R()),q=p+clip.len;if(q>D()+R()*.02)return toast('Qui non ci sta: supera la fine del brano');
   edit(()=>{const put=(o,l)=>{wipe(o,p,q);o.cl.push(...l.map(x=>({...x,s:x.s+p})));o.cl.sort((a,b)=>a.s-b.s)};if(clip.all){S.tr.forEach((t,i)=>put(t,clip.tr[i]));S.fx.forEach((f,i)=>{if(song.effetti[i].comune)put(f,clip.fx[i])})}else put(own(clip.i),clip.tr[0]);T.pick=find(clip.i,p+10)});toast(clip.all?'Incollato su tutte le tracce':'Incollato su '+name(clip.i))};
- T.vol=()=>{if(!need())return;const c=cur(),i=T.pick.i;const s=ctl('Volume di questo pezzo',{get:()=>c0().g,set:v=>c0().g=v,min:-24,max:18,def:0,centre:0,snap:0,fmt:v=>db(v)+' dB',end:()=>paint()});function c0(){return own_(own(i))[list(own(i)).findIndex(x=>x.s===c.s)]}
+ T.vol=()=>{if(!need())return;const c=cur(),i=T.pick.i;const s=ctl('Gain di questo pezzo',{get:()=>c0().g,set:v=>c0().g=v,min:-24,max:18,def:0,centre:0,snap:0,fmt:v=>db(v)+' dB',end:()=>paint()});function c0(){return own_(own(i))[list(own(i)).findIndex(x=>x.s===c.s)]}
   dialog(name(i),s,$('p',{class:'dim small'},'Cambia solo questo pezzo. Puoi ascoltare mentre lo regoli.'),$('div',{class:'row'},$('button',{onclick:()=>{A.seek(pos=c.s/R());A.play()}},'Ascolta da qui'),$('button',{class:'big',onclick:()=>{closeDialog();draw()}},'Va bene')))};
  T.drop=()=>{T.pick=null;T.build()};
+
+ /* ----- Livella i cambi di gain ----- */
+ const FR=()=>Math.round(R()/10);
+ T.shut=()=>{if(!liv)return false;stopTry();liv=null;draw();return true};
+ T.levels=()=>{lv=[];sat=[];S.tr.forEach((t,i)=>{const b=bytes(A.levels(i)),l=new Float32Array(b.length>>1),q=[];for(let k=0;k<l.length;k++){l[k]=b[2*k]/2-120;if(b[2*k+1])q.push(k)}lv.push(l);sat.push(q)});if(lv.some(l=>!l.length))return toast('Non riesco a leggere le tracce.');
+  const on=LV.band(lv);liv=lv.map((l,i)=>{const o=LV.find(l,on);if(o.length<2)return null;const w=o.map(x=>{let n=0;for(let t=x.a;t<x.b;t++)n+=on[t]||0;return n});return{o,ref:w.indexOf(Math.max(...w)),st:o.map(()=>({fix:0,done:null}))}});draw()};
+ const gain=(v,k)=>clamp(Math.round((v.o[v.ref].lev-v.o[k].lev+v.st[k].fix)*2)/2,-24,k===v.ref?0:12);
+ // cambia il gain di un tratto della registrazione, ovunque siano finiti i suoi pezzi
+ function gainOn(o,p,q,g){const l=own_(o);for(const x of[p,q])for(let k=0;k<l.length;k++){const c=l[k];if(x>c.a+48&&x<c.b-48){const m=c.s+x-c.a;l.splice(k,1,{...c,b:x},{...c,s:m,a:x});k++}}for(const c of l)if(c.a>=p-48&&c.b<=q+48)c.g=clamp(+(c.g+g).toFixed(2),-24,24)}
+ const span=(v,k)=>[v.o[k].a*FR(),k===v.o.length-1?D():v.o[k].b*FR()];
+ let trying=null;function stopTry(){if(!trying)return;trying=null;delete sent.t_;A.stop();for(const w in sent)if(w[0]==='t')sent[w]='?';T.send()}
+ const where=(i,x)=>{const c=list(own(i)).find(c=>x>=c.a&&x<c.b);return c?c.s+x-c.a:null};
+ function listen(i,k,fix){const v=liv[i],[p,q]=span(v,k);if(trying===i+':'+k+fix){stopTry();return draw()}stopTry();const t={cl:list(own(i)).map(c=>({...c}))};if(fix&&!v.st[k].done)gainOn(t,p,q,gain(v,k));if(!fix&&v.st[k].done)gainOn(t,p,q,-gain(v,k));
+  A.cuts('t'+i,t.cl.map(c=>[c.s,c.a,c.b,Math.pow(10,c.g/20).toFixed(5)].join()).join(';'));sent['t'+i]='?';trying=i+':'+k+fix;
+  // si parte poco prima del cambio, dove tutti e due i lati suonano
+  let x=k?p:q-4*R();const l=lv[i],loud=LV.pct(l,.9)-20;if(k){let f=Math.round(p/FR());for(let n=0;n<1200&&f+n<l.length;n++)if(l[f+n]>loud){x=(f+n)*FR();break}x-=3*R()}const s=where(i,Math.max(0,x))??where(i,p+48);if(s==null){stopTry();return toast('Questo tratto non è più nella timeline')}pos=s/R();A.seek(pos);A.play();T.centre();draw()}
+ const accept=(i,k,yes)=>{const v=liv[i],[p,q]=span(v,k),s=v.st[k],g=gain(v,k);stopTry();if(yes===!!s.done){s.done=yes?true:false;return draw()}edit(()=>gainOn(own(i),p,q,yes?g:-g),false);s.done=yes;T.pick=null;draw()};
+ T.side=()=>{if(!liv)return;const b=$('div',{id:'body'}),hd=$('div',{class:'row',style:'padding:10px 8px 8px 16px'},$('h2',{class:'grow cut'},'Livella i cambi di gain'),ico('x',{class:'plain','aria-label':'Chiudi',onclick:T.shut})),y=T.side.y||0;const add=(...k)=>b.append(...k.flat(9).filter(Boolean));
+  const none=liv.map((v,i)=>v?null:name(i)).filter(Boolean);if(liv.some(Boolean))add($('p',{class:'dim small',style:'margin-top:6px'},'Qui il livello cambia e resta cambiato. Scegli il tratto che suona giusto: gli altri si adeguano a quello. Non cambia niente finché non premi Va bene.'));
+  liv.forEach((v,i)=>{if(!v)return;add($('h2',{style:'margin-top:16px'},name(i)),song.tracce[i].stampati?$('p',{class:'dim small'},song.tracce[i].stampati+' è già dentro il suono: qui torna uguale il volume, non la distorsione.'):null);
+   v.o.forEach((x,k)=>{const s=v.st[k],g=gain(v,k),ref=k===v.ref,need=v.o[v.ref].lev-x.lev,any=v.st.some(z=>z.done),nudge=d=>()=>{const u=s.done;if(u)accept(i,k,false);s.fix=clamp(s.fix+d,-24,24);if(u)accept(i,k,true);else draw()};
+    add($('div',{class:'tr'+(ref?' ref':'')},$('div',{class:'row'},$('span',{class:'grow',style:'font-weight:600'},mmss(x.a/10)+' – '+mmss(x.b/10)),ref?$('span',{class:'val'},'Suona giusto'):$('button',{disabled:any?'':false,onclick:()=>{stopTry();v.ref=k;v.st.forEach(z=>z.fix=0);draw()}},'Usa questo')),
+     ref?null:$('div',{},$('div',{class:'row',style:'margin-top:8px'},$('span',{class:'grow'},'Gain'),$('button',{'aria-label':'Meno',onclick:nudge(-.5)},'−'),$('span',{class:'val',style:'min-width:72px'},db(g)+' dB'),$('button',{'aria-label':'Più',onclick:nudge(.5)},'+')),need>12.4&&!s.fix?$('p',{class:'dim small'},'Servirebbero '+db(need)+' dB: mi fermo a +12 per non alzare troppo il fruscio.'):null,
+      $('div',{class:'row',style:'margin-top:8px'},$('button',{class:trying===i+':'+k+false?'on':'',onclick:()=>listen(i,k,false)},'▶ Prima'),$('button',{class:trying===i+':'+k+true?'on':'',onclick:()=>listen(i,k,true)},'▶ Dopo'),$('button',{class:'yes'+(s.done?' on':''),onclick:()=>accept(i,k,true)},'✓ Va bene'),$('button',{class:s.done===false?'on':'',onclick:()=>accept(i,k,false)},'✗ Lascia così')))))})});
+  if(none.length)add($('p',{class:'dim small',style:'margin-top:16px'},(liv.some(Boolean)?'Nessun cambio trovato: ':'Non trovo cambi di gain in: ')+none.join(', ')+'. Se ne senti uno, taglia il pezzo e usa Gain a mano.'));
+  const q=sat.map((s,i)=>[i,s]).filter(x=>x[1].length);if(q.length){add($('div',{class:'sec'},$('h2',{},'Punti saturi'),$('p',{class:'dim small'},'Sono segnati in rosso sulle tracce. Abbassandoli suonano più piano, ma la distorsione resta.')));for(const[i,s]of q)add($('div',{class:'row',style:'margin-top:8px'},$('span',{class:'grow'},name(i)+': '+s.length),$('button',{onclick:()=>{const now=pos*R();let n=s.map(f=>where(i,f*FR())).filter(x=>x!=null);n=n.find(x=>x>now+R()*.3)??n[0];if(n==null)return;pos=n/R();A.seek(pos);spp=Math.min(spp,R()/12);x0=n-W()*.4*spp;view_();clock()}},'Vai al prossimo')))}
+  const p=$('div',{id:'panel'},hd,b);el('tl').parentNode.append(p);b.scrollTop=y;b.onscroll=()=>T.side.y=b.scrollTop};
 
  /* ----- schermo ----- */
  const cv=()=>document.querySelector('#tl .cv'),W=()=>cv().clientWidth,H=()=>cv().clientHeight,rowH=()=>Math.max(phone?66:72,Math.min(150,(H()-RUL)/S.tr.length)),X=s=>(s-x0)/spp,P=x=>x0+x*spp;
@@ -44,7 +71,7 @@ const TL=(()=>{
    $('div',{class:'ms'},$('button',{class:'m'+(o.mute?' on':''),onclick:()=>edit(()=>{o.mute=o.mute?0:1;if(o.mute)o.solo=0})},'M'),$('button',{class:'s'+(o.solo?' on':''),onclick:()=>edit(()=>{o.solo=o.solo?0:1;if(o.solo)o.mute=0})},'S'))))});
   h.append($('div',{class:'h',style:'top:0;height:'+RUL+'px;z-index:2;border-left:0'}));
   const b=t.querySelector('.tools'),sx=b.scrollLeft,c=cur(),off=x=>x?false:'';b.innerHTML='';b.append($('button',{class:all?'on':'',onclick:()=>{all=!all;T.build();toast(all?'Lavori su tutte le tracce insieme: restano a tempo':'Lavori solo sulla traccia che tocchi')}},all?'Tutte le tracce':'Una traccia'),
-   $('button',{class:'big',style:'min-height:46px',onclick:T.cut},'Taglia'),$('button',{disabled:off(c),onclick:()=>T.del(false)},'Elimina'),$('button',{disabled:off(c),onclick:()=>T.del(true)},'Elimina e chiudi'),$('button',{disabled:off(c),onclick:T.vol},'Volume'+(c&&c.g?' '+db(c.g):'')),$('button',{disabled:off(c),onclick:T.copy},'Copia'),$('button',{disabled:off(clip),onclick:T.paste},'Incolla'),
+   $('button',{class:'big',style:'min-height:46px',onclick:T.cut},'Taglia'),$('button',{disabled:off(c),onclick:()=>T.del(false)},'Elimina'),$('button',{disabled:off(c),onclick:()=>T.del(true)},'Elimina e chiudi'),$('button',{disabled:off(c),onclick:T.vol},'Gain'+(c&&c.g?' '+db(c.g):'')),$('button',{disabled:off(c),onclick:T.copy},'Copia'),$('button',{disabled:off(clip),onclick:T.paste},'Incolla'),$('button',{class:liv?'on':'',onclick:()=>{if(liv){T.shut();return}if(sel)choose(sel);UI.progress('Ascolto le tracce...',0);A.measureLevels()}},'Livella'),
    $('button',{'aria-label':'Allontana',onclick:()=>zoom(2,W()/2)},'−'),$('button',{'aria-label':'Avvicina',onclick:()=>zoom(.5,W()/2)},'+'),$('button',{onclick:()=>{spp=D()/(W()*.96);x0=-20*spp;view_()}},'Vedi tutto'));b.scrollLeft=sx;paint()};
  function zoom(f,at){const p=pos*R(),inside=X(p)>0&&X(p)<W();if(inside&&at===W()/2)at=X(p);const s=P(at);spp*=f;bound();x0=s-at*spp;view_()}
  const view_=()=>{bound();const h=document.querySelectorAll('#tl .heads .h');S.tr.forEach((o,i)=>{if(h[i])h[i].style.top=RUL+i*rowH()-y0+'px'});paint();drawWave()};
@@ -57,6 +84,8 @@ const TL=(()=>{
     const mid=yy+hh/2,m=hh/2-3,amp=Math.pow(10,c.g/20);g.fillStyle=c0;for(let x=Math.max(0,Math.floor(a/2)*2);x<Math.min(w,b-1);x+=2){if(x<a)continue;const q0=c.a+(P(x)-c.s),c1=Math.floor(q0/per),c2=Math.max(c1,Math.floor((q0+2*spp)/per)-1);let v=0;for(let q=c1;q<=c2;q++){if(q<0)continue;const t=tile(i,k,q>>9);if(t&&t[q&511]>v)v=t[q&511]}v/=255;v=Math.min(1,v*v*amp);v=Math.sqrt(v);g.fillRect(x,mid-Math.max(.5,v*m),1.4,Math.max(1,2*v*m))}
     g.globalAlpha=1;g.fillStyle=col('--bg');g.fillRect(b-1,yy,1.5,hh);if(on||mate){g.strokeStyle=on?col('--text'):c0;g.lineWidth=on?2:1.5;g.strokeRect(l+1,yy+1,Math.max(2,r-l-3),hh-2)}
     if(on){g.fillStyle=col('--text');for(const[x,d]of[[a,1],[b,-1]])if(x>-20&&x<w+20){const xx=d>0?x+1:x-13;g.fillRect(xx,mid-22,12,44);g.fillStyle=col('--bg');g.fillRect(xx+4,mid-10,1.5,20);g.fillRect(xx+7,mid-10,1.5,20);g.fillStyle=col('--text')}}
+    if(sat[i]?.length){g.fillStyle=col('--red');let last=-9;for(const f of sat[i]){const q=f*FR();if(q<c.a||q>=c.b)continue;const x=X(c.s+q-c.a);if(x<0||x>w||x-last<2)continue;last=x;g.fillRect(x-1,yy,3,9)}}
+    if(liv?.[i])for(const z of liv[i].o.slice(1)){const q=z.a*FR();if(q<c.a-9||q>=c.b)continue;const x=X(c.s+q-c.a);g.fillStyle=col('--text');for(let yq=yy;yq<yy+hh;yq+=9)g.fillRect(x-1,yq,2,5)}
     if(c.g&&r-l>50){g.font='600 12px Inter';const s=db(c.g)+' dB',tw=g.measureText(s).width,tx=Math.max(l,0)+(on?18:6);g.fillStyle=col('--bg');g.globalAlpha=.75;g.fillRect(tx-3,yy+3,tw+6,17);g.globalAlpha=1;g.fillStyle=col('--text');g.fillText(s,tx,yy+16)}})});
   // righello, marker, tratto ripetuto
   g.fillStyle=col('--panel');g.fillRect(0,0,w,RUL);if(S.loop){g.fillStyle=col('--accent');g.globalAlpha=.3;g.fillRect(X(S.loop[0]*R()),0,(S.loop[1]-S.loop[0])*R()/spp,h);g.globalAlpha=1}

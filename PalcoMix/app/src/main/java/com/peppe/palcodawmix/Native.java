@@ -23,6 +23,7 @@ final class Native {
     static native void giveAmp(long h, long ready, String who, int at);
     static native void cuts(long h, String who, boolean whole, long[] sab, float[] gain);
     static native byte[] wave(String path, boolean mono, float head, int perPeak, long a, long b, int cols);
+    static native byte[] levels(String path, boolean mono, float head, int frame, Step cb);
     static native boolean unpack(String in, String out, boolean mono, float head, int perPeak, Step cb);
     static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, Step cb);
 }
