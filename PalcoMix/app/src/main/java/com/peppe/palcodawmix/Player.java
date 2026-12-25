@@ -44,6 +44,7 @@ final class Player {
 
     synchronized void set(String k, float v) { if (h != 0) Native.set(h, k, v); }
     synchronized void seek(long p) { if (h != 0) Native.seek(h, p); }
+    synchronized void cuts(String who, boolean whole, long[] sab, float[] g) { if (h != 0) Native.cuts(h, who, whole, sab, g); }
     synchronized void loop(long a, long b) { if (h != 0) Native.loop(h, a, b); }
     synchronized float[] meters() { return h != 0 ? Native.meters(h) : new float[0]; }
     synchronized long position() { return h != 0 ? Native.position(h) : 0; }

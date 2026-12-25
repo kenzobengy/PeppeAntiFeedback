@@ -33,4 +33,13 @@ F (jlong, makeAmp) (JNIEnv* e, jclass, jstring nam, jstring ir, jboolean full, j
 F (jstring, ampNote) (JNIEnv* e, jclass, jlong r) { return e->NewStringUTF (reinterpret_cast<Ready*> (r)->note.c_str()); }
 F (void, giveAmp) (JNIEnv* e, jclass, jlong h, jlong r, jstring who, jint at) { std::unique_ptr<Ready> p (reinterpret_cast<Ready*> (r)); if (h != 0) M (h)->giveAmp (str (e, who), at, std::move (p->tone), std::move (p->cab)); }
 F (jboolean, unpack) (JNIEnv* e, jclass, jstring in, jstring out, jboolean mono, jfloat head, jint per, jobject cb) { return pm::unpack (str (e, in), str (e, out), mono, head, per, Cb (e, cb)); }
+F (void, cuts) (JNIEnv* e, jclass, jlong h, jstring who, jboolean whole, jlongArray sab, jfloatArray g)
+{
+    std::vector<pm::Seg> v ((size_t) e->GetArrayLength (g)); std::vector<jlong> p (v.size() * 3); std::vector<jfloat> q (v.size());
+    if ((size_t) e->GetArrayLength (sab) < p.size()) return;
+    e->GetLongArrayRegion (sab, 0, (jsize) p.size(), p.data()); e->GetFloatArrayRegion (g, 0, (jsize) q.size(), q.data());
+    for (size_t i = 0; i < v.size(); ++i) v[i] = { p[3 * i], p[3 * i + 1], p[3 * i + 2], q[i] };
+    M (h)->setCuts (str (e, who), whole, std::move (v));
+}
+F (jbyteArray, wave) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint per, jlong a, jlong b, jint cols) { const auto v = pm::wave (str (e, path), mono, head, per, a, b, cols); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
 F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }

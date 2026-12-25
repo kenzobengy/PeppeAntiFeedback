@@ -43,6 +43,25 @@ inline bool unpack (const std::string& in, const std::string& out, bool mono, fl
     return ok;
 }
 
+// disegno dell'onda fra i campioni a e b, 'cols' colonne da 0 a 255. Da lontano usa i picchi gia pronti, da vicino il suono vero
+inline std::vector<uint8_t> wave (const std::string& path, bool mono, float head, int perPeak, int64_t a, int64_t b, int cols)
+{
+    std::vector<uint8_t> o ((size_t) std::max (0, cols), 0); if (b <= a || cols <= 0 || a < 0) return o;
+    const double per = (double) (b - a) / cols;
+    if (per >= perPeak)
+    {
+        FILE* f = std::fopen ((path + ".pk").c_str(), "rb"); if (f == nullptr) return o;
+        const int64_t k0 = a / perPeak, k1 = (b + perPeak - 1) / perPeak; std::vector<uint8_t> k ((size_t) (k1 - k0)); fseeko (f, k0, SEEK_SET); const size_t got = std::fread (k.data(), 1, k.size(), f); std::fclose (f);
+        for (size_t i = 0; i < got; ++i) { const int c = std::min (cols - 1, std::max (0, (int) (((double) ((k0 + (int64_t) i) * perPeak + perPeak / 2 - a)) / per))); o[(size_t) c] = std::max (o[(size_t) c], k[i]); }
+        return o;
+    }
+    Pcm f (path, mono); if (! f.ok()) return o;
+    std::vector<float> l (4096), r (4096), top ((size_t) cols, 0);
+    for (int64_t p = a; p < b; p += 4096) { const int n = (int) std::min<int64_t> (4096, b - p); f.read (p, n, head, l.data(), r.data()); for (int i = 0; i < n; ++i) { const size_t c = (size_t) std::min (cols - 1, (int) ((double) (p + i - a) / per)); top[c] = std::max (top[c], std::max (std::fabs (l[(size_t) i]), std::fabs (r[(size_t) i]))); } }
+    for (size_t i = 0; i < o.size(); ++i) o[i] = (uint8_t) std::min (255.0f, 255.0f * std::sqrt (std::min (1.0f, top[i])));
+    return o;
+}
+
 // kbps 0 = WAV 24 bit. norm: punto piu forte a -1 dB. Ritorna "" oppure l'errore
 inline std::string bounce (Mixer& m, const std::string& out, double sr, int64_t from, int64_t to, int kbps, bool norm, const std::string& title, const std::function<bool (float)>& progress)
 {

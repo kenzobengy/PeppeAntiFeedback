@@ -24,6 +24,7 @@ sleep 5
 adb exec-out screencap -p > foto_3_play.png
 python3 PalcoMix/tools/tocca.py 'Basso'; sleep 6; adb exec-out screencap -p > foto_5_ampli.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
+python3 PalcoMix/tools/tocca.py Timeline; sleep 4; adb shell input tap 1100 800; sleep 2; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; python3 PalcoMix/tools/tocca.py Taglia; sleep 3; adb exec-out screencap -p > foto_6_timeline.png; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 python3 PalcoMix/tools/tocca.py Esporta; sleep 12

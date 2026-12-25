@@ -1,5 +1,9 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V4:
+- Timeline: le tracce una sotto l'altra. Tagli, elimini, sposti, accorci e riallunghi i pezzi, e cambi il volume di uno solo
+- Una traccia alla volta o tutte insieme. Le registrazioni non si toccano mai
+
 Novità della V3:
 - Ampli NAM: carichi i tuoi file .nam e le casse IR (.wav) direttamente sul dispositivo, versione Lite o Full
 

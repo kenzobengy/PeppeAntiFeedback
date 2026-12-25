@@ -264,6 +264,25 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
             return android.util.Base64.encodeToString(o, android.util.Base64.NO_WRAP);
         }
+        /** onda di una traccia fra due campioni */
+        @JavascriptInterface public String wave(int t, double a, double b, int cols) {
+            Player p = player;
+            if (p == null) return "";
+            try {
+                JSONObject j = p.song.getJSONArray("tracce").getJSONObject(t);
+                return android.util.Base64.encodeToString(Native.wave(new File(song(p.id), j.getString("file")).getPath(), j.optBoolean("mono"), (float) p.song.getDouble("guadagno"), 2048, (long) a, (long) b, cols), android.util.Base64.NO_WRAP);
+            } catch (JSONException e) { return ""; }
+        }
+        /** tagli: "inizio,da,a,volume;..." in campioni. "*" = traccia intera */
+        @JavascriptInterface public void cuts(String who, String all) {
+            Player p = player;
+            if (p == null) return;
+            String[] l = all.isEmpty() || all.equals("*") ? new String[0] : all.split(";");
+            long[] s = new long[l.length * 3];
+            float[] g = new float[l.length];
+            for (int i = 0; i < l.length; i++) { String[] x = l[i].split(","); for (int k = 0; k < 3; k++) s[3 * i + k] = Long.parseLong(x[k]); g[i] = Float.parseFloat(x[3]); }
+            p.cuts(who, all.equals("*"), s, g);
+        }
         private String list(float[] v) { StringBuilder s = new StringBuilder(); for (float f : v) s.append(s.length() > 0 ? "," : "").append(f); return s.toString(); }
         @JavascriptInterface public String measure(int t) { Player p = player; return p != null ? list(p.measure(t)) : ""; }
         @JavascriptInterface public String hum(int t) { Player p = player; return p != null ? list(p.hum(t)) : ""; }
