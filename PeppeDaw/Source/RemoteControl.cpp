@@ -198,7 +198,7 @@ String ProjectView::remoteCommand (const var& v)
 
     if (c == "vol") { t.volumeDb = (float) num (v, "v", -60.0, 12.0, t.volumeDb); return remoteTouched(); }
     if (c == "ret") { if (! t.returnLock) t.returnDb = (float) num (v, "v", -12.0, 12.0, t.returnDb); return remoteTouched(); }
-    if (c == "mute") { t.mute = (bool) v["v"]; return remoteTouched(); }
+    if (c == "mute") { t.setMute ((bool) v["v"]); return remoteTouched(); }
     if (c == "solo") { if (t.solo != (bool) v["v"]) soloClick (i, false); return {}; }
     if (c == "clip") { engine.resetClip (i); return {}; }
     if (c == "snd") { mixer->setSend (i, (int) v["o"], (float) num (v, "v", -100.0, 6.0, -100.0)); return remoteTouched(); }

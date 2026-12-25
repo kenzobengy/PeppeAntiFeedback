@@ -64,6 +64,21 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
+// freccina: riduce o riapre una traccia
+class FoldButton : public juce::TextButton
+{
+public:
+    bool open = true;
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
+// Pulisci: aspirapolvere. Acceso = si sente la traccia pulita
+class CleanButton : public juce::TextButton
+{
+public:
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
 // interruttore piccolo
 class SwitchButton : public juce::TextButton
 {

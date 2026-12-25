@@ -48,7 +48,7 @@ bool ProjectFiles::copyTo (AudioEngine& engine, Project& p, const File& parent, 
     std::set<String> done;
     for (auto& t : copy.tracks)
         for (auto& c : t.clips)
-            for (auto* rel : { &c.file, &c.fxFile })
+            for (auto* rel : { &c.file, &c.fxFile, &c.cleanFile })
             {
                 if (rel->isEmpty() || done.count (*rel) > 0) continue;
                 done.insert (*rel);

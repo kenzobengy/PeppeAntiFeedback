@@ -104,6 +104,21 @@ void ArmButton::paintButton (Graphics& g, bool over, bool down)
     g.fillEllipse (getLocalBounds().toFloat().withSizeKeepingCentre (d, d));
 }
 
+void FoldButton::paintButton (Graphics& g, bool over, bool)
+{
+    ui::drawIcon (g, open ? "M6 9L12 15L18 9" : "M9 6L15 12L9 18", true, getLocalBounds().toFloat(), jmin (18.0f, (float) jmin (getWidth(), getHeight())), over ? col::text : col::dim);
+}
+
+void CleanButton::paintButton (Graphics& g, bool over, bool down)
+{
+    const bool on = getToggleState();
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (on ? buttonOnColourId : buttonColourId), over, down);
+    const auto c = (on ? ui::tintInk (col::accent) : col::dim).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f);
+    // spazzola, corpo inclinato e manico
+    ui::drawIcon (g, "M2.5 20.5H14.5V18.8A2.8 2.8 0 0 0 11.7 16H5.3A2.8 2.8 0 0 0 2.500 18.8Z M9 16L11 12.2 M14.4 5.700L16 2.800H20.5 M10.2 10.8L13 5.600A2.300 2.300 0 0 1 17 7.800L14.2 13A2.300 2.300 0 0 1 10.2 10.8Z", true, getLocalBounds().toFloat(),
+                  jmin (22.0f, (float) jmin (getWidth(), getHeight()) * 0.7f), c);
+}
+
 void SwitchButton::paintButton (Graphics& g, bool over, bool)
 {
     auto r = getLocalBounds().toFloat().withSizeKeepingCentre (jmin (26.0f, (float) getWidth()), jmin (15.0f, (float) getHeight()));

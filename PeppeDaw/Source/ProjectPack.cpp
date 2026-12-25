@@ -45,7 +45,7 @@ namespace
     std::set<String> usedFiles (const Project& p)
     {
         std::set<String> s;
-        for (auto& t : p.tracks) for (auto& c : t.clips) for (auto* r : { &c.file, &c.fxFile }) if (r->isNotEmpty()) s.insert (*r);
+        for (auto& t : p.tracks) for (auto& c : t.clips) for (auto* r : { &c.file, &c.fxFile, &c.cleanFile }) if (r->isNotEmpty()) s.insert (*r);
         return s;
     }
 

@@ -20,6 +20,9 @@ struct MixerHost
     virtual void soloClick (int track, bool exclusive) = 0;
     virtual void trackMenu (int track, juce::Component* target) = 0;
     virtual void newTrackMenu (juce::Component* target) = 0;
+    virtual bool cleanable (int track) const = 0;          // si puo pulire dai rientri
+    virtual void cleanClick (int track) = 0;               // accende e spegne la pulizia; la prima volta apre la finestra
+    virtual void fold (int track, bool inMixer) = 0;       // vista ridotta
 };
 
 // Manopola con regolazione fine (Shift o due dita), doppio clic per tornare al valore di partenza
@@ -110,6 +113,9 @@ public:
     void copyChainItem (int fromTrack, int fromDisp, int toTrack, int toDisp);
     void choosePlugin (int track, int slot);
     void addEffect();
+    void wetOnShared (int track, int slot);  // plugin su un effetto condiviso: Mix al 100%
+    void lowerSends (int fxId, float db);
+    int stripWidth (int track) const;
     void fillPages (juce::PopupMenu& m);     // voci delle pagine: pulsante "Pagine..." e menu Traccia
     void pagePicked (int r);
 

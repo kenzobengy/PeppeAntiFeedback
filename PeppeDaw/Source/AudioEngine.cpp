@@ -219,7 +219,7 @@ void AudioEngine::syncChains()
         for (int s = 0; s < 4; ++s)
         {
             auto& ps = project->tracks[i].plugins[(size_t) s];
-            if (ps.activeId().isEmpty() || ps.disabled || chains[i]->slot[(size_t) s] != nullptr) continue;
+            if (ps.activeId().isEmpty() || ps.disabled || project->isOff (project->tracks[i]) || chains[i]->slot[(size_t) s] != nullptr) continue;
             String err;
             loadSlot ((int) i, s, err);   // se il plugin non c'e su questo computer lo slot resta segnato ma vuoto
         }
@@ -235,6 +235,7 @@ static void nameSpot (Chain& c, int track, int slot, const String& name)
 bool AudioEngine::loadSlot (int track, int slot, String& error)
 {
     if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
+    if (project->isOff (project->tracks[(size_t) track])) return true;          // si carica quando la traccia si riattiva
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
     auto inst = plugins.create (ps.activeId(), ps.activeState(), curRate, curBlock, error);
     if (inst == nullptr) { Diag::error ("Plugin non caricato: " + ps.activeName() + "  (" + error + ")"); return false; }
@@ -250,6 +251,37 @@ bool AudioEngine::loadSlot (int track, int slot, String& error)
     }
     Diag::debug ("Plugin caricato: " + ps.activeName() + " (traccia " + String (track + 1) + ", slot " + String (slot + 1) + ")");
     return true;
+}
+
+void AudioEngine::refreshOff()
+{
+    if (project == nullptr) return;
+    for (int i = 0; i < (int) project->tracks.size(); ++i)
+        if (project->isOff (project->tracks[(size_t) i]))
+            for (int s = 0; s < 4; ++s) { capturePluginState (i, s); unloadSlot (i, s); }
+    syncChains();
+    updateTrackFlags();
+}
+
+void AudioEngine::setTrackOff (int track, bool off)
+{
+    if (project == nullptr || track < 0 || track >= (int) project->tracks.size()) return;
+    auto& t = project->tracks[(size_t) track];
+    if (t.off == off) return;
+    if (off)
+    {
+        for (int s = 0; s < 4; ++s) capturePluginState (track, s);
+        t.off = true;
+        t.setSolo (false);
+        updateTrackFlags();
+        for (int s = 0; s < 4; ++s) unloadSlot (track, s);
+    }
+    else
+    {
+        t.off = false;
+        syncChains();
+        updateTrackFlags();
+    }
 }
 
 void AudioEngine::unloadSlot (int track, int slot)
@@ -408,11 +440,11 @@ void AudioEngine::rebuild()
                     tr->midiClips.push_back (std::move (mc));
                     continue;
                 }
-                if (auto* r = formats.createReaderFor (project->clipFile (c)))
+                if (auto* r = formats.createReaderFor (project->folder.getChildFile (t.soundFile (c))))
                 {
                     auto cr = std::make_unique<ClipRt>();
                     cr->start = c.start;
-                    cr->offset = jlimit ((int64) 0, r->lengthInSamples, c.offset);
+                    cr->offset = jlimit ((int64) 0, r->lengthInSamples, t.soundOffset (c));
                     cr->length = jmin (c.length, r->lengthInSamples - cr->offset);
                     cr->fadeIn = c.fadeIn; cr->fadeOut = c.fadeOut;
                     cr->channels = jlimit (1, 2, (int) r->numChannels);
@@ -461,6 +493,8 @@ void AudioEngine::updateTrackFlags()
         if (o.stereo && o.first + 1 < maxOutChannels) { chanMode[(size_t) o.first + 1] = 2; outGain[(size_t) o.first + 1] = g; }
     }
     rehMaster = dbToGain (project->masterDb);
+    if (masterWideRate != project->sampleRate) { masterWide.prepare (project->sampleRate); masterWideRate = project->sampleRate; }
+    masterWide.set (project->masterWide);
     for (size_t i = 0; i < rt.size() && i < project->tracks.size(); ++i)
     {
         auto& t = project->tracks[i];
@@ -468,6 +502,9 @@ void AudioEngine::updateTrackFlags()
         r.midi = t.midi; r.stereo = t.stereo;
         r.mute = t.mute; r.arm = t.arm; r.solo = t.solo; r.monitor = t.monitor; r.toMaster = t.toMaster;
         r.input = t.input; r.output = t.output;
+        r.off = project->isOff (t);
+        if (! r.wideReady) { r.wide.prepare (project->sampleRate); r.wideReady = true; }
+        r.wide.set (t.wide);
         r.gain = dbToGain (t.volumeDb); r.pan = t.pan;
         r.ret = std::pow (10.0f, jlimit (-12.0f, 12.0f, t.returnDb) / 20.0f);
         for (int c = 0; c < maxOutChannels; ++c)
@@ -879,7 +916,7 @@ bool AudioEngine::record()
     for (size_t i = 0; i < project->tracks.size(); ++i)
     {
         auto& t = project->tracks[i];
-        if (! t.arm) continue;
+        if (! t.arm || project->isOff (t)) continue;
         const auto base = File::createLegalFileName (t.name) + "_take" + String (take).paddedLeft ('0', 3);
         NewRec r;
         r.track = (int) i;
@@ -1394,6 +1431,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
     {
         auto& tr = *trp;
         if (tr.fxBus != (pass == 1)) continue;
+        if (tr.off.load()) { tr.level = 0.0f; tr.outLevel = 0.0f; tr.firstBlock = true; continue; }
         monoReady = false;
         const bool isMidi = tr.midi.load();
         const int inp = tr.input.load();
@@ -1547,6 +1585,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         }
 
         runChain (tr, n, trackMidi);
+        if (studio && tr.wide.active()) tr.wide.process (l, r, n);
 
         // uscita MIDI esterna
         if (isMidi && ! offline && ! trackMidi.isEmpty())
@@ -1689,6 +1728,16 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
     {
         const bool masterOn = project->homeMode != Mode::Studio || project->masterMode == 1 || (project->masterMode == 0 && play);
         master.applyGain (0, n, masterOn ? dbToGain (project->masterDb) : 0.0f);
+        auto* ml = master.getWritePointer (0); auto* mr = master.getWritePointer (1);
+        if (masterWide.active()) masterWide.process (ml, mr, n);
+        // quanto si perderebbe ascoltando in mono (su circa un secondo)
+        double st = 0.0, mo = 0.0;
+        for (int i = 0; i < n; ++i) { const float a = ml[i], b = mr[i], m = 0.5f * (a + b); st += 0.5f * (a * a + b * b); mo += m * m; }
+        const double keep = std::exp (-(double) n / project->sampleRate);
+        sumStereo = sumStereo * keep + st; sumMono = sumMono * keep + mo;
+        monoLoss = sumStereo > 1.0e-6 * project->sampleRate ? (float) (10.0 * std::log10 ((sumStereo + 1.0e-12) / (sumMono + 1.0e-12))) : 0.0f;
+        if (project->listenMono && ! offline)
+            for (int i = 0; i < n; ++i) ml[i] = mr[i] = 0.5f * (ml[i] + mr[i]);
     }
     else if (! (rehearsal && out == nullptr)) master.clear (0, n);
     listen.applyGain (0, n, dbToGain (project->listenDb));

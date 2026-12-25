@@ -279,7 +279,7 @@ public:
             addAndMakeVisible (b);
         };
         setupBtn (arm, col::red, [this] (bool b) { track().arm = b; });
-        setupBtn (mute, col::orange, [this] (bool b) { track().mute = b; });
+        setupBtn (mute, col::orange, [this] (bool b) { track().setMute (b); });
         setupBtn (mon, col::green, [this] (bool b) { track().monitor = b; });
         solo.setColour (TextButton::buttonOnColourId, Colour (0xffe0c74a));
         solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
@@ -309,6 +309,13 @@ public:
         midiCh.setTooltip (TR ("Canale MIDI: All legge tutto, oppure solo un canale (es. 10 per la batteria)"));
         midiCh.onChange = [this] { track().midiChannel = midiCh.getSelectedId() - 1; view.engine.updateTrackFlags(); view.markDirty(); view.modelChanged(); };
         addChildComponent (midiCh);
+        foldBtn.setVisible (view.isStudio());
+        foldBtn.setTooltip (TR ("Riduce o riapre la traccia, solo qui"));
+        foldBtn.onClick = [this] { MessageManager::callAsync ([v = Component::SafePointer<ProjectView> (&view), i = index] { if (v != nullptr) v->fold (i, false); }); };
+        if (view.isStudio()) addAndMakeVisible (foldBtn);
+        cleanBtn.onClick = [this] { view.cleanClick (index); };
+        cleanBtn.setColour (TextButton::buttonOnColourId, col::accent);
+        addChildComponent (cleanBtn);
         menuBtn.getProperties().set ("piatto", true);
         input.getProperties().set ("piatto", true);
         midiCh.getProperties().set ("piatto", true);
@@ -372,12 +379,22 @@ public:
         solo.setToggleState (t.solo, dontSendNotification);
         mon.setToggleState (t.monitor, dontSendNotification);
         const bool pv = view.project.mode == Mode::Studio || (view.project.mode == Mode::Bridge && ! t.fx && ! t.midi);
-        input.setVisible (! t.fx);
-        play.setVisible (pv);
-        playLabel.setVisible (pv);
+        const bool tiny = view.smallRow (index), off = view.project.isOff (t);
+        foldBtn.open = ! tiny;
+        foldBtn.repaint();
+        cleanBtn.setVisible (view.isStudio() && view.canClean (index) && (! tiny || t.hasClean()));
+        cleanBtn.setToggleState (t.cleanOn && t.hasClean(), dontSendNotification);
+        cleanBtn.setTooltip (t.hasClean() ? TR ("Pulisci: acceso senti la traccia pulita, spento l'originale") : TR ("Pulisci: toglie i rientri degli altri strumenti"));
+        for (auto* c : { (Component*) &arm, (Component*) &mon, (Component*) &input, (Component*) &play, (Component*) &cleanBtn, (Component*) &mute, (Component*) &solo }) c->setEnabled (! off);
+        for (auto* c : { (Component*) &name, (Component*) &icon, (Component*) &mute, (Component*) &solo, (Component*) &arm }) c->setAlpha (off ? 0.45f : 1.0f);
+        arm.setVisible (! t.fx && ! tiny);
+        mon.setVisible (view.project.mode != Mode::Bridge && ! t.fx && ! tiny);
+        input.setVisible (! t.fx && ! tiny);
+        play.setVisible (pv && ! tiny);
+        playLabel.setVisible (pv && ! tiny);
         play.setValue (t.volumeDb, dontSendNotification);
         enablePlay();
-        midiCh.setVisible (t.midi);
+        midiCh.setVisible (t.midi && ! tiny);
         if (t.midi)
         {
             int md = 1;
@@ -397,7 +414,7 @@ public:
     // nel soundcheck il riascolto non agisce: il fader si spegne
     void enablePlay()
     {
-        const bool on = view.project.mode != Mode::Bridge || ! view.engine.isSoundcheck();
+        const bool on = ! view.project.isOff (track()) && (view.project.mode != Mode::Bridge || ! view.engine.isSoundcheck());
         if (play.isEnabled() == on && play.getAlpha() == (on ? 1.0f : 0.4f)) return;
         play.setEnabled (on);
         play.setAlpha (on ? 1.0f : 0.4f);
@@ -430,8 +447,23 @@ public:
 
     void resized() override
     {
+        if (view.smallRow (index))
+        {
+            auto s = getLocalBounds().removeFromLeft (headerW).reduced (8, 4);
+            foldBtn.setBounds (s.removeFromLeft (18));
+            menuBtn.setBounds (s.removeFromLeft (22));
+            solo.setBounds (s.removeFromRight (32)); s.removeFromRight (3);
+            mute.setBounds (s.removeFromRight (32)); s.removeFromRight (3);
+            if (cleanBtn.isVisible()) { cleanBtn.setBounds (s.removeFromRight (32)); s.removeFromRight (3); }
+            clipArea = {};
+            meterArea = s.removeFromRight (30).reduced (0, 10); s.removeFromRight (4);
+            icon.setBounds (icon.isEmpty() ? Rectangle<int>() : s.removeFromLeft (24).reduced (1, 2));
+            name.setBounds (s);
+            return;
+        }
         auto h = getLocalBounds().removeFromLeft (headerW).reduced (8, 6);
         auto top = h.removeFromTop (34);
+        if (foldBtn.isVisible()) foldBtn.setBounds (top.removeFromLeft (18).reduced (0, 6));
         menuBtn.setBounds (top.removeFromLeft (24).reduced (0, 4));
         top.removeFromLeft (4);
         solo.setBounds (top.removeFromRight (34));
@@ -451,6 +483,7 @@ public:
         meterArea = mr.reduced (0, 8);
         bottom.removeFromRight (4);
         if (mon.isVisible()) { mon.setBounds (bottom.removeFromRight (40)); bottom.removeFromRight (4); }
+        if (cleanBtn.isVisible()) { cleanBtn.setBounds (bottom.removeFromRight (34)); bottom.removeFromRight (4); }
         if (track().midi) { midiCh.setBounds (bottom.removeFromRight (64)); bottom.removeFromRight (4); }
         input.setBounds (bottom);
         if (play.isVisible())
@@ -468,7 +501,7 @@ public:
         g.fillRect (0, 0, headerW, getHeight());
         g.setColour (look::trackColour (track()));
         g.fillRect (0, 0, 4, getHeight() - 1);
-        if (track().fx)
+        if (track().fx && ! view.smallRow (index))
         {
             g.setColour (col::dim);
             g.setFont (FontOptions (13.0f));
@@ -516,7 +549,7 @@ public:
             const float x1 = lx + view.xFor (c.start), x2 = lx + view.xFor (c.end());
             if (x2 < lx || x1 > (float) getWidth()) continue;
             Rectangle<float> r (x1, 4.0f, jmax (2.0f, x2 - x1), (float) getHeight() - 9.0f);
-            const Colour cc = look::trackColour (track()).withAlpha (track().mute ? 0.4f : 1.0f);
+            const Colour cc = look::trackColour (track()).withAlpha (view.project.isOff (track()) ? 0.2f : track().mute ? 0.4f : 1.0f);
             g.setColour (cc.withMultipliedAlpha (col::isLight() ? 0.20f : 0.17f));
             g.fillRoundedRectangle (r, 6.0f);
             if (c.midi)
@@ -532,11 +565,11 @@ public:
                     g.fillRect (nx, jlimit (r.getY(), r.getBottom() - 3.0f, ny), nw, 3.0f);
                 }
             }
-            else if (auto* th = view.thumbFor (c.file))
+            else if (auto* th = view.thumbFor (track().soundFile (c)))
             {
                 g.setColour (cc);
-                const double s0 = c.offset / p.sampleRate, s1 = (c.offset + c.length) / p.sampleRate;
-                th->drawChannel (g, r.toNearestInt().reduced (2, 6), s0, s1, 0, 1.0f);
+                const double from = (double) track().soundOffset (c), s0 = from / p.sampleRate, s1 = (from + (double) c.length) / p.sampleRate;
+                th->drawChannel (g, r.toNearestInt().reduced (2, view.smallRow (index) ? 2 : 6), s0, s1, 0, 1.0f);
             }
             // dissolvenze
             if (c.fadeIn > 0 || c.fadeOut > 0)
@@ -900,7 +933,7 @@ public:
         if (drag == DragMove && moved && view.selClips.size() == 1)
         {
             auto ev = e.getEventRelativeTo (&view.rowsComponent());
-            const int target = ev.y / view.rowH();
+            const int target = view.rowAt (ev.y);
             auto& p = view.project;
             const auto key = *view.selClips.begin();
             if (target != key.first && target >= 0 && target < (int) p.tracks.size()
@@ -922,6 +955,8 @@ public:
     ArmButton arm;
     SpeakerButton mon;
     SoloButton solo;
+    FoldButton foldBtn;
+    CleanButton cleanBtn;
 
 private:
     enum Drag { DragNone, DragMove, DragRubber, DragFadeIn, DragFadeOut, DragTrimL, DragTrimR };
@@ -1145,7 +1180,7 @@ public:
 class ProjectView::ScanJob : public ThreadWithProgressWindow
 {
 public:
-    explicit ScanJob (ProjectView& v) : ThreadWithProgressWindow (TR ("Ricerca dei plugin installati..."), true, true), view (v) {}
+    explicit ScanJob (ProjectView& v) : ThreadWithProgressWindow (TR ("Ricerca dei plugin installati..."), true, true, 10000, TR ("Annulla")), view (v) {}
     void run() override
     {
         found = view.engine.plugins.scan ([this] (double p, String s) { setProgress (p); setStatusMessage (s); },
@@ -1458,7 +1493,57 @@ void ProjectView::modelChanged()
     updateWindowTitles();
     for (auto& r : rows) r->sync();
     mixer->syncFromModel();
+    showSoloState();
     repaint();
+}
+
+// il Solo dimenticato su una traccia lontana si vede sempre: il pulsante si accende e dice cosa sta succedendo
+void ProjectView::showSoloState()
+{
+    bool any = false;
+    for (auto& t : project.tracks) any = any || t.solo;
+    const auto words = any ? TR ("SOLO attivo: togli") : TR ("Togli tutti i Solo");
+    auto& p = bNoSolo.getProperties();
+    if (p.contains ("intero")) { p.set ("intero", words); bNoSolo.setButtonText (any ? TR ("SOLO attivo") : TR ("Togli Solo")); }
+    else bNoSolo.setButtonText (words);
+    if (any) p.remove ("piatto"); else p.set ("piatto", true);
+    bNoSolo.setColour (TextButton::buttonColourId, any ? Colour (0xffe0c74a) : col::button());
+    bNoSolo.setColour (TextButton::textColourOffId, any ? Colours::black : col::text);
+    bNoSolo.repaint();
+}
+
+void ProjectView::fold (int track, bool inMixer)
+{
+    if (track < 0 || track >= (int) project.tracks.size()) return;
+    auto& t = project.tracks[(size_t) track];
+    auto& s = inMixer ? t.smallStrip : t.smallRow;
+    s = ! s;
+    markDirty();
+    refreshTracks();
+}
+
+void ProjectView::setTrackOff (int track, bool off)
+{
+    if (track < 0 || track >= (int) project.tracks.size() || engine.isRecording()) return;
+    if (off) { closePluginEditors (track); eqWindows.clear(); }
+    MouseCursor::showWaitCursor();
+    engine.setTrackOff (track, off);
+    MouseCursor::hideWaitCursor();
+    markDirty();
+    refreshTracks();
+    showNote (off ? TR ("Traccia disattivata: non suona e i suoi plugin non pesano. Le impostazioni restano salvate.") : TR ("Traccia riattivata"));
+}
+
+// il pulsante con l'aspirapolvere: la prima volta apre la finestra, poi accende e spegne
+void ProjectView::cleanClick (int track)
+{
+    if (! canClean (track) || engine.isRecording()) { modelChanged(); return; }
+    auto& t = project.tracks[(size_t) track];
+    if (! t.hasClean()) { modelChanged(); showClean (track); return; }
+    t.cleanOn = ! t.cleanOn;
+    engine.rebuild();
+    markDirty();
+    modelChanged();
 }
 
 void ProjectView::refreshTracks()
@@ -1604,6 +1689,10 @@ bool ProjectView::scrolled (const MouseEvent& e, const MouseWheelDetails& w)
 void ProjectView::toggleRecord()
 {
     if (engine.isRecording() || engine.isCounting()) { bStop.onClick(); return; }
+    // chi registra si deve vedere: le tracce ridotte si riaprono
+    bool opened = false;
+    for (auto& t : project.tracks) if (t.arm && t.smallRow) { t.smallRow = false; opened = true; }
+    if (opened) refreshTracks();
     if (! engine.record())
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, APP_NAME,
             TR ("Nessuna traccia pronta: arma almeno una traccia (R rossa) con un ingresso scelto, "
@@ -1667,7 +1756,7 @@ void ProjectView::selectInRubber (Rectangle<int> r)
 {
     setRubberBand (r);
     selClips.clear();
-    const int t0 = jmax (0, r.getY() / rowH()), t1 = jmin ((int) project.tracks.size() - 1, r.getBottom() / rowH());
+    const int t0 = jmax (0, rowAt (r.getY())), t1 = jmin ((int) project.tracks.size() - 1, rowAt (r.getBottom()));
     const auto s0 = sampleFor ((float) (r.getX() - headerW)), s1 = sampleFor ((float) (r.getRight() - headerW));
     for (int t = t0; t <= t1; ++t)
         for (int i = 0; i < (int) project.tracks[(size_t) t].clips.size(); ++i)
@@ -1749,15 +1838,15 @@ void ProjectView::setSoundcheck (bool on)
 
 void ProjectView::soloClick (int track, bool exclusive)
 {
-    if (track < 0 || track >= (int) project.tracks.size()) return;
+    if (track < 0 || track >= (int) project.tracks.size() || project.isOff (project.tracks[(size_t) track])) return;
     auto& t = project.tracks[(size_t) track];
     if (exclusive)
     {
         const bool onlyThis = t.solo && std::count_if (project.tracks.begin(), project.tracks.end(), [] (auto& x) { return x.solo; }) == 1;
-        for (auto& x : project.tracks) x.solo = false;
-        t.solo = ! onlyThis;
+        for (auto& x : project.tracks) x.setSolo (false);
+        t.setSolo (! onlyThis);
     }
-    else t.solo = ! t.solo;
+    else t.setSolo (! t.solo);
     engine.updateTrackFlags();
     markDirty();
     modelChanged();
@@ -1765,7 +1854,7 @@ void ProjectView::soloClick (int track, bool exclusive)
 
 void ProjectView::clearSolos()
 {
-    for (auto& t : project.tracks) t.solo = false;
+    for (auto& t : project.tracks) t.setSolo (false);
     engine.updateTrackFlags();
     markDirty();
     modelChanged();
@@ -1789,8 +1878,11 @@ void ProjectView::switchStudio()
         for (auto& t : project.tracks) t.monitor = false;
     }
 
-    auto finish = [this, toStudio] {
+    auto keepMix = std::make_shared<bool> (false);
+    auto finish = [this, toStudio, keepMix] {
+        project.swapMix (*keepMix);          // ogni modalita ritrova i suoi volumi
         project.mode = toStudio ? Mode::Studio : project.homeMode;
+        engine.refreshOff();
         markDirty();
         engine.backupProject();
         if (onRebuild) onRebuild();
@@ -1800,7 +1892,8 @@ void ProjectView::switchStudio()
     {
         auto* aw = new AlertWindow ("Ritorno al Bridge Mixer",
                                     String::fromUTF8 ("Tenere le modifiche ai plugin e all'EQ fatte in Studio?\n\n"
-                                                      "No = il live torna esattamente com'era prima del provino."),
+                                                      "No = il live torna esattamente com'era prima del provino.\n\n"
+                                                      "I volumi del live tornano com'erano. Il mix dello Studio resta salvato: lo riavrai al rientro."),
                                     MessageBoxIconType::QuestionIcon, this);
         aw->addButton ("No, torna come prima", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
         aw->addButton (yes() + ", tieni le modifiche", 1);
@@ -1827,6 +1920,22 @@ void ProjectView::switchStudio()
                 engine.updateTrackFlags();
             }
             project.liveSnapshot = {};
+            finish();
+        }), true);
+        return;
+    }
+
+    if (project.homeMode == Mode::Rehearsal && ! toStudio && project.mixDiffers())
+    {
+        auto* aw = new AlertWindow (TR ("Ritorno alla Rehearsal Room"),
+                                    TR ("Ritrovi il mix delle prove com'era. Quello dello Studio resta salvato: lo riavrai al rientro."),
+                                    MessageBoxIconType::InfoIcon, this);
+        aw->addButton (TR ("Torna alle prove"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("Porta i volumi dello Studio"), 2);
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([finish, keepMix] (int r) {
+            if (r == 0) return;
+            *keepMix = r == 2;
             finish();
         }), true);
         return;
@@ -1877,6 +1986,20 @@ void ProjectView::trackMenu (int track, Component* target)
         m.addSubMenu ("Sposta in pagina", pg);
     }
     m.addSeparator();
+    if (project.mode == Mode::Studio)
+    {
+        // la vista ridotta vale solo dove apri il menu: timeline o mixer
+        const bool inMix = target != nullptr && mixer->isParentOf (target);
+        const int k = inMix ? 30 : 20;
+        PopupMenu v;
+        v.addItem (k, (inMix ? t.smallStrip : t.smallRow) ? TR ("Riapri questa traccia") : TR ("Riduci questa traccia"));
+        v.addItem (k + 1, TR ("Riduci le tracce vuote"));
+        v.addItem (k + 2, TR ("Riduci tutte tranne questa"));
+        v.addItem (k + 3, TR ("Riapri tutte"));
+        m.addSubMenu (inMix ? TR ("Vista ridotta nel mixer") : TR ("Vista ridotta nella timeline"), v);
+        m.addItem (26, t.off ? TR ("Riattiva traccia") : TR ("Disattiva traccia (non suona e non consuma CPU)"), ! engine.isRecording());
+        m.addSeparator();
+    }
     m.addItem (9, TR ("Elimina traccia..."), ! engine.isRecording());
     selTrack = track;
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this, track] (int r) { trackPicked (track, r); });
@@ -1916,6 +2039,25 @@ void ProjectView::trackPicked (int track, int r)
         }
         else if (r == 5) openEqEditor (track);
         else if (r == 8) showClean (track);
+        else if (r == 26) setTrackOff (track, ! tk.off);
+        else if (r >= 20 && r < 34)
+        {
+            const bool inMix = r >= 30;
+            const int what = r % 10;
+            auto& mine = inMix ? tk.smallStrip : tk.smallRow;
+            if (what == 0) mine = ! mine;
+            else
+                for (int i = 0; i < (int) project.tracks.size(); ++i)
+                {
+                    auto& x = project.tracks[(size_t) i];
+                    auto& s = inMix ? x.smallStrip : x.smallRow;
+                    if (what == 1 && x.clips.empty() && ! x.fx) s = true;
+                    if (what == 2) s = i != track;
+                    if (what == 3) s = false;
+                }
+            markDirty();
+            refreshTracks();
+        }
         else if (r >= 1200)
         {
             const auto keys = look::iconKeys();
@@ -2312,9 +2454,9 @@ void ProjectView::fileDragMove (const StringArray&, int x, int y)
     // mostra dove andra la clip; sotto l'ultima traccia ne nasce una nuova
     if (! timelineArea.isVisible() || ! timelineArea.getBounds().contains (x, y)) { setRubberBand ({}); return; }
     auto pt = rowsHolder.getLocalPoint (this, Point<int> (x, y));
-    const int row = jlimit (0, (int) rows.size(), pt.y / rowH());
+    const int row = jlimit (0, (int) rows.size(), rowAt (pt.y));
     const int sx = headerW + (int) xFor (snapped (sampleFor ((float) jmax (0, pt.x - headerW)), ModifierKeys::currentModifiers));
-    setRubberBand ({ sx, row * rowH() + 3, 120, rowH() - 8 });
+    setRubberBand ({ sx, rowY (row) + 3, 120, (row < (int) rows.size() ? heightOf (row) : rowH()) - 8 });
 }
 
 void ProjectView::filesDropped (const StringArray& files, int x, int y)
@@ -2326,7 +2468,7 @@ void ProjectView::filesDropped (const StringArray& files, int x, int y)
         return;
     }
     auto pt = rowsHolder.getLocalPoint (this, Point<int> (x, y));
-    const int row = pt.y / rowH();
+    const int row = rowAt (pt.y);
     const auto at = snapped (sampleFor ((float) jmax (0, pt.x - headerW)), ModifierKeys::currentModifiers);
     std::vector<File> list;
     for (auto& f : files) if (AudioImporter::canImport (File (f))) list.push_back (File (f));
@@ -2504,7 +2646,7 @@ void ProjectView::importPlace (std::shared_ptr<ImportQueue> q, File f, AudioImpo
     selTrack = targets[0];
     if (! q->eachNew) q->at += res.length;
     clipsEdited();
-    if (structure) viewport.setViewPosition (0, jmax (0, targets.back() * rowH() - viewport.getHeight() + rowH()));
+    if (structure) viewport.setViewPosition (0, jmax (0, rowY (targets.back() + 1) - viewport.getHeight()));
 
     auto khz = [] (double r) { return String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1).replaceCharacter ('.', lang::decimal()); };
     String msg = TR ("Importato: ") + f.getFileName();
@@ -2908,10 +3050,22 @@ void ProjectView::keepWindowsOnTop()
     // su Linux cambiare "sempre davanti" ricrea la finestra e la grafica del plugin sparisce: si decide una volta sola, alla nascita
     return;
    #endif
+    // anche Esporta, Pulisci, avvisi e barre di avanzamento: davanti a PalcoDaw, mai davanti agli altri programmi
+    auto& desk = Desktop::getInstance();
+    Array<Component::SafePointer<Component>> others;
+    for (int i = 0; i < desk.getNumComponents(); ++i)
+        if (auto* w = dynamic_cast<TopLevelWindow*> (desk.getComponent (i))) others.add (w);
+    if (! fg)
+        for (auto& w : others) if (w != nullptr && w->isAlwaysOnTop()) { w->getProperties().set ("sopra", true); w->setAlwaysOnTop (false); }
     for (auto* w : pluginWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
     for (auto* w : eqWindows) if (w->isAlwaysOnTop() != fg) w->setAlwaysOnTop (fg);
     if (midiWindow != nullptr && midiWindow->isAlwaysOnTop() != fg) midiWindow->setAlwaysOnTop (fg);
     if (fixWindow != nullptr && fixWindow->isAlwaysOnTop() != fg) fixWindow->setAlwaysOnTop (fg);
+    // al ritorno, una finestra che aspetta una risposta non deve restare nascosta dietro a quella di un plugin
+    if (fg)
+        for (auto& w : others)
+            if (w != nullptr && ! w->isAlwaysOnTop() && w->isVisible() && (w->getProperties().contains ("sopra") || w->isCurrentlyModal (false)))
+            { w->getProperties().remove ("sopra"); w->setAlwaysOnTop (true); }
 }
 
 void ProjectView::updateWindowTitles()
@@ -3233,6 +3387,63 @@ void ProjectView::showClean (int track)
     o.launchAsync();
 }
 
+// la versione pulita entra nella traccia stessa: ogni clip ricorda dove sta nel file pulito
+void ProjectView::applyClean (int track, const String& name, const File& wav, int64 start, int64 length)
+{
+    if (track < 0 || track >= (int) project.tracks.size() || project.tracks[(size_t) track].name != name) return;
+    engine.stop();
+    pushUndo();
+    auto& t = project.tracks[(size_t) track];
+    std::set<String> before, after;
+    for (auto& c : t.clips) if (c.cleanFile.isNotEmpty()) before.insert (c.cleanFile);
+    const auto rel = wav.getRelativePathFrom (project.folder).replaceCharacter ('\\', '/');
+    const int64 a = start, b = start + length;
+    std::vector<Clip> out;
+    for (auto c : t.clips)
+    {
+        if (c.midi || c.end() <= a || c.start >= b) { out.push_back (c); continue; }
+        // solo la parte scelta: la clip si divide ai bordi
+        if (c.start < a)
+        {
+            auto l = c; l.length = a - c.start; l.fadeOut = 0; l.fadeIn = jmin (l.fadeIn, l.length);
+            out.push_back (l);
+            c.offset += a - c.start; c.length -= a - c.start; c.start = a; c.fadeIn = 0;
+        }
+        Clip rest; bool more = false;
+        if (c.end() > b)
+        {
+            rest = c; more = true;
+            rest.offset += b - c.start; rest.length = c.end() - b; rest.start = b; rest.fadeIn = 0; rest.fadeOut = jmin (rest.fadeOut, rest.length);
+            c.length = b - c.start; c.fadeOut = 0; c.fadeIn = jmin (c.fadeIn, c.length);
+        }
+        c.cleanFile = rel;
+        c.cleanShift = c.start - a - c.offset;
+        c.cleanFrom = c.offset;
+        c.cleanTo = c.offset + c.length;
+        out.push_back (c);
+        if (more) out.push_back (rest);
+    }
+    t.clips = out;
+    t.cleanOn = true;
+    selClips.clear();
+    for (auto& c : t.clips) if (c.cleanFile.isNotEmpty()) after.insert (c.cleanFile);
+    // la pulizia di prima non serve piu: si libera lo spazio (l'originale non si tocca)
+    for (auto& f : before)
+    {
+        if (after.count (f) > 0) continue;
+        bool used = false;
+        for (auto& x : project.tracks) for (auto& c : x.clips) used = used || c.cleanFile == f || c.file == f;
+        if (used) continue;
+        for (auto* st : { &undoStack, &redoStack }) for (auto& s : *st) for (auto& tr : s) for (auto& c : tr) if (c.cleanFile == f) c.cleanFile = {};
+        for (auto& k : clipboard) if (k.clip.cleanFile == f) k.clip.cleanFile = {};
+        thumbs.erase (f);
+        project.folder.getChildFile (f).moveToTrash();
+    }
+    clipsEdited();
+    modelChanged();
+    showNote (TR ("Fatto: ora senti la traccia pulita. Il pulsante con l'aspirapolvere la accende e la spegne."));
+}
+
 void ProjectView::addCleanedTrack (int from, const String& name, const File& wav, int64 start, int64 length)
 {
     if (engine.isRecording()) engine.stop();
@@ -3247,6 +3458,9 @@ void ProjectView::addCleanedTrack (int from, const String& name, const File& wav
     t.arm = t.monitor = t.mute = t.solo = false;
     t.input = -1;
     t.clips.clear();
+    t.cleanOn = false;
+    t.cleanSetup = {};
+    t.other = {};
     Clip c;
     c.file = wav.getRelativePathFrom (project.folder).replaceCharacter ('\\', '/');
     c.start = start;
@@ -3256,7 +3470,7 @@ void ProjectView::addCleanedTrack (int from, const String& name, const File& wav
     for (int i = at; i < (int) project.tracks.size(); ++i) closePluginEditors (i);
     eqWindows.clear();
     midiWindow.reset();
-    project.tracks[(size_t) from].mute = true;              // l'originale resta, zitto: se no si sentirebbero tutte e due
+    project.tracks[(size_t) from].setMute (true);              // l'originale resta, zitto: se no si sentirebbero tutte e due
     project.tracks.insert (project.tracks.begin() + at, t);
     engine.addTrackChain();
     engine.moveTrackChain ((int) project.tracks.size() - 1, at);
@@ -3692,8 +3906,8 @@ void ProjectView::layoutContent (Rectangle<int> area)
     ruler->setBounds (r.removeFromTop (rulerH));
     viewport.setBounds (r);
     const int w = viewport.getMaximumVisibleWidth();
-    rowsHolder.setSize (w, jmax (r.getHeight(), (int) rows.size() * rowH()));
-    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, i * rowH(), w, rowH());
+    rowsHolder.setSize (w, jmax (r.getHeight(), rowY ((int) rows.size())));
+    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, rowY (i), w, heightOf (i));
     rubber->setBounds (rowsHolder.getLocalBounds());
     updateScrollBar();
 }
@@ -3762,7 +3976,7 @@ void ProjectView::resized()
         if (tight) { if (! p.contains ("intero")) p.set ("intero", b.getButtonText()); b.setButtonText (brief); }
         else if (p.contains ("intero")) { b.setButtonText (p["intero"].toString()); p.remove ("intero"); }
     };
-    shorter (bNoSolo, TR ("Togli Solo"));
+    shorter (bNoSolo, std::any_of (project.tracks.begin(), project.tracks.end(), [] (auto& t) { return t.solo; }) ? TR ("SOLO attivo") : TR ("Togli Solo"));
     if (bStudio.isVisible()) shorter (bStudio, studio ? "Torna" : "Provino");
     shorter (bSnap, TR ("Griglia"));
     shorter (bStress, "Prova...");

@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginExam.h"
+#include "Wide.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -82,6 +83,9 @@ public:
     void removePlugin (int track, int slot);
     void movePlugin (int track, int from, int to);
     void setBypass (int track, int slot, bool b);
+    void refreshOff();                                          // dopo il passaggio tra Studio e prove
+    void setTrackOff (int track, bool off);                     // disattivata: non suona e i plugin escono dalla memoria
+    float getMonoLoss() const { return monoLoss.load(); }       // dB che il master perde se lo ascolti in mono
     juce::AudioProcessor* getPlugin (int track, int slot);
     void addTrackChain();
     void removeTrackChain (int index);
@@ -231,6 +235,9 @@ private:
         float lastL = 0.0f, lastR = 0.0f, lastRet = 0.0f;
         std::array<float, maxOutChannels> lastSend {};
         bool firstBlock = true;
+        std::atomic<bool> off { false };
+        WideProcessor wide;
+        bool wideReady = false;
         bool fxBus = false;                      // effetto condiviso
         int fxSlot = -1;                         // indice del suo buffer d'ingresso
         struct SendRt { int fxSlot; float gain; bool pre; float last; };
@@ -279,6 +286,10 @@ private:
         juce::Optional<PositionInfo> getPosition() const override { return info; }
         PositionInfo info;
     } clock;
+    WideProcessor masterWide;
+    double masterWideRate = 0.0;
+    std::atomic<float> monoLoss { 0.0f };
+    double sumStereo = 0.0, sumMono = 0.0;
     PluginExam::Side mixExam;
     std::shared_ptr<Audition> audition;
     int auditionPos = 0;

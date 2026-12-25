@@ -152,7 +152,12 @@ void ExportWorker::run (std::function<void (double, String)> progress, std::func
     else if (ok) result = TR ("Esportazione completata in:\n") + (opt.stems || opt.name.isEmpty() ? opt.folder : opt.folder.getChildFile (opt.name + (opt.mp3 ? ".mp3" : ".wav"))).getFullPathName() + (opt.zip ? TR ("\n(e file ZIP accanto)") : "");
     else if (result.isEmpty()) result = TR ("Errore durante l'esportazione.");
     if (ok && opt.mix && opt.normalize && ! threadShouldExit())
+    {
         result << TR ("\n\nNormalizzato: volume del mix ") << (normalizedBy >= 0 ? "+" : "") << String (normalizedBy, 1).replaceCharacter ('.', lang::decimal()) << " dB.";
+        if (mixPeakDb > 6.0f)
+            result << TR ("\n\nAttenzione: il mix superava lo zero di ") << String (roundToInt (mixPeakDb))
+                   << TR (" dB, quindi \xc3\xa8 stato abbassato tutto e gli strumenti pi\xc3\xb9 bassi possono sentirsi poco. Controlla nel mixer quale traccia o effetto va in rosso.");
+    }
     if (ok && opt.mix && ! opt.normalize && engine.lastExportPeak() > 1.01 && ! threadShouldExit())
         result << TR ("\n\nAttenzione: nei punti pi\xc3\xb9 forti il mix supera lo zero e distorce. Abbassa il Master di circa ")
                << String ((int) std::ceil (Decibels::gainToDecibels (engine.lastExportPeak()) + 0.5)) << TR (" dB ed esporta di nuovo.");
@@ -165,13 +170,13 @@ bool ExportWorker::exportStems (double outRate)
     for (size_t ti = 0; ti < project.tracks.size(); ++ti)
     {
         auto& t = project.tracks[ti];
-        if (t.midi) continue;
+        if (t.midi || project.isOff (t)) continue;
         bool has = false;
         for (auto& c : t.clips) if (c.start < opt.end && c.end() > opt.start) has = true;
         if (! has) continue;
         setStatusMessage (TR ("Traccia: ") + t.name);
         const int chans = t.stereo ? 2 : 1;
-        auto name = String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".wav";
+        auto name = (opt.name.isNotEmpty() ? opt.name + " - " : String()) + String (num++).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".wav";
         auto file = opt.folder.getChildFile (name);
         auto writer = makeWav (file, outRate, chans, opt.bits);
         if (writer == nullptr) { result = TR ("Impossibile scrivere ") + name; return false; }
@@ -179,7 +184,7 @@ bool ExportWorker::exportStems (double outRate)
         std::vector<std::unique_ptr<AudioFormatReader>> readers;
         for (auto& c : t.clips)
         {
-            auto f = opt.useFx && c.fxFile.isNotEmpty() ? c.fxFile : c.file;
+            auto f = opt.useFx && c.fxFile.isNotEmpty() ? c.fxFile : t.soundFile (c);
             readers.emplace_back (engine.formats.createReaderFor (project.folder.getChildFile (f)));
         }
 
@@ -200,7 +205,7 @@ bool ExportWorker::exportStems (double outRate)
                 if (e <= s) continue;
                 const int len = (int) (e - s);
                 tmp.clear();
-                readers[ci]->read (&tmp, 0, len, s - c.start + c.offset, true, readers[ci]->numChannels > 1);
+                readers[ci]->read (&tmp, 0, len, s - c.start + (opt.useFx && c.fxFile.isNotEmpty() ? c.offset : t.soundOffset (c)), true, readers[ci]->numChannels > 1);
                 if (readers[ci]->numChannels == 1) tmp.copyFrom (1, 0, tmp, 0, 0, len);
                 // dissolvenze della registrazione
                 for (int i = 0; i < len; ++i)
@@ -238,7 +243,7 @@ bool ExportWorker::exportMidi()
     for (size_t ti = 0; ti < project.tracks.size(); ++ti)
     {
         auto& t = project.tracks[ti];
-        if (! t.midi) continue;
+        if (! t.midi || project.isOff (t)) continue;
         std::vector<std::pair<int64, MidiMessage>> ev;
         for (auto& c : t.clips)
         {
@@ -359,6 +364,7 @@ bool ExportWorker::exportMix (double outRate)
         temp.reset();
         const float gain = peak > 1.0e-5f ? Decibels::decibelsToGain (-1.0f) / peak : 1.0f;
         normalizedBy = Decibels::gainToDecibels (gain, -200.0f);
+        mixPeakDb = Decibels::gainToDecibels (peak, -200.0f);
         FileInputStream in (tempFile->getFile());
         AudioBuffer<float> b;
         for (size_t k = 0; k < blocks.size() && okRun; ++k)
@@ -430,7 +436,6 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     label (lRange, TR ("Intervallo"));
     label (lFrom, TR ("Dal marker"));
     label (lTo, TR ("al marker"));
-    label (lFolder, TR ("Cartella"));
     label (lRate, TR ("Frequenza"));
     label (lBits, "Bit (WAV)");
     label (lMix, "Mix");
@@ -449,14 +454,12 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     addAndMakeVisible (liveBox);
     versionBox.setEnabled (hasFx);
     if (! hasFx) versionBox.setTooltip (TR ("Ci sono solo le registrazioni pulite"));
-    addAndMakeVisible (folderPath);
-    folderPath.setColour (Label::textColourId, col::dim);
     note.setColour (Label::textColourId, col::dim);
     note.setFont (FontOptions (13.0f));
     note.setText (TR ("Le tracce separate sono le registrazioni (WAV), allineate all'inizio dell'intervallo; "
                                     "le tracce MIDI escono come file .mid e, per Ableton 12, anche dentro il progetto. "
                                     "Il mix passa da plugin, EQ, volumi e pan, senza metronomo. "
-                                    "Tutto va in una cartella dedicata, che resta anche se chiudi il progetto, con lo ZIP se vuoi. "
+                                    "Dopo aver premuto Esporta scegli dove salvare e con che nome. "
                                     "Nel progetto Ableton i REC sono spenti e le tracce audio non hanno ingressi."), dontSendNotification);
     note.setJustificationType (Justification::topLeft);
     addAndMakeVisible (note);
@@ -494,19 +497,8 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     tMix.setToggleState (true, dontSendNotification);
     for (auto* c : { (Component*) &rangeBox, (Component*) &fromBox, (Component*) &toBox, (Component*) &rateBox, (Component*) &bitsBox,
                      (Component*) &mixBox, (Component*) &formatBox, (Component*) &kbpsBox, (Component*) &tStems, (Component*) &tAls,
-                     (Component*) &tMix, (Component*) &tNorm, (Component*) &presetBox, (Component*) &tZip, (Component*) &versionBox, (Component*) &bFolder, (Component*) &bExport, (Component*) &bClose })
+                     (Component*) &tMix, (Component*) &tNorm, (Component*) &presetBox, (Component*) &tZip, (Component*) &versionBox, (Component*) &bExport, (Component*) &bClose })
         addAndMakeVisible (c);
-
-    // sempre nello stesso posto, fuori dalla cartella di lavoro: cosi non si perde chiudendo il progetto
-    folder = dawDocumentsFolder().getChildFile (TR ("Esportazioni"));
-    label (lName, TR ("Nome"));
-    nameEd.setFont (FontOptions (16.0f));
-    nameEd.setText (project.name, false);
-    nameEd.setSelectAllWhenFocused (true);
-    nameEd.setTooltip (TR ("Il nome dei file esportati, per ricordarti cosa sono"));
-    nameEd.onTextChange = [this] { updateFolderText(); };
-    addAndMakeVisible (nameEd);
-    updateFolderText();
 
     // preimpostazioni: riempiono la finestra, poi si puo cambiare tutto a mano
     label (lPreset, TR ("Preimpostazione"));
@@ -522,17 +514,10 @@ ExportPanel::ExportPanel (AudioEngine& e, Project& p, int64 s, int64 en) : engin
     for (auto* tb : { &tStems, &tMix, &tNorm }) tb->onClick = own;
     rangeBox.onChange = [this] { updateEnabled(); };
     tAls.onClick = [this] { updateEnabled(); };
-    bFolder.onClick = [this] {
-        chooser = std::make_unique<FileChooser> (TR ("Dove creare la cartella di esportazione"), folder);
-        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc) {
-            auto f = fc.getResult();
-            if (f.isDirectory()) { folder = f; updateFolderText(); }
-        });
-    };
     bExport.onClick = [this] { doExport(); };
     bClose.onClick = [this] { if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0); };
     updateEnabled();
-    setSize (720, 690);
+    setSize (720, 610);
 }
 
 void ExportPanel::applyPreset (int id)
@@ -554,29 +539,6 @@ void ExportPanel::applyPreset (int id)
     updateEnabled();
 }
 
-void ExportPanel::updateFolderText()
-{
-    folderPath.setText (target().getFullPathName(), dontSendNotification);
-    folderPath.setTooltip (folderPath.getText());
-}
-
-String ExportPanel::exportName() const
-{
-    const auto n = File::createLegalFileName (nameEd.getText().trim()).trim();
-    return n.isNotEmpty() ? n : File::createLegalFileName (project.name);
-}
-
-File ExportPanel::target() const
-{
-    const bool single = ! tStems.getToggleState();
-    const String ext = formatBox.getSelectedItemIndex() == 1 ? ".mp3" : ".wav";
-    const auto base = exportName() + (single ? "" : tAls.getToggleState() ? " - Ableton" : String (TR (" - Tracce")));
-    auto make = [&] (const String& n) { return folder.getChildFile (n + (single ? ext : String())); };
-    auto f = make (base);
-    for (int k = 2; f.exists(); ++k) f = make (base + " (" + String (k) + ")");       // non si sovrascrive mai niente
-    return f;
-}
-
 void ExportPanel::updateEnabled()
 {
     const bool markers = rangeBox.getSelectedId() == 3;
@@ -590,12 +552,10 @@ void ExportPanel::updateEnabled()
     bitsBox.setEnabled (tStems.getToggleState() || formatBox.getSelectedItemIndex() == 0);
     versionBox.setEnabled (hasFx && tStems.getToggleState());
     tZip.setEnabled (tStems.getToggleState());
-    updateFolderText();
 }
 
-void ExportPanel::doExport()
+bool ExportPanel::readOptions (ExportOptions& o)
 {
-    ExportOptions o;
     const int r = rangeBox.getSelectedId();
     if (r == 2) { o.start = selS; o.end = selE; }
     else if (r == 3)
@@ -608,15 +568,9 @@ void ExportPanel::doExport()
     if (o.end <= o.start)
     {
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Esporta"), TR ("L'intervallo scelto \xc3\xa8 vuoto: non c'\xc3\xa8 niente da esportare."));
-        return;
+        return false;
     }
     o.stems = tStems.getToggleState();
-    folder.createDirectory();
-    {
-        const auto t = target();
-        o.folder = o.stems ? t : folder;                                  // solo il mix: un file, senza cartella attorno
-        o.name = o.stems ? exportName() : t.getFileNameWithoutExtension();
-    }
     o.zip = o.stems && tZip.getToggleState();
     o.useFx = hasFx && versionBox.getSelectedId() == 2;
     o.als = o.stems && tAls.getToggleState();
@@ -630,15 +584,58 @@ void ExportPanel::doExport()
     const double rates[] = { 0.0, 44100.0, 48000.0, 88200.0, 96000.0 };
     o.rate = rates[jlimit (0, 4, rateBox.getSelectedId() - 1)];
     o.bits = bitsBox.getSelectedItemIndex() == 0 ? 16 : bitsBox.getSelectedItemIndex() == 2 ? 32 : 24;
-    if (! o.stems && ! o.mix) return;
+    return o.stems || o.mix;
+}
 
+// prima si preme Esporta, poi si sceglie dove e con che nome
+void ExportPanel::doExport()
+{
+    ExportOptions o;
+    if (! readOptions (o)) return;
+    const String ext = o.stems ? "" : o.mp3 ? ".mp3" : ".wav";
+    File where (engine.settings().getValue ("esporta_cartella"));
+    if (! where.isDirectory())
+    {
+        where = dawDocumentsFolder().getChildFile (TR ("Esportazioni"));
+        where.createDirectory();
+    }
+    const auto base = File::createLegalFileName (project.name) + (! o.stems ? "" : o.als ? " - Ableton" : String (TR (" - Tracce")));
+    auto first = where.getChildFile (base + ext);
+    for (int k = 2; first.exists(); ++k) first = where.getChildFile (base + " (" + String (k) + ")" + ext);
+    chooser = std::make_unique<FileChooser> (o.stems ? TR ("Dove creare la cartella delle tracce") : TR ("Dove salvare il file"), first, o.stems ? String() : "*" + ext);
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
+                          | (o.stems ? 0 : (int) FileBrowserComponent::warnAboutOverwriting), [this, o, ext] (const FileChooser& fc) mutable {
+        auto f = fc.getResult();
+        if (f == File()) return;
+        if (o.stems)
+        {
+            // una cartella nuova con dentro tutto: non si mescola mai a quello che c'e gia
+            auto d = f;
+            for (int k = 2; d.exists(); ++k) d = f.getSiblingFile (f.getFileName() + " (" + String (k) + ")");
+            o.folder = d;
+            o.name = f.getFileName();
+        }
+        else
+        {
+            if (! f.getFileName().endsWithIgnoreCase (ext)) f = f.getSiblingFile (f.getFileName() + ext);
+            o.folder = f.getParentDirectory();
+            o.name = f.getFileName().dropLastCharacters (ext.length());
+        }
+        engine.settings().setValue ("esporta_cartella", f.getParentDirectory().getFullPathName());
+        start (o);
+    });
+}
+
+void ExportPanel::start (ExportOptions o)
+{
     engine.stop();
     auto* job = new ExportJob (engine, project, o);
-    job->onDone = [] (bool ok, String msg, File f) {
+    const auto made = o.stems ? o.folder : o.folder.getChildFile (o.name + (o.mp3 ? ".mp3" : ".wav"));
+    job->onDone = [made] (bool ok, String msg, File) {
         auto* aw = new AlertWindow (TR ("Esporta"), msg, ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon);
-        if (ok) aw->addButton (TR ("Apri cartella"), 1, KeyPress (KeyPress::returnKey));
+        if (ok) aw->addButton (TR ("Mostra il file"), 1, KeyPress (KeyPress::returnKey));
         aw->addButton (ok ? TR ("Chiudi") : "OK", 0, KeyPress (KeyPress::escapeKey));
-        aw->enterModalState (true, ModalCallbackFunction::create ([f] (int r) { if (r == 1) f.startAsProcess(); }), true);
+        aw->enterModalState (true, ModalCallbackFunction::create ([made] (int r) { if (r == 1) made.revealToUser(); }), true);
     };
     job->launchThread();
 }
@@ -663,14 +660,6 @@ void ExportPanel::resized()
         toBox.setBounds (rr.reduced (0, 3));
         r.removeFromTop (4);
     }
-    {
-        auto rr = r.removeFromTop (36);
-        lFolder.setBounds (rr.removeFromLeft (150));
-        bFolder.setBounds (rr.removeFromRight (180).reduced (0, 3));
-        folderPath.setBounds (rr);
-        r.removeFromTop (4);
-    }
-    row (lName, nameEd);
     tStems.setBounds (r.removeFromTop (30));
     {
         auto rr = r.removeFromTop (34).withTrimmedLeft (24);
@@ -683,13 +672,14 @@ void ExportPanel::resized()
         versionBox.setBounds (rr.reduced (0, 3));
     }
     tMix.setBounds (r.removeFromTop (30));
-    tNorm.setBounds (r.removeFromTop (30).withTrimmedLeft (24));
     r.removeFromTop (4);
     row (lMix, mixBox);
     row (lFormat, formatBox);
     row (lKbps, kbpsBox);
     row (lRate, rateBox);
     row (lBits, bitsBox);
+    r.removeFromTop (4);
+    tNorm.setBounds (r.removeFromTop (30));
     tZip.setBounds (r.removeFromTop (30));
     auto b = r.removeFromBottom (50);
     bExport.setBounds (b.removeFromRight (180).reduced (4));

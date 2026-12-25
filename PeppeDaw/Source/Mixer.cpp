@@ -126,7 +126,7 @@ void MixerPanel::setFxSend (int track, int fxId, float db, int pre)
     if (track < 0 || track >= (int) project.tracks.size()) return;
     auto& t = project.tracks[(size_t) track];
     auto* m = t.findSend (fxId);
-    if (m == nullptr) { t.sends.push_back ({ fxId, -100.0f, true }); m = &t.sends.back(); }
+    if (m == nullptr) { t.sends.push_back ({ fxId, -100.0f, false }); m = &t.sends.back(); }
     m->db = db <= -59.9f ? -100.0f : db;
     if (pre >= 0) m->pre = pre == 1;
     engine.updateTrackFlags();
@@ -224,6 +224,7 @@ void MixerPanel::choosePlugin (int track, int slot)
             String err;
             if (! sp->engine.setPlugin (track, slot, ps, err))
                 AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Plugin"), TR ("Impossibile caricare il plugin:\n") + err);
+            else sp->wetOnShared (track, slot);
             sp->host.markDirty();
             sp->refresh();
         },
@@ -362,6 +363,55 @@ void MixerPanel::removeOutput (int oi)
     refresh();
 }
 
+int MixerPanel::stripWidth (int track) const
+{
+    return project.mode == Mode::Studio && project.tracks[(size_t) track].smallStrip ? 54 : 170;
+}
+
+void MixerPanel::lowerSends (int fxId, float db)
+{
+    for (auto& t : project.tracks)
+        if (auto* m = t.findSend (fxId)) if (m->db > -59.9f) m->db = jlimit (-59.0f, 6.0f, m->db + db);
+    engine.updateTrackFlags();
+    host.markDirty();
+    syncFromModel();
+}
+
+// riverbero o delay su un effetto condiviso: il suono asciutto arriva gia dalle tracce, quindi Mix al 100%
+void MixerPanel::wetOnShared (int track, int slot)
+{
+    if (track < 0 || track >= (int) project.tracks.size() || ! project.tracks[(size_t) track].fx) return;
+    auto* p = engine.getPlugin (track, slot);
+    if (p == nullptr) return;
+    const auto d = PluginPresets::describe (*p);
+    const auto kind = d.category + " " + d.name;
+    for (auto* no : { "EQ", "Dynamics", "Compress", "Limiter", "Distortion", "Analyzer", "Gate" }) if (kind.containsIgnoreCase (no)) return;
+    AudioProcessorParameter* mix = nullptr;
+    for (auto* name : { "mix", "dry/wet", "dry wet", "drywet", "wet/dry", "dry/wet mix", "dry-wet", "wet mix", "reverb mix", "delay mix", "fx mix", "effect mix", "global mix", "master mix" })
+    {
+        for (auto* q : p->getParameters()) if (q->getName (64).trim().equalsIgnoreCase (name)) { mix = q; break; }
+        if (mix != nullptr) break;
+    }
+    auto sp = Component::SafePointer<MixerPanel> (this);
+    if (mix == nullptr)
+    {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, d.name,
+            TR ("Su un effetto condiviso il plugin deve far uscire solo l'effetto.\n\nSe ha una manopola Mix o Dry/Wet, controlla che sia al 100%: il suono asciutto arriva gi\xc3\xa0 dalle tracce."));
+        return;
+    }
+    const float was = mix->getValue();
+    if (was > 0.995f) return;
+    mix->setValueNotifyingHost (1.0f);
+    const int index = mix->getParameterIndex();
+    auto* aw = new AlertWindow (d.name, TR ("Ho messo Mix al 100%: su un effetto condiviso il suono asciutto arriva gi\xc3\xa0 dalle tracce."), MessageBoxIconType::InfoIcon, this);
+    aw->addButton ("OK", 0, KeyPress (KeyPress::returnKey), KeyPress (KeyPress::escapeKey));
+    aw->addButton (TR ("Rimetti com'era"), 1);
+    aw->enterModalState (true, ModalCallbackFunction::create ([sp, track, slot, index, was] (int r) {
+        if (r != 1 || sp == nullptr) return;
+        if (auto* q = sp->engine.getPlugin (track, slot)) if (index < q->getParameters().size()) q->getParameters()[index]->setValueNotifyingHost (was);
+    }), true);
+}
+
 void MixerPanel::addEffect()
 {
     Track t;
@@ -496,7 +546,7 @@ public:
                 {
                     txt << ps.activeName();
                     if (ps.disabled) txt << (PluginHost::formatOf (ps.id) == "AudioUnit" ? TR (" (solo Mac)") : TR (" (disattivato)"));
-                    else if (! loaded) txt << TR (" (mancante)");
+                    else if (! loaded && ! mixer.project.isOff (t)) txt << TR (" (mancante)");
                 }
                 row.text = txt;
                 const bool grey = ps.disabled || (ps.activeId().isNotEmpty() && ! loaded);
@@ -541,7 +591,7 @@ public:
         if (it < 0) { mixer.host.openEqEditor (index); return; }
         if (track().plugins[(size_t) it].activeId().isEmpty()) { mixer.choosePlugin (index, it); return; }
         if (mixer.engine.getPlugin (index, it) != nullptr) mixer.host.openPluginEditor (index, it);
-        else mixer.host.fixPlugins();
+        else if (! mixer.project.isOff (track())) mixer.host.fixPlugins();
     }
 
     void rowClicked (int d, Component* target)
@@ -554,6 +604,7 @@ public:
     void slotMenu (int s, Component* target)
     {
         auto& ps = track().plugins[(size_t) s];
+        if (mixer.project.isOff (track())) return;                            // prima si riattiva la traccia
         if (ps.activeId().isEmpty()) { mixer.choosePlugin (index, s); return; }
         PopupMenu m;
         const bool loaded = mixer.engine.getPlugin (index, s) != nullptr;
@@ -699,6 +750,70 @@ private:
 };
 
 //==============================================================================
+// Stereo: larghezza, bassi in mono e apertura di una traccia mono (o del master)
+class WidePanel : public Component, private Timer
+{
+public:
+    WidePanel (const StereoWidth& w, std::function<void (const StereoWidth&)> changed, std::function<float()> loss) : now (w), onChange (std::move (changed)), monoLoss (std::move (loss))
+    {
+        auto knob = [this] (FineSlider& k, Label& l, const String& name, double lo, double hi, double step, double def, double v, const String& suffix, const String& tip) {
+            setupKnob (k, lo, hi, step, def);
+            k.setTextValueSuffix (suffix);
+            k.setValue (v, dontSendNotification);
+            k.setTooltip (tip);
+            l.setText (name, dontSendNotification);
+            l.setFont (FontOptions (13.0f));
+            l.setJustificationType (Justification::centred);
+            addAndMakeVisible (k); addAndMakeVisible (l);
+        };
+        knob (width, lWidth, TR ("Larghezza"), 0.0, 200.0, 1.0, 100.0, now.width * 100.0, "%", TR ("0% = mono, 100% = com'\xc3\xa8, 200% = molto largo. Su una traccia registrata con un solo microfono non cambia niente: l\xc3\xac serve \"Da mono a stereo\"."));
+        knob (spread, lSpread, TR ("Da mono a stereo"), 0.0, 100.0, 1.0, 0.0, now.spread * 100.0, "%", TR ("Apre una traccia mono sui due lati. Ascoltata in mono suona come prima."));
+        knob (freq, lFreq, TR ("Bassi al centro"), 40.0, 400.0, 1.0, 120.0, now.bassFreq, " Hz", TR ("Sotto questa frequenza il suono resta al centro"));
+        freq.setSkewFactorFromMidPoint (130.0);
+        bass.setButtonText (TR ("Bassi in mono"));
+        bass.setToggleState (now.bassMono, dontSendNotification);
+        addAndMakeVisible (bass);
+        width.onValueChange = [this] { now.width = (float) width.getValue() / 100.0f; onChange (now); };
+        spread.onValueChange = [this] { now.spread = (float) spread.getValue() / 100.0f; onChange (now); };
+        freq.onValueChange = [this] { now.bassFreq = (float) freq.getValue(); onChange (now); };
+        bass.onClick = [this] { now.bassMono = bass.getToggleState(); freq.setEnabled (now.bassMono); freq.setAlpha (now.bassMono ? 1.0f : 0.5f); onChange (now); };
+        bass.onClick();
+        warn.setFont (FontOptions (13.0f));
+        warn.setJustificationType (Justification::centredLeft);
+        addAndMakeVisible (warn);
+        setSize (330, 190);
+        startTimerHz (5);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (8);
+        warn.setBounds (r.removeFromBottom (34));
+        bass.setBounds (r.removeFromBottom (28));
+        const int w = r.getWidth() / 3;
+        for (auto k : { std::pair<FineSlider*, Label*> (&width, &lWidth), { &spread, &lSpread }, { &freq, &lFreq } })
+        {
+            auto c = r.removeFromLeft (w);
+            k.second->setBounds (c.removeFromTop (18));
+            k.first->setBounds (c);
+        }
+    }
+private:
+    void timerCallback() override
+    {
+        const float d = monoLoss();
+        const bool bad = d > 4.5f;
+        warn.setText (bad ? TR ("Attenzione: in mono il mix perde molto. Riduci la larghezza.") : TR ("In mono il mix si sente bene"), dontSendNotification);
+        warn.setColour (Label::textColourId, bad ? col::red : col::green);
+    }
+    StereoWidth now;
+    std::function<void (const StereoWidth&)> onChange;
+    std::function<float()> monoLoss;
+    FineSlider width, spread, freq;
+    Label lWidth, lSpread, lFreq, warn;
+    ToggleButton bass;
+};
+
+//==============================================================================
 class MixerPanel::Strip : public Component
 {
 public:
@@ -715,6 +830,17 @@ public:
         addAndMakeVisible (name);
         addAndMakeVisible (icon);
         nameBtn.onClick = [this] { mixer.host.trackMenu (index, &nameBtn); };
+        foldBtn.setTooltip (TR ("Riduce o riapre la traccia, solo qui"));
+        foldBtn.onClick = [this] { MessageManager::callAsync ([m = Component::SafePointer<MixerPanel> (&mixer), i = index] { if (m != nullptr) m->host.fold (i, true); }); };
+        cleanBtn.setColour (TextButton::buttonOnColourId, col::accent);
+        cleanBtn.onClick = [this] { mixer.host.cleanClick (index); };
+        if (mode == Mode::Studio) { addAndMakeVisible (foldBtn); addChildComponent (cleanBtn); }
+        hot.setButtonText (TR ("TROPPO FORTE"));
+        hot.setColour (TextButton::buttonColourId, col::red);
+        hot.setColour (TextButton::textColourOffId, Colours::white);
+        hot.setTooltip (TR ("A questo effetto arriva troppo segnale: clic per sistemare"));
+        hot.onClick = [this] { tooHot(); };
+        addChildComponent (hot);
 
         // ingresso: audio oppure MIDI (dispositivo + canale)
         input.onChange = [this] { track().input = input.getSelectedId() - 2; changed(); };
@@ -786,7 +912,7 @@ public:
             b.onClick = [&b, f] { f (b.getToggleState()); };
             addAndMakeVisible (b);
         };
-        setupBtn (mute, col::orange, [this] (bool v) { track().mute = v; changed(); });
+        setupBtn (mute, col::orange, [this] (bool v) { track().setMute (v); changed(); });
         solo.setClickingTogglesState (false);
         solo.setColour (TextButton::buttonOnColourId, Colour (0xffe0c74a));
         solo.setTooltip (TR ("Solo (si somma agli altri). Ctrl/Cmd-clic o pressione lunga: solo esclusivo."));
@@ -830,6 +956,30 @@ public:
             l->setColour (Label::textColourId, col::dim);
             knobHolder.addAndMakeVisible (l);
             sendMap.push_back ({ 2, 0 });
+            // larghezza stereo: la manopola qui, il resto nella finestrella
+            auto* w = sends.add (new FineSlider());
+            setupKnob (*w, 0.0, 200.0, 1.0, 100.0);
+            w->setTextValueSuffix ("%");
+            w->setTooltip (TR ("Larghezza stereo: 0% = mono, 100% = com'\xc3\xa8, 200% = molto largo. Doppio clic: 100%."));
+            w->onValueChange = [this, w] { track().wide.width = (float) w->getValue() / 100.0f; changed (false); };
+            knobHolder.addAndMakeVisible (w);
+            auto* wl = sendLabels.add (new Label());
+            wl->setText (TR ("Larghezza"), dontSendNotification);
+            wl->setFont (FontOptions (11.5f));
+            wl->setJustificationType (Justification::centred);
+            wl->setColour (Label::textColourId, col::dim);
+            knobHolder.addAndMakeVisible (wl);
+            sendMap.push_back ({ 3, 0 });
+            wideBtn.setTooltip (TR ("Bassi in mono e apertura di una traccia mono"));
+            wideBtn.setColour (TextButton::buttonOnColourId, col::accent);
+            wideBtn.setWantsKeyboardFocus (false);
+            wideBtn.onClick = [this] {
+                auto sp = Component::SafePointer<Strip> (this);
+                auto& e = mixer.engine;
+                CallOutBox::launchAsynchronously (std::make_unique<WidePanel> (track().wide, [sp] (const StereoWidth& w) { if (sp != nullptr) { sp->track().wide = w; sp->changed (false); sp->sync(); } },
+                                                                               [&e] { return e.getMonoLoss(); }), wideBtn.getScreenBounds(), nullptr);
+            };
+            knobHolder.addAndMakeVisible (wideBtn);
         }
         // una manopola per ogni uscita controllata
         for (int oi = 0; p.mode == Mode::Rehearsal && oi < (int) p.outputs.size(); ++oi)
@@ -865,9 +1015,9 @@ public:
             if (! ft.fx) continue;
             const int id = ft.fxId;
             auto* s = sends.add (new FineSlider());
-            setupKnob (*s, -60.0, 6.0, 0.1, 0.0);
+            setupKnob (*s, -60.0, 6.0, 0.1, -10.0);
             s->textFromValueFunction = [] (double v) { return sendText (v); };
-            s->setTooltip (TR ("Mandata all'effetto condiviso"));
+            s->setTooltip (TR ("Quanto di questa traccia va all'effetto condiviso. Doppio clic: -10 dB."));
             s->setColour (Slider::rotarySliderFillColourId, col::violet);
             s->onValueChange = [this, s, id] { mixer.setFxSend (index, id, (float) s->getValue(), -1); };
             knobHolder.addAndMakeVisible (s);
@@ -883,7 +1033,7 @@ public:
             b->setColour (TextButton::buttonColourId, col::violet.withAlpha (0.5f));
             b->onClick = [this, id] {
                 auto* m = track().findSend (id);
-                const bool pre = m == nullptr ? true : m->pre;
+                const bool pre = m != nullptr && m->pre;
                 mixer.setFxSend (index, id, m == nullptr ? -100.0f : m->db, pre ? 0 : 1);
                 sync();
             };
@@ -963,6 +1113,7 @@ public:
         {
             const auto [kind, v] = sendMap[(size_t) i];
             if (kind == 2) { sends[i]->setValue (t.pan, dontSendNotification); continue; }
+            if (kind == 3) { sends[i]->setValue (t.wide.width * 100.0f, dontSendNotification); wideBtn.setToggleState (t.wide.bassMono || t.wide.spread > 0.0f, dontSendNotification); continue; }
             float db = -100.0f;
             if (kind == 0 && v < (int) mixer.project.outputs.size()) db = t.sendDb (mixer.project.outputs[(size_t) v].first);
             if (kind == 1) if (auto* m = t.findSend (v)) db = m->db;
@@ -971,7 +1122,7 @@ public:
         for (int i = 0; i < preBtns.size(); ++i)
         {
             auto* m = t.findSend (preFx[(size_t) i]);
-            const bool pre = m == nullptr || m->pre;
+            const bool pre = m != nullptr && m->pre;
             preBtns[i]->setButtonText (pre ? "PRE" : "POST");
             preBtns[i]->setColour (TextButton::buttonColourId, pre ? col::violet.withAlpha (0.5f) : col::lift (0.1f));
         }
@@ -979,10 +1130,17 @@ public:
         solo.setToggleState (t.solo, dontSendNotification);
         arm.setToggleState (t.arm, dontSendNotification);
         mon.setToggleState (t.monitor, dontSendNotification);
+        cleanBtn.setVisible (mixer.project.mode == Mode::Studio && mixer.host.cleanable (index));
+        cleanBtn.setToggleState (t.cleanOn && t.hasClean(), dontSendNotification);
+        cleanBtn.setTooltip (t.hasClean() ? TR ("Pulisci: acceso senti la traccia pulita, spento l'originale") : TR ("Pulisci: toglie i rientri degli altri strumenti"));
+        foldBtn.open = ! t.smallStrip;
+        const bool off = mixer.project.isOff (t);
+        setAlpha (off ? 0.45f : 1.0f);
+        for (auto* c : { (Component*) &arm, (Component*) &mon, (Component*) &cleanBtn, (Component*) &mute, (Component*) &solo }) c->setEnabled (! off);
         chain->sync();
         const bool rec = mixer.engine.isRecording();
         input.setEnabled (! rec);
-        arm.setEnabled (! rec);
+        arm.setEnabled (! rec && ! off);
         resized();
     }
 
@@ -998,6 +1156,17 @@ public:
         // colore scelto, oppure del tipo: blu audio, verde MIDI, viola effetto condiviso
         drawStrip (g, getLocalBounds(), mixer.engine.isRecording() && track().arm ? col::panel.overlaidWith (col::red.withAlpha (0.12f)) : col::panel, look::trackColour (track()));
         drawMeter (g, meterArea, level);
+        if (small())
+        {
+            // nome dal basso verso l'alto
+            Graphics::ScopedSaveState st (g);
+            const auto a = tallName.toFloat();
+            g.setColour (col::text);
+            g.setFont (FontOptions (15.0f, Font::bold));
+            g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi, a.getCentreX(), a.getCentreY()));
+            g.drawText (track().name, a.withSizeKeepingCentre (a.getHeight(), a.getWidth()), Justification::centredLeft);
+            return;
+        }
         if (! inArea.isEmpty())
         {
             // quello che arriva alla traccia, prima di tutto: si muove anche col Mute o con l'altoparlante spento
@@ -1032,7 +1201,14 @@ public:
         if (std::abs (l - level) > 0.005f) { level = l; repaint (meterArea); }
         const bool c = mixer.engine.getClip (index);
         if (c != clipOn) { clipOn = c; repaint (clipArea); }
-        if (track().fx) return;
+        if (track().fx)
+        {
+            // sopra lo zero per piu di mezzo secondo negli ultimi tre: l'effetto satura
+            hotCount = l > 1.0f ? jmin (60, hotCount + 4) : jmax (0, hotCount - 1);
+            const bool show = hotCount > 30 || (hot.isVisible() && hotCount > 0);
+            if (show != hot.isVisible() && ! small()) hot.setVisible (show);
+            return;
+        }
         const float in = mixer.engine.getInputLevel (index);
         if (std::abs (in - inLevel) > 0.002f) { inLevel = in; repaint (inArea); }
         led.set (track().arm ? mixer.engine.getSignalState (index) : (int) RecLed::Off);
@@ -1047,10 +1223,26 @@ public:
     void resized() override
     {
         const Mode mode = mixer.project.mode;
+        if (small())
+        {
+            for (auto* c : getChildren()) if (c != &mute && c != &solo && c != &foldBtn && c != &nameBtn) c->setVisible (false);
+            auto r = getLocalBounds().reduced (7, 9);
+            foldBtn.setBounds (r.removeFromTop (22));
+            solo.setBounds (r.removeFromBottom (30).reduced (0, 2));
+            mute.setBounds (r.removeFromBottom (30).reduced (0, 2));
+            r.removeFromBottom (6);
+            meterArea = r.removeFromRight (8);
+            inArea = clipArea = ledArea = {};
+            tallName = r.withTrimmedRight (4);
+            nameBtn.setBounds (r);
+            return;
+        }
         auto r = getLocalBounds().reduced (11, 9);
-        const bool small = getHeight() < 640;          // schermo piccolo (es. tablet 10")
+        const bool lowScreen = getHeight() < 640;      // schermo piccolo (es. tablet 10")
         auto nr = r.removeFromTop (24);
         ledArea = track().midi ? nr.removeFromRight (12).withSizeKeepingCentre (10, 10) : Rectangle<int>();
+        if (foldBtn.isVisible()) foldBtn.setBounds (nr.removeFromLeft (16));
+        if (cleanBtn.isVisible()) cleanBtn.setBounds (nr.removeFromRight (28));
         nameBtn.setBounds (nr);
         icon.setBounds (nr.withWidth (24).reduced (1));
         name.setBounds (icon.isEmpty() ? nr : nr.withTrimmedLeft (22));
@@ -1062,7 +1254,7 @@ public:
         }
         else input.setBounds (r.removeFromTop (28).reduced (0, 2));
         r.removeFromTop (2);
-        chain->setBounds (r.removeFromTop (mixer.chainRows() * (small ? 25 : 31)));
+        chain->setBounds (r.removeFromTop (mixer.chainRows() * (lowScreen ? 25 : 31)));
         if (track().midi) midiOut.setBounds (r.removeFromTop (26).reduced (0, 2));
         if (output.isVisible()) output.setBounds (r.removeFromTop (28).reduced (0, 2));
         if (mode == Mode::Studio && toMaster.isVisible()) toMaster.setBounds (r.removeFromTop (22));
@@ -1093,9 +1285,10 @@ public:
         r.removeFromBottom (2);
         // spia CLIP dell'ingresso (solo tracce audio)
         clipArea = (! track().midi && ! track().fx) ? r.removeFromBottom (16).reduced (14, 1) : Rectangle<int>();
+        if (track().fx) hot.setBounds (r.removeFromBottom (22));
         r.removeFromBottom (2);
 
-        const int minFader = small ? 100 : 140;       // il fader si accorcia fino a qui, poi scorrono le manopole
+        const int minFader = lowScreen ? 100 : 140;       // il fader si accorcia fino a qui, poi scorrono le manopole
         if (mode == Mode::Bridge)
         {
             // il blocco sta accanto al fader che blocca
@@ -1129,6 +1322,11 @@ public:
                 {
                     sends[i]->setBounds (cx, cy + 11, kw, kh - 28);
                     preBtns[pb++]->setBounds (cx + 12, cy + kh - 17, kw - 24, 15);
+                }
+                else if (sendMap[(size_t) i].first == 3)
+                {
+                    sends[i]->setBounds (cx, cy + 11, kw, kh - 28);
+                    wideBtn.setBounds (cx + 8, cy + kh - 17, kw - 16, 15);
                 }
                 else if (auto* b = sendMap[(size_t) i].first == 0 ? bals[sendMap[(size_t) i].second] : nullptr)
                 {
@@ -1173,6 +1371,31 @@ private:
     bool clipOn = false;
     Rectangle<int> clipArea;
     int lastMidi = 0, midiBlink = 0;
+    int hotCount = 0;
+    FoldButton foldBtn;
+    CleanButton cleanBtn;
+    TextButton wideBtn { "Stereo" }, hot;
+    Rectangle<int> tallName;
+    bool small() const { return mixer.project.mode == Mode::Studio && mixer.project.tracks[(size_t) index].smallStrip; }
+
+    // effetto condiviso in rosso: spiega e abbassa tutte le mandate insieme, si puo tornare indietro
+    void tooHot()
+    {
+        const int id = track().fxId;
+        auto m = Component::SafePointer<MixerPanel> (&mixer);
+        auto* aw = new AlertWindow (track().name, TR ("Dalle tracce arriva troppo segnale a questo effetto, e il riverbero copre il mix.\n\nLe abbasso tutte insieme? L'equilibrio tra le tracce resta uguale."),
+                                    MessageBoxIconType::WarningIcon, this);
+        aw->addButton (TR ("Abbassa tutte di 6 dB"), 1, KeyPress (KeyPress::returnKey));
+        aw->addButton (TR ("Chiudi"), 0, KeyPress (KeyPress::escapeKey));
+        aw->enterModalState (true, ModalCallbackFunction::create ([m, id] (int r) {
+            if (r != 1 || m == nullptr) return;
+            m->lowerSends (id, -6.0f);
+            auto* b = new AlertWindow (TR ("Fatto"), TR ("Se resta rosso, premi di nuovo l'avviso."), MessageBoxIconType::InfoIcon, m.getComponent());
+            b->addButton ("OK", 0, KeyPress (KeyPress::returnKey));
+            b->addButton (TR ("Rimetti com'era"), 1);
+            b->enterModalState (true, ModalCallbackFunction::create ([m, id] (int q) { if (q == 1 && m != nullptr) m->lowerSends (id, 6.0f); }), true);
+        }), true);
+    }
 
 public:
     TextButton mute { "M" };
@@ -1628,6 +1851,25 @@ public:
             else mixer.project.masterDb = (float) fader.getValue();
             save();
         };
+        if (mode == Mode::Studio)
+        {
+            bWide.setTooltip (TR ("Larghezza stereo e bassi in mono di tutto il mix"));
+            bMono.setTooltip (TR ("Ascolta in mono: per controllare come suona su un telefono o una cassa sola. Non cambia l'esportazione."));
+            bMono.setClickingTogglesState (true);
+            bMono.setToggleState (mixer.project.listenMono, dontSendNotification);
+            bMono.setColour (TextButton::buttonOnColourId, col::orange);
+            bMono.onClick = [this] { mixer.project.listenMono = bMono.getToggleState(); };
+            bWide.setColour (TextButton::buttonOnColourId, col::accent);
+            bWide.onClick = [this] {
+                auto sp = Component::SafePointer<MasterStrip> (this);
+                auto& e = mixer.engine;
+                CallOutBox::launchAsynchronously (std::make_unique<WidePanel> (mixer.project.masterWide, [sp] (const StereoWidth& w) { if (sp != nullptr) { sp->mixer.project.masterWide = w; sp->save(); sp->bWide.setToggleState (sp->mixer.project.masterWide.active(), dontSendNotification); } },
+                                                                               [&e] { return e.getMonoLoss(); }), bWide.getScreenBounds(), nullptr);
+            };
+            bWide.setToggleState (mixer.project.masterWide.active(), dontSendNotification);
+            addAndMakeVisible (bWide);
+            addAndMakeVisible (bMono);
+        }
         if (mode == Mode::Rehearsal) fader.setTooltip ("Master della sala: alza o abbassa tutte le uscite in un colpo");
         addAndMakeVisible (fader);
         refreshLists();
@@ -1752,6 +1994,12 @@ public:
         lMetroVol.setBounds (r.removeFromTop (lh));
         metroVol.setBounds (r.removeFromTop (26));
         if (mode != Mode::Bridge) silence.setBounds (r.removeFromTop (getHeight() < 640 ? 30 : 40));
+        if (bWide.isVisible())
+        {
+            auto w = r.removeFromTop (28);
+            bWide.setBounds (w.removeFromLeft (w.getWidth() / 2).reduced (1, 2));
+            bMono.setBounds (w.reduced (1, 2));
+        }
         r.removeFromTop (getHeight() < 640 ? 4 : 8);
         meterArea = r.removeFromRight (22).withTrimmedBottom (24);
         fader.setBounds (r);
@@ -1763,6 +2011,7 @@ private:
     ComboBox out, mon, metro, masterMode;
     ToggleButton silence;
     Slider metroVol, fader;
+    TextButton bWide { "Stereo" }, bMono { TR ("Mono") };
     Rectangle<int> meterArea;
     float lvL = 0.0f, lvR = 0.0f;
 };
@@ -2191,7 +2440,7 @@ void MixerPanel::resized()
     bool fxKnobs = false;
     if (project.mode == Mode::Studio) for (auto& t : project.tracks) fxKnobs = fxKnobs || t.fx;
     int h = jmax ((project.mode != Mode::Studio ? 420 : fxKnobs ? 500 : 440) + jmax (0, chainRows() - 3) * 25, viewport.getMaximumVisibleHeight());
-    const int w = 170;
-    holder.setSize ((int) strips.size() * w, h);
-    for (int i = 0; i < (int) strips.size(); ++i) strips[(size_t) i]->setBounds (i * w, 0, w, h);
+    int x = 0;
+    for (auto& st : strips) { const int sw = stripWidth (st->trackIndex()); st->setBounds (x, 0, sw, h); x += sw; }
+    holder.setSize (x, h);
 }

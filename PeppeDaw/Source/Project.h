@@ -18,6 +18,12 @@ struct Clip
     juce::int64 fadeIn = 0, fadeOut = 0;
     bool midi = false;
     juce::int64 end() const { return start + length; }
+
+    // Pulisci: la stessa registrazione senza i rientri, in un altro file. L'originale non si tocca mai
+    juce::String cleanFile;
+    juce::int64 cleanShift = 0;                  // posizione nel file pulito = posizione nell'originale + cleanShift
+    juce::int64 cleanFrom = 0, cleanTo = 0;      // parte dell'originale che e stata pulita
+    bool hasClean() const { return cleanFile.isNotEmpty() && offset >= cleanFrom && offset + length <= cleanTo; }
 };
 
 // Variante di un plugin per l'altro sistema (es. VST3 su Windows al posto di un AU del Mac)
@@ -99,7 +105,17 @@ struct FxSend
 {
     int fxId = 0;
     float db = -100.0f;          // -100 = spenta
-    bool pre = true;             // PRE = prima del volume della traccia
+    bool pre = false;            // PRE = prima del volume della traccia (le mandate nuove nascono POST)
+};
+
+// larghezza stereo (traccia o master)
+struct StereoWidth
+{
+    float width = 1.0f;          // 0 = mono, 1 = com'e, 2 = molto largo
+    bool bassMono = false;
+    float bassFreq = 120.0f;
+    float spread = 0.0f;         // da mono a stereo, 0..1: tornando in mono il suono resta quello di partenza
+    bool active() const { return width != 1.0f || bassMono || spread > 0.0f; }
 };
 
 struct Track
@@ -129,6 +145,31 @@ struct Track
     int colour = 0;              // 0 = colore del tipo, altrimenti indice in TrackLook
     juce::String icon;           // "" = proposta dal nome, "no" = nessuna, altrimenti il codice dell'icona
     std::vector<Clip> clips;
+
+    StereoWidth wide;
+    bool off = false;            // disattivata: non suona e i suoi plugin non sono caricati
+    bool smallRow = false, smallStrip = false;   // vista ridotta, una per la timeline e una per il mixer
+    bool cleanOn = false;        // si sente la versione pulita
+    juce::String cleanSetup;     // impostazioni di Pulisci (JSON), per ritrovarle riaprendo
+    // volumi separati tra prove (o live) e Studio: a ogni passaggio quelli in uso si scambiano con questi
+    struct Levels { float volumeDb = 0.0f, pan = 0.0f; bool mute = false, solo = false, mutedBefore = false, set = false; } other;
+    Levels levels() const { return { volumeDb, pan, mute, solo, mutedBefore, true }; }
+    void applyLevels (const Levels& l) { volumeDb = l.volumeDb; pan = l.pan; mute = l.mute; solo = l.solo; mutedBefore = l.mutedBefore; }
+    bool mutedBefore = false;    // era muta quando e stato premuto Solo: torna muta togliendolo
+
+    // Mute e Solo sulla stessa traccia: vince l'ultimo premuto
+    void setSolo (bool on)
+    {
+        if (on == solo) return;
+        solo = on;
+        if (on) { mutedBefore = mute; mute = false; }
+        else if (mutedBefore) { mute = true; mutedBefore = false; }
+    }
+    void setMute (bool on) { mute = on; mutedBefore = false; if (on) solo = false; }
+    bool hasClean() const { for (auto& c : clips) if (c.cleanFile.isNotEmpty()) return true; return false; }
+    // il file che si sente davvero, e da che punto
+    const juce::String& soundFile (const Clip& c) const { return cleanOn && c.hasClean() ? c.cleanFile : c.file; }
+    juce::int64 soundOffset (const Clip& c) const { return cleanOn && c.hasClean() ? c.offset + c.cleanShift : c.offset; }
 
     std::vector<float> balance;  // Rehearsal: bilanciamento della mandata verso un'uscita stereo (indice = primo canale), -1 sinistra ... +1 destra
     float sendBal (int first) const { return first >= 0 && first < (int) balance.size() ? balance[(size_t) first] : 0.0f; }
@@ -169,6 +210,10 @@ struct Project
 
     // master e ascolto
     float masterDb = 0.0f;
+    float otherMasterDb = 0.0f;  // l'altro mix (vedi Track::Levels)
+    bool otherMasterSet = false;
+    StereoWidth masterWide;
+    bool listenMono = false;     // ascolto in mono, solo per controllo: non si salva e non entra nell'esportazione
     int masterOut = 0;           // prima uscita della coppia (indice tra le uscite attive)
     int monitorOut = -1;         // coppia d'ascolto aggiuntiva (cuffie/aux), -1 = nessuna
     int masterMode = 1;          // Studio: 0 solo in riproduzione, 1 sempre, 2 spento
@@ -265,11 +310,35 @@ struct Project
         if (countIn == 102) return sigNum * 2;
         return countIn;
     }
+    // la disattivazione vale solo in Studio: alle prove e dal vivo ogni traccia deve suonare
+    bool isOff (const Track& t) const { return t.off && mode == Mode::Studio; }
     juce::int64 endSample() const
     {
         juce::int64 e = 0;
         for (auto& t : tracks) for (auto& c : t.clips) e = juce::jmax (e, c.end());
         return e;
+    }
+
+    // passaggio tra prove (o live) e Studio
+    bool mixDiffers() const
+    {
+        if (otherMasterSet && std::abs (otherMasterDb - masterDb) > 0.05f) return true;
+        for (auto& t : tracks)
+            if (t.other.set && (std::abs (t.other.volumeDb - t.volumeDb) > 0.05f || std::abs (t.other.pan - t.pan) > 0.005f || t.other.mute != t.mute || t.other.solo != t.solo)) return true;
+        return false;
+    }
+    void swapMix (bool keepCurrent)
+    {
+        for (auto& t : tracks)
+        {
+            const auto cur = t.levels();
+            if (t.other.set && ! keepCurrent) t.applyLevels (t.other);
+            t.other = cur;
+        }
+        const float m = masterDb;
+        if (otherMasterSet && ! keepCurrent) masterDb = otherMasterDb;
+        otherMasterDb = m;
+        otherMasterSet = true;
     }
 
     bool untitled = false;           // progetto nuovo non ancora salvato (sta nella cartella di lavoro)

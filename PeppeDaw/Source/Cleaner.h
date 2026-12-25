@@ -25,6 +25,7 @@ public:
     Source target;
     std::vector<Source> refs;
     int channels = 1;
+    juce::int64 onlyFrom = 0, onlyTo = 0;       // pulire solo questo pezzo (0, 0 = tutta la traccia)
     juce::int64 begin() const;
     juce::int64 end() const;
 

@@ -46,7 +46,7 @@ private:
     std::function<bool()> stopFn;
     juce::StringArray stemFiles;
     std::vector<juce::int64> stemTracks;
-    float normalizedBy = 0.0f;
+    float normalizedBy = 0.0f, mixPeakDb = 0.0f;
     std::vector<int> midiTracks;
     juce::StringArray midiFiles;
 };
@@ -56,7 +56,7 @@ class ExportJob : public juce::ThreadWithProgressWindow
 {
 public:
     ExportJob (AudioEngine& e, Project& p, const ExportOptions& o)
-        : ThreadWithProgressWindow (TR ("Esportazione in corso..."), true, true), worker (e, p, o) {}
+        : ThreadWithProgressWindow (TR ("Esportazione in corso..."), true, true, 10000, TR ("Annulla")), worker (e, p, o) {}
     void run() override
     {
         worker.run ([this] (double p, juce::String s) { if (p >= 0) setProgress (p); if (s.isNotEmpty()) setStatusMessage (s); },
@@ -78,21 +78,18 @@ public:
 private:
     void updateEnabled();
     void doExport();
+    bool readOptions (ExportOptions& o);       // falso se non c'e niente da esportare
+    void start (ExportOptions o);
     AudioEngine& engine;
     Project& project;
     juce::int64 selS, selE;
-    juce::Label lRange, lFrom, lTo, lFolder, lName, folderPath, lRate, lBits, lMix, lFormat, lKbps, lVersion, lPreset, note;
+    juce::Label lRange, lFrom, lTo, lRate, lBits, lMix, lFormat, lKbps, lVersion, lPreset, note;
     juce::ComboBox rangeBox, fromBox, toBox, rateBox, bitsBox, mixBox, formatBox, kbpsBox, versionBox, liveBox, presetBox;
     void applyPreset (int id);
     bool settingPreset = false;
     juce::ToggleButton tStems { TR ("Tracce separate (WAV allineati)") }, tAls { TR ("Progetto Ableton (.als)") },
                        tMix { TR ("Mix completo in un file") }, tNorm { TR ("Normalizza: porta il volume al massimo senza distorcere") }, tZip { TR ("Crea anche un file ZIP della cartella") };
-    void updateFolderText();
-    juce::String exportName() const;
-    juce::File target() const;                 // dove finira: una cartella, o un file solo se esporti soltanto il mix
-    juce::TextEditor nameEd;
     bool hasFx = false;
-    juce::TextButton bFolder { TR ("Scegli cartella...") }, bExport { TR ("Esporta") }, bClose { TR ("Chiudi") };
-    juce::File folder;
+    juce::TextButton bExport { TR ("Esporta") }, bClose { TR ("Chiudi") };
     std::unique_ptr<juce::FileChooser> chooser;
 };

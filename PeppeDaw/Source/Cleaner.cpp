@@ -238,8 +238,8 @@ struct TrackCleaner::Piece
 
 TrackCleaner::TrackCleaner (double r, const File& f) : rate (r), folder (f), fftOrder (r > 100000.0 ? 14 : r > 50000.0 ? 13 : 12) {}
 
-int64 TrackCleaner::begin() const { int64 b = std::numeric_limits<int64>::max(); for (auto& c : target.clips) b = jmin (b, c.start); return target.clips.empty() ? 0 : jmax ((int64) 0, b); }
-int64 TrackCleaner::end() const { int64 e = 0; for (auto& c : target.clips) e = jmax (e, c.end()); return e; }
+int64 TrackCleaner::begin() const { int64 b = std::numeric_limits<int64>::max(); for (auto& c : target.clips) b = jmin (b, c.start); if (onlyTo > onlyFrom) b = jmax (b, onlyFrom); return target.clips.empty() ? 0 : jmax ((int64) 0, b); }
+int64 TrackCleaner::end() const { int64 e = 0; for (auto& c : target.clips) e = jmax (e, c.end()); return onlyTo > onlyFrom ? jmin (e, onlyTo) : e; }
 
 void TrackCleaner::read (const Source& s, int channel, int64 start, int n, float* dst) const
 {

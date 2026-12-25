@@ -14,7 +14,7 @@ bool PluginFixPanel::anyProblem (AudioEngine& e, const Project& p, bool includeD
         {
             auto& ps = p.tracks[t].plugins[(size_t) s];
             if (ps.activeId().isEmpty() || (ps.disabled && ! includeDisabled)) continue;
-            if (e.getPlugin ((int) t, s) == nullptr) return true;
+            if (! p.isOff (p.tracks[t]) && e.getPlugin ((int) t, s) == nullptr) return true;
         }
     return false;
 }
@@ -56,7 +56,7 @@ PluginFixPanel::PluginFixPanel (AudioEngine& e, Project& p, std::function<void()
         for (int s = 0; s < 4; ++s)
         {
             auto& ps = p.tracks[t].plugins[(size_t) s];
-            if (ps.activeId().isEmpty() || engine.getPlugin ((int) t, s) != nullptr) continue;
+            if (ps.activeId().isEmpty() || project.isOff (project.tracks[t]) || engine.getPlugin ((int) t, s) != nullptr) continue;
             auto it = std::make_unique<Item>();
             it->track = (int) t;
             it->slot = s;

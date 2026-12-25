@@ -7,7 +7,7 @@
 using namespace juce;
 
 CleanPanel::CleanPanel (ProjectView& v, AudioEngine& e, Project& p, int t)
-    : view (&v), engine (e), track (t), trackName (p.tracks[(size_t) t].name), cleaner (std::make_shared<TrackCleaner> (p.sampleRate, p.folder))
+    : project (p), view (&v), engine (e), track (t), trackName (p.tracks[(size_t) t].name), cleaner (std::make_shared<TrackCleaner> (p.sampleRate, p.folder))
 {
     auto& tk = p.tracks[(size_t) t];
     cleaner->target.name = tk.name;
@@ -36,7 +36,7 @@ CleanPanel::CleanPanel (ProjectView& v, AudioEngine& e, Project& p, int t)
         cleaner->refs.push_back (s);
     }
 
-    intro.setText (TR ("Toglie da questa traccia quello che \xc3\xa8 rientrato dalle altre. La registrazione originale non si tocca: nasce una traccia nuova."), dontSendNotification);
+    intro.setText (TR ("Toglie da questa traccia quello che \xc3\xa8 rientrato dalle altre. La registrazione originale non si tocca: torni indietro quando vuoi col pulsante dell'aspirapolvere."), dontSendNotification);
     intro.setFont (FontOptions (16.0f));
     intro.setMinimumHorizontalScale (1.0f);
     lHow.setText (TR ("Quanto pulire"), dontSendNotification);
@@ -76,14 +76,43 @@ CleanPanel::CleanPanel (ProjectView& v, AudioEngine& e, Project& p, int t)
     bAfter.setToggleState (true, dontSendNotification);
     bBefore.setConnectedEdges (Button::ConnectedOnRight);
     bAfter.setConnectedEdges (Button::ConnectedOnLeft);
-    bCreate.onClick = [this] { create(); };
+    bCreate.onClick = [this] { create (true); };
+    bCreate.setTooltip (TR ("Mette il risultato in una traccia a parte, sotto l'originale, che diventa muta"));
+    bApply.setButtonText (tk.hasClean() ? TR ("Aggiorna") : TR ("Pulisci la traccia"));
+    bApply.setTooltip (TR ("La pulizia entra in questa traccia: volume, EQ e plugin restano gli stessi"));
+    bApply.onClick = [this] { create (false); };
+    bAgain.setTooltip (TR ("Riascolta le tracce da zero e rimette le spunte proposte dal programma"));
+    bAgain.onClick = [this] { scan(); };
+    // solo un pezzo: l'intervallo scelto sulla timeline, o le clip selezionate se non sono tutte
+    if (v.selStart >= 0 && v.selEnd > v.selStart) { selA = v.selStart; selB = v.selEnd; }
+    else
+    {
+        int64 lo = std::numeric_limits<int64>::max(), hi = 0; int count = 0;
+        for (auto& k : v.selClips) if (k.first == t && k.second < (int) tk.clips.size()) { lo = jmin (lo, tk.clips[(size_t) k.second].start); hi = jmax (hi, tk.clips[(size_t) k.second].end()); ++count; }
+        if (count > 0 && count < (int) tk.clips.size()) { selA = lo; selB = hi; }
+    }
+    selA = jmax (selA, b); selB = jmin (selB, en);
+    only.setButtonText (TR ("Solo la parte selezionata"));
+    only.setTooltip (TR ("Pulisce solo l'intervallo scelto sulla timeline: molto pi\xc3\xb9 veloce su una registrazione lunga"));
+    only.setEnabled (selB > selA + (int64) p.sampleRate);
+    if (! only.isEnabled()) only.setTooltip (TR ("Prima seleziona un pezzo sulla timeline: trascina sul righello, oppure dividi la clip e scegline una"));
+    only.setToggleState (only.isEnabled(), dontSendNotification);
     bClose.onClick = [this] { if (auto* d = findParentComponentOfClass<DialogWindow>()) d->exitModalState (0); };
     for (auto* c : { (Component*) &intro, (Component*) &port, (Component*) &lHow, (Component*) &lLess, (Component*) &lMore, (Component*) &knob, (Component*) &status,
-                     (Component*) &bListen, (Component*) &bBefore, (Component*) &bAfter, (Component*) &bCreate, (Component*) &bClose })
+                     (Component*) &bListen, (Component*) &bBefore, (Component*) &bAfter, (Component*) &bCreate, (Component*) &bClose, (Component*) &bApply, (Component*) &bAgain, (Component*) &only })
         addAndMakeVisible (c);
-    setSize (640, 400 + 34 * jlimit (1, 6, rows.size()));
+    setSize (640, 440 + 34 * jlimit (1, 6, rows.size()));
 
-    if (rows.isEmpty()) { status.setText (TR ("Non ci sono altre tracce registrate insieme a questa: non c'\xc3\xa8 niente da togliere."), dontSendNotification); bListen.setEnabled (false); bCreate.setEnabled (false); return; }
+    if (rows.isEmpty()) { status.setText (TR ("Non ci sono altre tracce registrate insieme a questa: non c'\xc3\xa8 niente da togliere."), dontSendNotification); bListen.setEnabled (false); bCreate.setEnabled (false); bApply.setEnabled (false); bAgain.setEnabled (false); return; }
+    if (restore()) status.setText (TR ("Come l'avevi lasciato. Cambia quello che vuoi, o rifai l'ascolto."), dontSendNotification);
+    else scan();
+}
+
+void CleanPanel::scan()
+{
+    if (busy) return;
+    stopListening();
+    piece.reset();
     setBusy (TR ("Ascolto le tracce per capire chi contiene cosa..."));
     auto work = std::make_shared<TrackCleaner> (*cleaner);
     run ([this, work] { work->guess ([this] { return stopWork.load(); }); },
@@ -92,6 +121,8 @@ CleanPanel::CleanPanel (ProjectView& v, AudioEngine& e, Project& p, int t)
              for (int i = 0; i < rows.size(); ++i) { rows[i]->dirty.setVisible (true); rows[i]->dirty.setToggleState (cleaner->refs[(size_t) i].dirty, dontSendNotification); }
              takeTicks();
              setBusy ({});
+             known = true;
+             remember();
              status.setText (TR ("Pronto. Se una spunta non ti torna, cambiala."), dontSendNotification);
          });
 }
@@ -102,6 +133,7 @@ CleanPanel::~CleanPanel()
     stopWork = true;
     if (worker.joinable()) worker.join();
     engine.setAudition (nullptr);
+    remember();
 }
 
 void CleanPanel::run (std::function<void()> work, std::function<void()> done)
@@ -119,6 +151,8 @@ void CleanPanel::setBusy (const String& t)
     busy = t.isNotEmpty();
     status.setText (t, dontSendNotification);
     bCreate.setEnabled (! busy);
+    bApply.setEnabled (! busy);
+    bAgain.setEnabled (! busy);
     bListen.setEnabled (! busy);
     for (auto* r : rows) r->setEnabled (! busy);
 }
@@ -185,13 +219,65 @@ void CleanPanel::stopListening()
     status.setText ({}, dontSendNotification);
 }
 
-void CleanPanel::create()
+// spunte, manopola e risultato dell'ascolto restano nel progetto
+void CleanPanel::remember()
+{
+    if (! known || view == nullptr || track >= (int) project.tracks.size() || project.tracks[(size_t) track].name != trackName) return;
+    takeTicks();
+    auto* o = new DynamicObject();
+    o->setProperty ("quanto", knob.getValue());
+    Array<var> list;
+    for (auto& s : cleaner->refs)
+    {
+        auto* r = new DynamicObject();
+        r->setProperty ("nome", s.name);
+        r->setProperty ("togli", s.use);
+        r->setProperty ("sporca", s.dirty);
+        r->setProperty ("forte", s.loud);
+        list.add (var (r));
+    }
+    o->setProperty ("tracce", list);
+    const auto text = JSON::toString (var (o), true);
+    auto& t = project.tracks[(size_t) track];
+    if (t.cleanSetup == text) return;
+    t.cleanSetup = text;
+    view->markDirty();
+}
+
+bool CleanPanel::restore()
+{
+    const auto v = JSON::parse (project.tracks[(size_t) track].cleanSetup);
+    auto* list = v.getProperty ("tracce", {}).getArray();
+    if (list == nullptr) return false;
+    for (auto& s : cleaner->refs)
+    {
+        bool found = false;
+        for (auto& r : *list)
+            if (r["nome"].toString() == s.name) { s.use = (bool) r["togli"]; s.dirty = (bool) r["sporca"]; s.loud = (float) r["forte"]; found = true; break; }
+        if (! found && s.use) return false;          // una traccia nuova: va ascoltata
+    }
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        rows[i]->use.setToggleState (cleaner->refs[(size_t) i].use, dontSendNotification);
+        rows[i]->dirty.setVisible (true);
+        rows[i]->dirty.setToggleState (cleaner->refs[(size_t) i].dirty, dontSendNotification);
+    }
+    knob.setValue ((double) v.getProperty ("quanto", 50.0), dontSendNotification);
+    takeTicks();
+    known = true;
+    return true;
+}
+
+void CleanPanel::create (bool newTrack)
 {
     if (busy || view == nullptr) return;
     stopListening();
-    takeTicks();
+    remember();
     const float amount = (float) knob.getValue() / 100.0f;
     auto c = std::make_shared<TrackCleaner> (*cleaner);
+    if (only.getToggleState()) { c->onlyFrom = selA; c->onlyTo = selB; }
+    // nella stessa traccia le dissolvenze le fa gia il programma
+    if (! newTrack) for (auto& k : c->target.clips) k.fadeIn = k.fadeOut = 0;
     auto sp = view;
     const int tr = track;
     const auto name = trackName;
@@ -201,9 +287,10 @@ void CleanPanel::create()
     res->file = view->audioFolder().getChildFile (File::createLegalFileName (name.replaceCharacter (' ', '_') + "_pulita.wav")).getNonexistentSibling();
     auto* job = new PackJob (TR ("Pulisco la traccia: per una registrazione lunga ci vuole qualche minuto..."),
         [c, res, amount, bits] (ProjectPack::Progress p) { res->ok = c->cleanAll (res->file, amount, bits, p, res->error); },
-        [sp, c, res, tr, name] (bool cancelled) {
+        [sp, c, res, tr, name, newTrack] (bool cancelled) {
             if (sp == nullptr) return;
-            if (res->ok) sp->addCleanedTrack (tr, name, res->file, c->begin(), c->end() - c->begin());
+            if (res->ok && ! newTrack) sp->applyClean (tr, name, res->file, c->begin(), c->end() - c->begin());
+            else if (res->ok) sp->addCleanedTrack (tr, name, res->file, c->begin(), c->end() - c->begin());
             else if (! cancelled && res->error.isNotEmpty()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Pulisci"), res->error);
         });
     job->launchThread();
@@ -229,14 +316,19 @@ void CleanPanel::resized()
     auto bottom = r.removeFromBottom (40);
     bClose.setBounds (bottom.removeFromRight (110));
     bottom.removeFromRight (10);
-    bCreate.setBounds (bottom.removeFromRight (220));
+    bApply.setBounds (bottom.removeFromRight (210));
+    bCreate.setBounds (bottom.removeFromLeft (210));
     r.removeFromBottom (12);
     auto tr = r.removeFromBottom (40);
     bListen.setBounds (tr.removeFromLeft (220));
     tr.removeFromLeft (14);
     bBefore.setBounds (tr.removeFromLeft (110));
     bAfter.setBounds (tr.removeFromLeft (110));
-    r.removeFromBottom (8);
+    tr.removeFromLeft (14);
+    bAgain.setBounds (tr);
+    r.removeFromBottom (6);
+    only.setBounds (r.removeFromBottom (28));
+    r.removeFromBottom (6);
     status.setBounds (r.removeFromBottom (26));
     lHow.setBounds (r.removeFromTop (24));
     auto k = r.withSizeKeepingCentre (150, r.getHeight());

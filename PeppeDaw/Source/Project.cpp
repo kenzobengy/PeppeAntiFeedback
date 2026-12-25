@@ -94,6 +94,27 @@ static void eqFromVar (const var& v, EqSettings& e)
         }
 }
 
+static var wideToVar (const StereoWidth& w)
+{
+    auto* o = new DynamicObject();
+    o->setProperty ("largo", w.width);
+    o->setProperty ("bassi_mono", w.bassMono);
+    o->setProperty ("bassi_freq", w.bassFreq);
+    o->setProperty ("apri", w.spread);
+    return var (o);
+}
+
+static StereoWidth wideFromVar (const var& v)
+{
+    StereoWidth w;
+    if (! v.isObject()) return w;
+    w.width = jlimit (0.0f, 2.0f, (float) v.getProperty ("largo", 1.0));
+    w.bassMono = (bool) v.getProperty ("bassi_mono", false);
+    w.bassFreq = jlimit (40.0f, 400.0f, (float) v.getProperty ("bassi_freq", 120.0));
+    w.spread = jlimit (0.0f, 1.0f, (float) v.getProperty ("apri", 0.0));
+    return w;
+}
+
 var Project::trackSettingsToVar (const Track& t)
 {
     auto* to = new DynamicObject();
@@ -139,6 +160,11 @@ var Project::trackSettingsToVar (const Track& t)
     for (auto& p : t.plugins) pl.add (slotToVar (p));
     to->setProperty ("plugin", pl);
     to->setProperty ("eq", eqToVar (t.eq));
+    to->setProperty ("larghezza", wideToVar (t.wide));
+    to->setProperty ("disattivata", t.off);
+    to->setProperty ("ridotta_timeline", t.smallRow);
+    to->setProperty ("ridotta_mixer", t.smallStrip);
+    to->setProperty ("era_muta", t.mutedBefore);
     return var (to);
 }
 
@@ -162,11 +188,16 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
         tk.icon = t.getProperty ("icona", "").toString();
         tk.fx = (bool) t.getProperty ("effetto", false);
         tk.fxId = (int) t.getProperty ("effetto_id", 0);
+        tk.off = (bool) t.getProperty ("disattivata", false);
+        tk.smallRow = (bool) t.getProperty ("ridotta_timeline", false);
+        tk.smallStrip = (bool) t.getProperty ("ridotta_mixer", false);
     }
     if (volumes)
     {
         tk.mute = (bool) t.getProperty ("mute", false);
         tk.solo = (bool) t.getProperty ("solo", false);
+        tk.mutedBefore = (bool) t.getProperty ("era_muta", false);
+        tk.wide = wideFromVar (t.getProperty ("larghezza", {}));
         tk.volumeDb = jlimit (-60.0f, 12.0f, (float) t.getProperty ("volume_db", 0.0));
         tk.pan = jlimit (-1.0f, 1.0f, (float) t.getProperty ("pan", 0.0));
         tk.returnDb = jlimit (-12.0f, 12.0f, (float) t.getProperty ("ritorno_db", 0.0));
@@ -246,6 +277,8 @@ bool Project::saveTo (const File& target, bool backup) const
     o->setProperty ("bit", bits);
     o->setProperty ("take", takeCounter);
     o->setProperty ("master_db", masterDb);
+    o->setProperty ("master_larghezza", wideToVar (masterWide));
+    if (otherMasterSet) o->setProperty ("altro_master_db", otherMasterDb);
     o->setProperty ("master_out", masterOut);
     o->setProperty ("ascolto_out", monitorOut);
     o->setProperty ("master_modo", masterMode);
@@ -326,9 +359,28 @@ bool Project::saveTo (const File& target, bool backup) const
             co->setProperty ("fade_in", (int64) c.fadeIn);
             co->setProperty ("fade_out", (int64) c.fadeOut);
             co->setProperty ("midi", c.midi);
+            if (c.cleanFile.isNotEmpty())
+            {
+                co->setProperty ("pulita", c.cleanFile);
+                co->setProperty ("pulita_sposta", (int64) c.cleanShift);
+                co->setProperty ("pulita_da", (int64) c.cleanFrom);
+                co->setProperty ("pulita_a", (int64) c.cleanTo);
+            }
             cl.add (var (co));
         }
         tv.getDynamicObject()->setProperty ("registrazioni", cl);
+        tv.getDynamicObject()->setProperty ("pulisci_acceso", t.cleanOn);
+        if (t.other.set)
+        {
+            auto* oo = new DynamicObject();
+            oo->setProperty ("volume_db", t.other.volumeDb);
+            oo->setProperty ("pan", t.other.pan);
+            oo->setProperty ("mute", t.other.mute);
+            oo->setProperty ("solo", t.other.solo);
+            oo->setProperty ("era_muta", t.other.mutedBefore);
+            tv.getDynamicObject()->setProperty ("altro_mix", var (oo));
+        }
+        if (t.cleanSetup.isNotEmpty()) tv.getDynamicObject()->setProperty ("pulisci", t.cleanSetup);
         tr.add (tv);
     }
     o->setProperty ("tracce", tr);
@@ -362,6 +414,9 @@ bool Project::load (const File& f, Project& out)
     p.bits = (int) v.getProperty ("bit", 24);
     p.takeCounter = (int) v.getProperty ("take", 0);
     p.masterDb = (float) v.getProperty ("master_db", 0.0);
+    p.masterWide = wideFromVar (v.getProperty ("master_larghezza", {}));
+    p.otherMasterSet = v.hasProperty ("altro_master_db");
+    p.otherMasterDb = (float) v.getProperty ("altro_master_db", 0.0);
     p.masterOut = (int) v.getProperty ("master_out", 0);
     p.monitorOut = (int) v.getProperty ("ascolto_out", -1);
     p.masterMode = jlimit (0, 2, (int) v.getProperty ("master_modo", 1));
@@ -415,6 +470,11 @@ bool Project::load (const File& f, Project& out)
         {
             Track tk;
             trackSettingsFromVar (t, tk, true, true, true);
+            tk.cleanOn = (bool) t.getProperty ("pulisci_acceso", false);
+            if (const auto ov = t.getProperty ("altro_mix", {}); ov.isObject())
+                tk.other = { jlimit (-60.0f, 12.0f, (float) ov.getProperty ("volume_db", 0.0)), jlimit (-1.0f, 1.0f, (float) ov.getProperty ("pan", 0.0)),
+                             (bool) ov.getProperty ("mute", false), (bool) ov.getProperty ("solo", false), (bool) ov.getProperty ("era_muta", false), true };
+            tk.cleanSetup = t.getProperty ("pulisci", "").toString();
             if (ver < 3) tk.monitor = (bool) t.getProperty ("ascolto", false);
             if (auto* cl = t.getProperty ("registrazioni", {}).getArray())
                 for (auto& c : *cl)
@@ -428,6 +488,11 @@ bool Project::load (const File& f, Project& out)
                     ck.fadeIn = (int64) c.getProperty ("fade_in", 0);
                     ck.fadeOut = (int64) c.getProperty ("fade_out", 0);
                     ck.midi = (bool) c.getProperty ("midi", false);
+                    ck.cleanFile = c.getProperty ("pulita", "").toString();
+                    ck.cleanShift = (int64) c.getProperty ("pulita_sposta", 0);
+                    ck.cleanFrom = (int64) c.getProperty ("pulita_da", 0);
+                    ck.cleanTo = (int64) c.getProperty ("pulita_a", 0);
+                    if (ck.cleanFile.isNotEmpty() && ! p.folder.getChildFile (ck.cleanFile).existsAsFile()) ck.cleanFile = {};
                     if (p.folder.getChildFile (ck.file).existsAsFile() && ck.length > 0) tk.clips.push_back (ck);
                 }
             p.tracks.push_back (tk);

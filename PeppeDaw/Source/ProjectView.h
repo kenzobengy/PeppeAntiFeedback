@@ -78,6 +78,21 @@ public:
     void soloClick (int track, bool exclusive) override;
     void trackMenu (int track, juce::Component* target) override;
     void newTrackMenu (juce::Component* target) override;
+    bool cleanable (int track) const override { return canClean (track); }
+    void cleanClick (int track) override;
+    void fold (int track, bool inMixer) override;
+    void setTrackOff (int track, bool off);
+    // righe della timeline: altezza piena o ridotta
+    bool smallRow (int i) const { return project.mode == Mode::Studio && project.tracks[(size_t) i].smallRow; }
+    int heightOf (int i) const { return smallRow (i) ? 36 : rowH(); }
+    int rowY (int i) const { int y = 0; for (int k = 0; k < i && k < (int) project.tracks.size(); ++k) y += heightOf (k); return y; }
+    int rowAt (int y) const
+    {
+        if (y < 0) return -1;
+        int e = 0;
+        for (int k = 0; k < (int) project.tracks.size(); ++k) { e += heightOf (k); if (y < e) return k; }
+        return (int) project.tracks.size();
+    }
 
     // geometria della timeline (coordinate della corsia)
     static constexpr int headerW = 300, rulerH = 34;
@@ -192,6 +207,8 @@ private:
     void saveAs();
     bool canClean (int track) const;
     void showClean (int track);
+    void applyClean (int track, const juce::String& name, const juce::File& wav, juce::int64 start, juce::int64 length);
+    void showSoloState();
     void addCleanedTrack (int from, const juce::String& name, const juce::File& wav, juce::int64 start, juce::int64 length);
     int projectBits() const { return project.bits; }
     double projectRate() const { return project.sampleRate; }
