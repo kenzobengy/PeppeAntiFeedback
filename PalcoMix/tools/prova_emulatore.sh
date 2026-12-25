@@ -20,7 +20,7 @@ python3 PalcoMix/tools/tocca.py Play; OK=$?
 if [ $OK != 0 ]; then W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); adb shell input tap $((${W%x*} - 976)) 108; fi
 sleep 5
 adb exec-out screencap -p > foto_3_play.png
-python3 PalcoMix/tools/tocca.py 'FX 1'; sleep 2; adb exec-out screencap -p > foto_5_ampli.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
+python3 PalcoMix/tools/tocca.py 'Basso'; sleep 6; adb exec-out screencap -p > foto_5_ampli.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
@@ -29,6 +29,7 @@ adb exec-out screencap -p > foto_4_esporta.png
 adb shell 'ls -la "/sdcard/Music/PalcoDaw Mix/"'
 adb pull "/sdcard/Music/PalcoDaw Mix/Brano di prova.mp3" mix.mp3 && ffprobe -v error -show_entries format=duration,bit_rate mix.mp3 || exit 1
 adb logcat -d > registro.txt
+grep palcomix-ampli registro.txt || exit 1
 grep -E 'CONSOLE|palcodawmix' registro.txt | grep -v ActivityTask | tail -30
 # solo gli errori della nostra app: nell'emulatore ne fanno anche i programmi di Google
 N=$(grep -oE 'Start proc [0-9]+:com.peppe.palcodawmix/' registro.txt | grep -oE '[0-9]+' | sort -u | tr '\n' '|' | sed 's/|$//')
