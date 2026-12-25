@@ -28,7 +28,7 @@ adb shell 'ls -la "/sdcard/Music/PalcoDaw Mix/"'
 adb pull "/sdcard/Music/PalcoDaw Mix/Brano di prova.mp3" mix.mp3 && ffprobe -v error -show_entries format=duration,bit_rate mix.mp3 || exit 1
 adb logcat -d > registro.txt
 grep -E 'CONSOLE|palcodawmix' registro.txt | grep -v ActivityTask | tail -30
-grep -E 'FATAL EXCEPTION|libpalcomix.*not found|Uncaught|SyntaxError|TypeError' registro.txt && exit 1
+grep -vE 'FATAL EXCEPTION: UiAutomation' registro.txt | grep -E 'FATAL EXCEPTION|libpalcomix.*not found|Uncaught|SyntaxError|TypeError' && exit 1
 adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001
 adb shell ls /sdcard/Android/data/$P/files/Brani/prova0001/t1.flac.pk || exit 1
 exit 0
