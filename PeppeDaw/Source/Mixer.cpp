@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "OurPlugins.h"
 #include "Templates.h"
 #include "Lang.h"
 #include "ResourceCheck.h"
@@ -182,7 +183,7 @@ void MixerPanel::copyChainItem (int fromTrack, int fromDisp, int toTrack, int to
     auto* proc = engine.getPlugin (fromTrack, srcItem);
     if (proc == nullptr) return;
     int slot = itemOf (dst, toDisp);
-    if (slot < 0) slot = toDisp < 4 ? itemOf (dst, toDisp + 1) : itemOf (dst, toDisp - 1);
+    if (slot < 0) slot = toDisp < kSlots ? itemOf (dst, toDisp + 1) : itemOf (dst, toDisp - 1);
     PluginSlot copy = src.plugins[(size_t) srcItem];
     MemoryBlock mb;
     proc->getStateInformation (mb);
@@ -393,6 +394,7 @@ void MixerPanel::wetOnShared (int track, int slot)
         if (mix != nullptr) break;
     }
     auto sp = Component::SafePointer<MixerPanel> (this);
+    if (mix == nullptr && d.pluginFormatName == OurPlugin::formatName) return;
     if (mix == nullptr)
     {
         AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, d.name,
@@ -498,7 +500,7 @@ public:
 
     ChainView (MixerPanel& m, int idx) : mixer (m), index (idx)
     {
-        for (int d = 0; d < 5; ++d)
+        for (int d = 0; d <= kSlots; ++d)
         {
             rows[d] = std::make_unique<Row> (*this, d);
             addAndMakeVisible (*rows[d]);
@@ -521,7 +523,7 @@ public:
     void sync()
     {
         auto& t = track();
-        for (int d = 0; d < 5; ++d)
+        for (int d = 0; d <= kSlots; ++d)
         {
             const int it = itemAt (d);
             auto& row = *rows[d];
@@ -541,7 +543,7 @@ public:
                 const bool loaded = mixer.engine.getPlugin (index, it) != nullptr;
                 String txt;
                 row.add = ps.activeId().isEmpty();
-                if (row.add) txt << "+ Plugin";
+                if (row.add) txt << TR ("+ Effetto");
                 else
                 {
                     txt << ps.activeName();
@@ -575,7 +577,7 @@ public:
 
     void move (int from, int to)
     {
-        if (to < 0 || to > 4) return;
+        if (to < 0 || to > kSlots) return;
         const int a = itemAt (from), b = itemAt (to);
         if (a < 0) track().eq.position = to;              // si sposta l'EQ
         else if (b < 0) track().eq.position = from;       // un plugin scavalca l'EQ
@@ -618,7 +620,7 @@ public:
         const int disp = s < track().eq.position ? s : s + 1;
         m.addSeparator();
         m.addItem (10, TR ("Sposta prima nella catena (o trascina la riga)"), disp > 0);
-        m.addItem (11, TR ("Sposta dopo nella catena (o trascina la riga)"), disp < 4);
+        m.addItem (11, TR ("Sposta dopo nella catena (o trascina la riga)"), disp < kSlots);
         const auto presets = loaded ? PluginPresets::list (PluginPresets::describe (*mixer.engine.getPlugin (index, s)).name) : Array<File>();
         m.addSeparator();
         PopupMenu load, del;
@@ -697,7 +699,7 @@ public:
     int dispAtY (int y) const
     {
         int last = 0;
-        for (int d = 0; d < 5; ++d)
+        for (int d = 0; d <= kSlots; ++d)
         {
             if (! rows[d]->isVisible()) continue;
             last = d;
@@ -732,7 +734,7 @@ public:
         auto r = getLocalBounds();
         const int rowH = r.getHeight() / jmax (1, mixer.chainRows());
         bool freeShown = false;
-        for (int d = 0; d < 5; ++d)
+        for (int d = 0; d <= kSlots; ++d)
         {
             const bool empty = isEmptyAt (d), show = ! empty || ! freeShown;
             freeShown = freeShown || empty;
@@ -742,11 +744,11 @@ public:
     }
 
 private:
-    void setHighlight (int d) { for (int k = 0; k < 5; ++k) { rows[k]->highlight = k == d; rows[k]->repaint(); } }
+    void setHighlight (int d) { for (int k = 0; k <= kSlots; ++k) { rows[k]->highlight = k == d; rows[k]->repaint(); } }
 
     MixerPanel& mixer;
     int index;
-    std::unique_ptr<Row> rows[5];
+    std::unique_ptr<Row> rows[kSlots + 1];
 };
 
 //==============================================================================
@@ -2382,7 +2384,7 @@ int MixerPanel::chainRows() const
     {
         int n = 1, full = 0;
         for (auto& p : t.plugins) if (p.activeId().isNotEmpty()) ++full;
-        n += full + (full < 4 ? 1 : 0);
+        n += full + (full < kSlots ? 1 : 0);
         most = jmax (most, n);
     }
     return most;

@@ -1,5 +1,6 @@
 #include "ProjectView.h"
 #include "MidiEditor.h"
+#include "OurPlugins.h"
 #include "Lang.h"
 #include "ResourceCheck.h"
 #include "CleanPanel.h"
@@ -989,6 +990,7 @@ public:
     {
         Wrapper (AudioProcessorEditor* e, const String& k, PropertiesFile& st) : ed (e), key (k), settings (st)
         {
+            if (dynamic_cast<OurPlugin*> (&e->processor) != nullptr) barH = 0;
             naturalW = jmax (100, ed->getWidth());
             naturalH = jmax (60, ed->getHeight());
             size.addItem (TR ("Dimensione: automatica"), 1);
@@ -1042,9 +1044,10 @@ public:
                 naturalW = ed->getWidth();
                 naturalH = ed->getHeight();
                 setSize (jmax (260, naturalW), naturalH + barH);
+                if (barH == 0) if (auto* w = getParentComponent()) keepOnScreen (*w);
             }
         }
-        static constexpr int barH = 28;
+        int barH = 28;                       // i nostri effetti non ne hanno bisogno
         AudioProcessorEditor* ed;
         String key;
         PropertiesFile& settings;
@@ -1911,7 +1914,7 @@ void ProjectView::switchStudio()
                         auto& t = project.tracks[(size_t) i];
                         const auto before = t.plugins;
                         Project::trackSettingsFromVar (arr->getReference (i), t, false, true, false);
-                        for (int sl = 0; sl < 4; ++sl)
+                        for (int sl = 0; sl < kSlots; ++sl)
                         {
                             engine.unloadSlot (i, sl);
                             String err;
@@ -3478,7 +3481,7 @@ void ProjectView::addCleanedTrack (int from, const String& name, const File& wav
     engine.moveTrackChain ((int) project.tracks.size() - 1, at);
     undoStack.clear(); redoStack.clear();                   // le fotografie delle clip sono in ordine di traccia
     engine.rebuild();
-    for (int s = 0; s < 4; ++s)
+    for (int s = 0; s < kSlots; ++s)
         if (plugs[(size_t) s].id.isNotEmpty())
         {
             String err;

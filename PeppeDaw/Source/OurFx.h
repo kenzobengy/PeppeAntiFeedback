@@ -1,5 +1,5 @@
 #pragma once
-// I nostri effetti: Dinamica, Riverbero, Echo / Delay, Togli ronzio.
+// I nostri effetti: Dinamica, Riverbero, Echo / Delay, Togli ronzio, Stereo/Mono.
 // Solo C++ standard, cosi lo stesso codice suona identico in PalcoDaw e nell'app Android.
 #include <algorithm>
 #include <array>
@@ -195,7 +195,7 @@ public:
         preL.size ((size_t) (0.26 * sr));
         reset();
     }
-    void reset() { for (auto& l : fdn) l.clear(); for (auto& l : dif) l.clear(); preL.clear(); for (auto& d : dmp) d.z = 0; lc.z = hc[0].z = hc[1].z = 0; size = -1; }
+    void reset() { for (auto& l : fdn) l.clear(); for (auto& l : dif) l.clear(); preL.clear(); for (auto& d : dmp) d.z = 0; lc.z = hc[0].z = hc[1].z = 0; size = -1; ph = 0; }
     void process (float* l, float* r, int n, const RevSet& s)
     {
         static const float ms[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 61.9f, 71.3f, 79.9f }, dm[4] = { 4.77f, 3.59f, 12.73f, 9.31f };
@@ -203,7 +203,7 @@ public:
         lc.freq (sr, s.lowCut); hc[0].freq (sr, s.highCut); hc[1].a = hc[0].a;
         const float dampF = 14000.0f * std::pow (0.12f, clamp (s.damp, 0, 1));
         for (auto& d : dmp) d.freq (sr, dampF);
-        const size_t pre = (size_t) (clamp (s.pre, 0, 250) * 0.001 * sr), dl[4] = { ds (dm[0]), ds (dm[1]), ds (dm[2]), ds (dm[3]) };
+        const size_t pre = (size_t) (clamp (s.pre, 0, 250) * 0.001 * sr + 0.5), dl[4] = { ds (dm[0]), ds (dm[1]), ds (dm[2]), ds (dm[3]) };
         std::array<float, 8> len, g;
         const float glide = coef (sr, 80.0f);
         for (size_t k = 0; k < 8; ++k)
@@ -357,5 +357,44 @@ public:
 private:
     struct Side { std::array<float, HumProfile::N> a {}, b {}; };
     double sr = 48000; std::array<Side, 2> ch; std::array<double, HumProfile::N> ph {}; float env = 0;
+};
+
+// ---------------------------------------------------------------- Stereo/Mono
+// Una manopola sola: sotto 1 stringe, sopra allarga. Lavora solo sulla differenza tra i lati: in mono non cambia niente.
+struct WideSet { float width = 1; float open = -1; int mono = 0; bool bass = false; float freq = 120; };   // open < 0: decide da solo se la traccia e gia stereo; mono 1 somma, 2 sinistro, 3 destro
+
+class Wide
+{
+public:
+    void prepare (double rate) { sr = rate; const double ms[3] = { 2.9, 7.3, 12.7 }; for (size_t k = 0; k < 3; ++k) ap[k].assign (std::max<size_t> (8, (size_t) (ms[k] * 0.001 * sr)), 0.0f); madeF = -1; make (air, 200.0); reset(); }
+    void reset() { for (size_t k = 0; k < 3; ++k) { std::fill (ap[k].begin(), ap[k].end(), 0.0f); at[k] = 0; } for (auto& z : zb) z = {}; za = {}; first = true; stereo = -1; }
+    void process (float* l, float* r, int n, const WideSet& s)
+    {
+        if (n <= 0) return;
+        if (s.freq != madeF) { madeF = s.freq; make (bass, s.freq); }
+        if (s.mono == 2) std::copy (l, l + n, r); else if (s.mono == 3) std::copy (r, r + n, l);
+        double mid = 0, side = 0;
+        for (int i = 0; i < n; ++i) { const double a = l[i] + r[i], d = l[i] - r[i]; mid += a * a; side += d * d; }
+        if (mid + side > 1.0e-9) { const float is = side > mid * 1.0e-5 ? 1.0f : 0.0f, st = (float) (n / (0.5 * sr)); stereo = stereo < 0 ? is : stereo + clamp (is - stereo, -st, st); }
+        const float k = std::max (0.0f, stereo), w = s.mono != 0 ? 0.0f : s.width;
+        const float tw = s.open >= 0 || w <= 1 ? w : 1 + (w - 1) * k, ts = s.mono != 0 ? 0.0f : s.open >= 0 ? s.open : w > 1 ? (w - 1) * (1 - k) : 0.0f, tb = s.bass ? 1.0f : 0.0f;
+        if (first) { cw = tw; cs = ts; cb = tb; first = false; }
+        const float dw = (tw - cw) / (float) n, dsp = (ts - cs) / (float) n, db = (tb - cb) / (float) n; const bool open = cs != 0 || ts != 0, low = cb != 0 || tb != 0;
+        for (int i = 0; i < n; ++i)
+        {
+            cw += dw; cs += dsp; cb += db;
+            const float m = 0.5f * (l[i] + r[i]); float d = 0.5f * (l[i] - r[i]);
+            if (open) { float x = (float) tick (air, za, m); for (size_t q = 0; q < 3; ++q) { auto& ln = ap[q]; const float y = ln[at[q]], v = x + 0.6f * y; x = y - 0.6f * v; ln[at[q]] = v; if (++at[q] >= ln.size()) at[q] = 0; } d += x * cs * 0.8f; }
+            d *= cw;
+            if (low) { const float h = (float) tick (bass, zb[1], tick (bass, zb[0], d)); d += (h - d) * cb; }
+            l[i] = m + d; r[i] = m - d;
+        }
+        cw = tw; cs = ts; cb = tb;
+    }
+private:
+    struct B { double b0, b1, b2, a1, a2; }; struct Z { double a = 0, b = 0; };
+    void make (B& q, double f) const { const double w = 6.283185307179586 * std::min (f, sr * 0.45) / sr, c = std::cos (w), al = std::sin (w) / (2 * 0.7071), a0 = 1 + al; q = { (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0 }; }
+    static double tick (const B& q, Z& z, double x) { const double y = q.b0 * x + z.a; z.a = q.b1 * x - q.a1 * y + z.b + 1.0e-20; z.b = q.b2 * x - q.a2 * y; return y; }
+    double sr = 48000; std::array<std::vector<float>, 3> ap; std::array<size_t, 3> at {}; B bass {}, air {}; Z zb[2], za; float madeF = -1, cw = 1, cs = 0, cb = 0, stereo = -1; bool first = true;
 };
 }

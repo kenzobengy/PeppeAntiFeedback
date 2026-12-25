@@ -18,7 +18,7 @@ String ProjectFiles::pluginList (const Project& p)
     s << TR ("Plugin usati nel progetto \"") << p.name << "\" (" APP_NAME ")\n\n";
     bool any = false;
     for (auto& t : p.tracks)
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < kSlots; ++i)
         {
             auto& ps = t.plugins[(size_t) i];
             if (ps.id.isEmpty()) continue;

@@ -166,7 +166,7 @@ void AudioEngine::setProject (Project* p)
 
 void AudioEngine::capturePluginState (int track, int s)
 {
-    if (project == nullptr || track < 0 || track >= (int) project->tracks.size() || track >= (int) chains.size() || s < 0 || s > 3) return;
+    if (project == nullptr || track < 0 || track >= (int) project->tracks.size() || track >= (int) chains.size() || s < 0 || s >= kSlots) return;
     if (auto* p = chains[(size_t) track]->slot[(size_t) s].get())
     {
         MemoryBlock mb;
@@ -181,7 +181,7 @@ void AudioEngine::capturePluginStates()
 {
     if (project == nullptr) return;
     for (int i = 0; i < (int) project->tracks.size(); ++i)
-        for (int s = 0; s < 4; ++s) capturePluginState (i, s);
+        for (int s = 0; s < kSlots; ++s) capturePluginState (i, s);
 }
 
 bool AudioEngine::liveInUse() const
@@ -216,7 +216,7 @@ void AudioEngine::syncChains()
     while (chains.size() < project->tracks.size()) chains.push_back (std::make_shared<Chain>());
     while (chains.size() > project->tracks.size()) chains.pop_back();
     for (size_t i = 0; i < project->tracks.size(); ++i)
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             auto& ps = project->tracks[i].plugins[(size_t) s];
             if (ps.activeId().isEmpty() || ps.disabled || project->isOff (project->tracks[i]) || chains[i]->slot[(size_t) s] != nullptr) continue;
@@ -234,7 +234,7 @@ static void nameSpot (Chain& c, int track, int slot, const String& name)
 
 bool AudioEngine::loadSlot (int track, int slot, String& error)
 {
-    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
+    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return false;
     if (project->isOff (project->tracks[(size_t) track])) return true;          // si carica quando la traccia si riattiva
     auto& ps = project->tracks[(size_t) track].plugins[(size_t) slot];
     auto inst = plugins.create (ps.activeId(), ps.activeState(), curRate, curBlock, error);
@@ -258,7 +258,7 @@ void AudioEngine::refreshOff()
     if (project == nullptr) return;
     for (int i = 0; i < (int) project->tracks.size(); ++i)
         if (project->isOff (project->tracks[(size_t) i]))
-            for (int s = 0; s < 4; ++s) { capturePluginState (i, s); unloadSlot (i, s); }
+            for (int s = 0; s < kSlots; ++s) { capturePluginState (i, s); unloadSlot (i, s); }
     syncChains();
     updateTrackFlags();
 }
@@ -270,11 +270,11 @@ void AudioEngine::setTrackOff (int track, bool off)
     if (t.off == off) return;
     if (off)
     {
-        for (int s = 0; s < 4; ++s) capturePluginState (track, s);
+        for (int s = 0; s < kSlots; ++s) capturePluginState (track, s);
         t.off = true;
         t.setSolo (false);
         updateTrackFlags();
-        for (int s = 0; s < 4; ++s) unloadSlot (track, s);
+        for (int s = 0; s < kSlots; ++s) unloadSlot (track, s);
     }
     else
     {
@@ -286,7 +286,7 @@ void AudioEngine::setTrackOff (int track, bool off)
 
 void AudioEngine::unloadSlot (int track, int slot)
 {
-    if (track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return;
+    if (track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return;
     std::unique_ptr<AudioProcessor> old;
     const SpinLock::ScopedLockType sl (chains[(size_t) track]->lock);
     old = std::move (chains[(size_t) track]->slot[(size_t) slot]);
@@ -294,7 +294,7 @@ void AudioEngine::unloadSlot (int track, int slot)
 
 bool AudioEngine::setPlugin (int track, int slot, const PluginSlot& s, String& error)
 {
-    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return false;
+    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return false;
     auto inst = plugins.create (s.activeId(), s.activeState(), curRate, curBlock, error);
     if (inst == nullptr) return false;
     inst->setPlayHead (&clock);
@@ -317,7 +317,7 @@ bool AudioEngine::setPlugin (int track, int slot, const PluginSlot& s, String& e
 
 void AudioEngine::removePlugin (int track, int slot)
 {
-    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return;
+    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return;
     unloadSlot (track, slot);
     project->tracks[(size_t) track].plugins[(size_t) slot] = PluginSlot();
 }
@@ -340,14 +340,14 @@ void AudioEngine::movePlugin (int track, int from, int to)
 
 void AudioEngine::setBypass (int track, int slot, bool b)
 {
-    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return;
+    if (project == nullptr || track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return;
     chains[(size_t) track]->bypass[(size_t) slot] = b;
     project->tracks[(size_t) track].plugins[(size_t) slot].bypass = b;
 }
 
 AudioProcessor* AudioEngine::getPlugin (int track, int slot)
 {
-    if (track < 0 || track >= (int) chains.size() || slot < 0 || slot > 3) return nullptr;
+    if (track < 0 || track >= (int) chains.size() || slot < 0 || slot >= kSlots) return nullptr;
     return chains[(size_t) track]->slot[(size_t) slot].get();
 }
 
@@ -634,7 +634,7 @@ void AudioEngine::midiTick()
             int b = rt[i]->badAudio.exchange (0);
             String who = b > 0 ? "EQ " : "";
             if (auto& c = rt[i]->chain; c != nullptr)
-                for (size_t s = 0; s < 4; ++s)
+                for (size_t s = 0; s < kSlots; ++s)
                     if (const int k = c->bad[s].exchange (0); k > 0) { b += k; who << project->tracks[i].plugins[s].activeName() << " "; }
             if (b > 0) Diag::log ("Suono non valido azzerato: traccia " + project->tracks[i].name + ", " + who + "(" + String (b) + " blocchi)");
         }
@@ -1099,7 +1099,7 @@ void AudioEngine::endExam (const String& what)
     if (! examOn.exchange (false) || project == nullptr) return;
     StringArray lines;
     for (size_t t = 0; t < chains.size() && t < project->tracks.size(); ++t)
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             PluginExam x;
             {
@@ -1323,14 +1323,14 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
     const int eqPos = ch.eqPos.load();
     float* l = trackBuf.getWritePointer (0);
     float* r = trackBuf.getWritePointer (1);
-    for (int s = 0; s <= 4; ++s)
+    for (int s = 0; s <= kSlots; ++s)
     {
         if (eqPos == s && ! (tap != nullptr && tap->noEq[(size_t) tr.tapIndex]))
         {
             ch.eq.process (l, r, n);
             if (isBad (l, n) || isBad (r, n)) { FloatVectorOperations::clear (l, n); FloatVectorOperations::clear (r, n); ch.eq.reset(); ++tr.badAudio; }
         }
-        if (s == 4) break;
+        if (s == kSlots) break;
         auto* p = ch.slot[(size_t) s].get();
         if (p == nullptr) continue;
         if (tap != nullptr && tap->noSlot[(size_t) tr.tapIndex][(size_t) s]) continue;
@@ -1616,7 +1616,7 @@ void AudioEngine::renderTracks (const float* const* in, int numIn, float* const*
         }
 
         runChain (tr, n, trackMidi);
-        if (studio && tr.wide.active()) tr.wide.process (l, r, n);
+        if (studio && tr.wide.active() && ! (tap != nullptr && tap->noWide[(size_t) tr.tapIndex])) tr.wide.process (l, r, n);
         if (tap != nullptr)
         {
             if (tap->from == -1 || tr.fxBus) for (int ch = 0; ch < 2; ++ch) tap->out[(size_t) tr.tapIndex].copyFrom (ch, tapAt, trackBuf, ch, 0, n);

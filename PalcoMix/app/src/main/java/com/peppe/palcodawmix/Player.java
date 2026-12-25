@@ -35,7 +35,7 @@ final class Player {
                 JSONObject s = m.getJSONObject(k);
                 for (int f = 0; f < fx.length(); f++)
                     if (fx.getJSONObject(f).getInt("id") == s.getInt("fx"))
-                        need(Native.addWet(h, i, f, new File(dir, s.getString("file")).getPath(), s.optBoolean("pre")));
+                        need(Native.addWet(h, i, f, s.has("file") ? new File(dir, s.getString("file")).getPath() : "", s.optBoolean("pre")));
             }
         }
     }
@@ -48,6 +48,7 @@ final class Player {
     synchronized float[] meters() { return h != 0 ? Native.meters(h) : new float[0]; }
     synchronized long position() { return h != 0 ? Native.position(h) : 0; }
     float[] measure(int t) { return h != 0 ? Native.measure(h, t) : new float[0]; }
+    float[] hum(int t) { return h != 0 ? Native.hum(h, t) : new float[0]; }
     String bounce(String out, long a, long b, int kbps, boolean norm, Native.Step cb) { stop(); return Native.bounce(h, out, rate, a, b, kbps, norm, cb); }
     boolean isPlaying() { return playing; }
     float cpu() { return playing ? cpu : 0; }

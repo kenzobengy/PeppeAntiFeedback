@@ -78,7 +78,7 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
         {
             Track tmp;
             Project::trackSettingsFromVar (tr->getReference (i), tmp, false, true, false);
-            for (int s = 0; s < 4; ++s)
+            for (int s = 0; s < kSlots; ++s)
                 if (! sameSlot (tmp.plugins[(size_t) s], p.tracks[(size_t) i].plugins[(size_t) s])) pluginChange = true;
         }
     if (routing && tr->size() > (int) p.tracks.size()) pluginChange = true;
@@ -101,7 +101,7 @@ bool Templates::apply (AudioEngine& engine, Project& p, const File& f, What what
         const auto before = t.plugins;
         Project::trackSettingsFromVar (tr->getReference (i), t, vols, plugs, routing);
         if (! plugs) continue;
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             auto& ps = t.plugins[(size_t) s];
             const bool same = sameSlot (ps, before[(size_t) s]);

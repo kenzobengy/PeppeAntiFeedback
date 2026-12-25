@@ -1,4 +1,5 @@
 #include "PluginChooser.h"
+#include "OurPlugins.h"
 #include "Lang.h"
 #include <map>
 
@@ -215,7 +216,9 @@ void PluginChooser::buildEntries()
         if (it == best.end() || (d.pluginFormatName == "VST3" && it->second.pluginFormatName != "VST3")) best[k] = d;
     }
     for (auto& [k, d] : best) all.push_back ({ d, k, categoryOf (d) });
-    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { return a.desc.name.compareIgnoreCase (b.desc.name) < 0; });
+    for (int i = 0; i < OurPlugin::numKinds; ++i) { const auto d = OurPlugin::describe ((OurPlugin::Kind) i); all.push_back ({ d, keyOf (d), categoryOf (d) }); }
+    // i nostri per primi, poi in ordine alfabetico
+    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { const bool x = OurPlugin::isOurs (a.desc), y = OurPlugin::isOurs (b.desc); if (x != y) return x; return a.desc.name.compareIgnoreCase (b.desc.name) < 0; });
 }
 
 void PluginChooser::refilter()

@@ -96,7 +96,7 @@ String StressTest::start (int minutes, bool fakeSignals)
     for (int i = 0; i < (int) p->tracks.size(); ++i)
     {
         if (! p->tracks[(size_t) i].midi) ++audio;
-        for (int s = 0; s < 4; ++s) if (engine.getPlugin (i, s) != nullptr) ++plugs;
+        for (int s = 0; s < kSlots; ++s) if (engine.getPlugin (i, s) != nullptr) ++plugs;
     }
     setup << "Progetto: " << (int) p->tracks.size() << " tracce (" << audio << " audio), " << plugs << " plugin   Segnali: "
           << (fake ? "finti, uscite mute" : "veri") << "\n";
@@ -109,7 +109,7 @@ String StressTest::start (int minutes, bool fakeSignals)
 
     auto& st = engine.stats;
     st.usedUs = 0; st.spanUs = 0; st.blocks = 0; st.over = 0; st.skipped = 0; st.late = 0; st.maxLoad = 0.0f;
-    for (int i = 0; i < (int) p->tracks.size(); ++i) for (int s = 0; s < 4; ++s) engine.takePluginTicks (i, s);
+    for (int i = 0; i < (int) p->tracks.size(); ++i) for (int s = 0; s < kSlots; ++s) engine.takePluginTicks (i, s);
     engine.setFakeSignals (fake);
     st.on = true;
     awake = std::make_unique<KeepAwake>();
@@ -154,7 +154,7 @@ void StressTest::timerCallback()
     std::map<String, int64> ticks;
     if (auto* p = engine.getProject())
         for (int i = 0; i < (int) p->tracks.size(); ++i)
-            for (int s = 0; s < 4; ++s)
+            for (int s = 0; s < kSlots; ++s)
                 if (const auto k = engine.takePluginTicks (i, s))
                     ticks[p->tracks[(size_t) i].name + ": " + p->tracks[(size_t) i].plugins[(size_t) s].activeName()] += k;
 

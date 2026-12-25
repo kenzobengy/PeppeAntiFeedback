@@ -21,5 +21,6 @@ F (jboolean, finished) (JNIEnv*, jclass, jlong h) { return M (h)->finished(); }
 F (void, render) (JNIEnv* e, jclass, jlong h, jfloatArray out, jint n) { jfloat* p = e->GetFloatArrayElements (out, nullptr); M (h)->render (p, n); e->ReleaseFloatArrayElements (out, p, 0); }
 F (jfloatArray, meters) (JNIEnv* e, jclass, jlong h) { return arr (e, M (h)->meters()); }
 F (jfloatArray, measure) (JNIEnv* e, jclass, jlong h, jint t) { return arr (e, M (h)->measure (t)); }
+F (jfloatArray, hum) (JNIEnv* e, jclass, jlong h, jint t) { return arr (e, M (h)->hum (t)); }
 F (jboolean, unpack) (JNIEnv* e, jclass, jstring in, jstring out, jboolean mono, jfloat head, jint per, jobject cb) { return pm::unpack (str (e, in), str (e, out), mono, head, per, Cb (e, cb)); }
 F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }

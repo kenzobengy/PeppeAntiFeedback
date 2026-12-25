@@ -114,14 +114,14 @@ public final class MainActivity extends Activity {
             ZipEntry e = z.getNextEntry();
             if (e == null || !e.getName().equals("brano.json")) throw new Exception("Questo file non arriva da \"Esporta per Android\" di PalcoDaw.");
             JSONObject j = new JSONObject(new String(all(z), StandardCharsets.UTF_8));
-            if (j.optInt("palco") != 1) throw new Exception("Questo brano è di una versione più nuova: aggiorna l'app.");
+            if (j.optInt("palco") < 1 || j.optInt("palco") > 2) throw new Exception("Questo brano è di una versione più nuova: aggiorna l'app.");
             final File dir = song(j.getString("id"));
             idOut[0] = j.getString("id");
             dir.mkdirs();
             Map<String, Boolean> mono = new HashMap<>();
             JSONArray tr = j.getJSONArray("tracce");
             int files = 0;
-            for (int i = 0; i < tr.length(); i++) { JSONObject t = tr.getJSONObject(i); mono.put(t.getString("file"), t.optBoolean("mono")); files += 1 + t.getJSONArray("mandate").length(); }
+            for (int i = 0; i < tr.length(); i++) { JSONObject t = tr.getJSONObject(i); mono.put(t.getString("file"), t.optBoolean("mono")); files++; JSONArray m = t.getJSONArray("mandate"); for (int k = 0; k < m.length(); k++) if (m.getJSONObject(k).has("file")) files++; }
             JSONArray fx = j.getJSONArray("effetti");
             for (int i = 0; i < fx.length(); i++) if (!fx.getJSONObject(i).optString("comune").isEmpty()) files++;
             files = Math.max(1, (int) Math.ceil(files / (double) Math.max(1, j.optInt("parti", 1))));
@@ -152,7 +152,7 @@ public final class MainActivity extends Activity {
     private static List<String> needed(JSONObject j) throws JSONException {
         List<String> l = new ArrayList<>();
         JSONArray t = j.getJSONArray("tracce"), f = j.getJSONArray("effetti");
-        for (int i = 0; i < t.length(); i++) { l.add(t.getJSONObject(i).getString("file")); JSONArray m = t.getJSONObject(i).getJSONArray("mandate"); for (int k = 0; k < m.length(); k++) l.add(m.getJSONObject(k).getString("file")); }
+        for (int i = 0; i < t.length(); i++) { l.add(t.getJSONObject(i).getString("file")); JSONArray m = t.getJSONObject(i).getJSONArray("mandate"); for (int k = 0; k < m.length(); k++) if (m.getJSONObject(k).has("file")) l.add(m.getJSONObject(k).getString("file")); }
         for (int i = 0; i < f.length(); i++) { String c = f.getJSONObject(i).optString("comune"); if (!c.isEmpty()) l.add(c); }
         return l;
     }
@@ -240,7 +240,9 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
             return android.util.Base64.encodeToString(o, android.util.Base64.NO_WRAP);
         }
-        @JavascriptInterface public String measure(int t) { Player p = player; StringBuilder s = new StringBuilder(); if (p != null) for (float f : p.measure(t)) s.append(s.length() > 0 ? "," : "").append(f); return s.toString(); }
+        private String list(float[] v) { StringBuilder s = new StringBuilder(); for (float f : v) s.append(s.length() > 0 ? "," : "").append(f); return s.toString(); }
+        @JavascriptInterface public String measure(int t) { Player p = player; return p != null ? list(p.measure(t)) : ""; }
+        @JavascriptInterface public String hum(int t) { Player p = player; return p != null ? list(p.hum(t)) : ""; }
 
         @JavascriptInterface public void export(String name, double a, double b, int kbps, boolean norm) {
             final Player p = player;

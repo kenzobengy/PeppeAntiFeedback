@@ -13,17 +13,17 @@ static constexpr int maxOutChannels = 64;
 // Catena di una traccia: EQ interno + 4 plugin (sopravvive alle ricostruzioni delle tracce)
 struct Chain
 {
-    std::array<std::unique_ptr<juce::AudioProcessor>, 4> slot;
-    std::array<std::atomic<bool>, 4> bypass {};
-    std::array<std::atomic<int>, 4> bad {};                 // blocchi rovinati da questo plugin (azzerati)
-    std::array<float, 4> mix { 1.0f, 1.0f, 1.0f, 1.0f };   // dissolvenza del bypass (solo thread audio)
+    std::array<std::unique_ptr<juce::AudioProcessor>, kSlots> slot;
+    std::array<std::atomic<bool>, kSlots> bypass {};
+    std::array<std::atomic<int>, kSlots> bad {};                 // blocchi rovinati da questo plugin (azzerati)
+    std::array<float, kSlots> mix = [] { std::array<float, kSlots> a; a.fill (1.0f); return a; }();   // dissolvenza del bypass (solo thread audio)
     TrackEq eq;
     std::atomic<int> eqPos { 0 };
     std::atomic<bool> allNotesOff { false };
     juce::SpinLock lock;
-    std::array<std::atomic<juce::int64>, 4> ticks {};       // tempo speso da ogni plugin (prova di tenuta)
-    std::array<PluginExam, 4> exam;                         // esame durante play ed esportazione (vedi PluginExam.h)
-    std::array<const char*, 4> spot { nullptr, nullptr, nullptr, nullptr };   // nome per la diagnostica
+    std::array<std::atomic<juce::int64>, kSlots> ticks {};       // tempo speso da ogni plugin (prova di tenuta)
+    std::array<PluginExam, kSlots> exam;                         // esame durante play ed esportazione (vedi PluginExam.h)
+    std::array<const char*, kSlots> spot {};   // nome per la diagnostica
 };
 
 // Seconda scheda per il riascolto silenzioso (es. la scheda interna del computer)
@@ -172,8 +172,8 @@ public:
     struct Tap
     {
         int from = -1;                                          // -1: le tracce; 0 in su: i ritorni degli effetti con solo quella traccia, mandata piena; -2: con tutte quelle richieste, mandate di adesso
-        std::vector<bool> want, noEq;                           // per traccia: serve, senza il suo EQ (lo rifa l'app)
-        std::vector<std::array<bool, 4>> noSlot;                // plugin da lasciare fuori
+        std::vector<bool> want, noEq, noWide;                           // per traccia: serve, senza il suo EQ (lo rifa l'app)
+        std::vector<std::array<bool, kSlots>> noSlot;                // plugin da lasciare fuori
         std::vector<juce::AudioBuffer<float>> out;              // risultato, un buffer per traccia
     };
     void renderTap (juce::int64 pos, int n, Tap& t);

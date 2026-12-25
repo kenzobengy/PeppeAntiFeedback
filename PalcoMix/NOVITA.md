@@ -1,9 +1,9 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
-- Apre i file creati da PalcoDaw con File, Esporta per Android
-- Volumi, pan, Muto e Solo, EQ, Dinamica, Riverbero, Echo / Delay
-- Mandate raccolte in cartelle, limiter sul Master
-- Esporta in MP3 o WAV, funziona anche senza internet
-- Controlla aggiornamenti da dentro l'app
+Novità della V2:
+- Gli effetti di PalcoDaw (Dinamica, Riverbero, Echo / Delay, Togli ronzio, Stereo/Mono) arrivano dal computer ancora regolabili
+- Fino a 8 effetti per traccia: si aggiungono, si spostano, si tolgono
+- Effetti anche sulle tracce condivise
+- Serve PalcoDaw V27 per portare gli effetti dal computer. I mix iniziati con la V1 restano
 
 © 2026 Giuseppe Madonia

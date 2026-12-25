@@ -10,7 +10,7 @@ static String otherPlatformName() { return PluginSlot::thisPlatform() == "mac" ?
 bool PluginFixPanel::anyProblem (AudioEngine& e, const Project& p, bool includeDisabled)
 {
     for (size_t t = 0; t < p.tracks.size(); ++t)
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             auto& ps = p.tracks[t].plugins[(size_t) s];
             if (ps.activeId().isEmpty() || (ps.disabled && ! includeDisabled)) continue;
@@ -28,7 +28,7 @@ PluginSlot* PluginFixPanel::locate (Item& it)
     {
         int ft = -1, fs = -1;
         for (int t = 0; t < (int) project.tracks.size() && ft < 0; ++t)
-            for (int s = 0; s < 4 && ft < 0; ++s) if (good (t, s)) { ft = t; fs = s; }
+            for (int s = 0; s < kSlots && ft < 0; ++s) if (good (t, s)) { ft = t; fs = s; }
         if (ft < 0) return nullptr;
         it.track = ft; it.slot = fs;
     }
@@ -53,7 +53,7 @@ PluginFixPanel::PluginFixPanel (AudioEngine& e, Project& p, std::function<void()
     addAndMakeVisible (viewport);
 
     for (size_t t = 0; t < p.tracks.size(); ++t)
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             auto& ps = p.tracks[t].plugins[(size_t) s];
             if (ps.activeId().isEmpty() || project.isOff (project.tracks[t]) || engine.getPlugin ((int) t, s) != nullptr) continue;

@@ -75,7 +75,7 @@ static void eqFromVar (const var& v, EqSettings& e)
     if (! v.isObject()) return;
     e.enabled = (bool) v.getProperty ("attivo", false);
     e.style = jlimit (0, 1, (int) v.getProperty ("stile", 0));
-    e.position = jlimit (0, 4, (int) v.getProperty ("posizione", 0));
+    e.position = jlimit (0, kSlots, (int) v.getProperty ("posizione", 0));
     e.lowDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("bassi", 0.0));
     e.midDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("medi", 0.0));
     e.highDb = jlimit (-18.0f, 18.0f, (float) v.getProperty ("alti", 0.0));
@@ -221,7 +221,7 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
     if (plugins)
     {
         if (auto* pl = t.getProperty ("plugin", {}).getArray())
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < kSlots; ++i)
                 tk.plugins[(size_t) i] = i < pl->size() ? slotFromVar (pl->getReference (i)) : PluginSlot();
         eqFromVar (t.getProperty ("eq", {}), tk.eq);
     }

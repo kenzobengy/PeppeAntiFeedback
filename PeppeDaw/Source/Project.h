@@ -34,6 +34,8 @@ struct PluginVariant
 };
 
 // Uno slot della catena plugin
+constexpr int kSlots = 8;             // effetti per traccia, oltre all'EQ fisso
+
 struct PluginSlot
 {
     juce::String id;             // "" = vuoto, altrimenti XML della PluginDescription
@@ -134,7 +136,7 @@ struct Track
     float pan = 0.0f;            // -1 sinistra ... +1 destra
     float returnDb = 0.0f;       // Bridge: livello del ritorno al mixer (-12..+12)
     bool returnLock = false;
-    std::array<PluginSlot, 4> plugins;
+    std::array<PluginSlot, kSlots> plugins;
     EqSettings eq;
     std::vector<float> matrix;   // Rehearsal: livello verso ogni canale d'uscita (dB, -100 = spento)
     bool fx = false;             // effetto condiviso (riceve le mandate delle altre tracce)

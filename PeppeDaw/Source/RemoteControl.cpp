@@ -70,7 +70,7 @@ String ProjectView::remoteState()
         e->setProperty ("mf", rnd (t.eq.midFreq, 10.0));
         x->setProperty ("eq", var (e));
         Array<var> pl;
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < kSlots; ++s)
         {
             auto& p = t.plugins[(size_t) s];
             auto* q = new DynamicObject();
@@ -243,7 +243,7 @@ String ProjectView::remoteCommand (const var& v)
 
     // plugin
     const int s = v.hasProperty ("s") ? (int) v["s"] : -1;
-    if (! isPositiveAndBelow (s, 4) || t.plugins[(size_t) s].activeName() != v["pn"].toString()) return {};
+    if (! isPositiveAndBelow (s, kSlots) || t.plugins[(size_t) s].activeName() != v["pn"].toString()) return {};
     if (c == "plon") { engine.setBypass (i, s, ! (bool) v["v"]); return remoteTouched(); }
     if (c == "par")
         if (auto* p = engine.getPlugin (i, s))

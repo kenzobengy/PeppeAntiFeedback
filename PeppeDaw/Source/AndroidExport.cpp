@@ -1,5 +1,6 @@
 #include "AndroidExport.h"
 #include "TrackLook.h"
+#include "OurPlugins.h"
 
 using namespace juce;
 
@@ -12,7 +13,56 @@ bool AndroidWorker::hasSound (const Project& p, const Track& t, int64 a, int64 b
 
 bool AndroidWorker::isAntiFeedback (const PluginSlot& s) { return s.activeName().removeCharacters (" ").containsIgnoreCase ("AntiFeedback"); }
 
-static bool sends (const Track& t) { for (auto& s : t.sends) if (s.db > -60.0f) return true; return false; }
+// Cosa resta regolabile nell'app: tutto quello che viene dopo l'ultimo plugin esterno (o l'EQ avanzato)
+struct Live { int from = 0; bool eq = false, wide = false, all = false; };
+static bool isOurs (const PluginSlot& s) { return PluginHost::formatOf (s.activeId()) == OurPlugin::formatName; }
+static Live liveOf (const Track& t, bool noAnti)
+{
+    Live v;
+    if (t.eq.enabled && t.eq.style != 1) v.from = t.eq.position;
+    for (int s = 0; s < kSlots; ++s)
+    {
+        auto& ps = t.plugins[(size_t) s];
+        if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! isOurs (ps) && ! (noAnti && AndroidWorker::isAntiFeedback (ps))) v.from = jmax (v.from, s + 1);
+    }
+    v.eq = t.eq.enabled && t.eq.style == 1 && t.eq.position >= v.from;
+    for (int s = v.from; s < kSlots; ++s) v.wide = v.wide || (isOurs (t.plugins[(size_t) s]) && ! t.plugins[(size_t) s].disabled);
+    v.all = t.fx && v.from == 0 && ! (t.eq.enabled && t.eq.style != 1);
+    v.wide = t.wide.active() && (v.wide || v.all);          // la larghezza viene dopo gli effetti: se loro restano vivi, anche lei
+    return v;
+}
+static bool liveFx (const Project& p, int id, bool noAnti) { for (auto& t : p.tracks) if (t.fx && t.fxId == id) return liveOf (t, noAnti).all; return false; }
+// mandate verso effetti da stampare
+static bool sends (const Project& p, const Track& t, bool noAnti) { for (auto& s : t.sends) if (s.db > -60.0f && ! liveFx (p, s.fxId, noAnti)) return true; return false; }
+
+static Array<var> chainOf (AudioEngine& e, const Track& t, int index, const Live& v)
+{
+    static const char* kinds[] = { "dyn", "rev", "echo", "hum", "wide" };
+    Array<var> a;
+    for (int s = v.from; s <= kSlots; ++s)
+    {
+        if (v.eq && t.eq.position == s)
+        {
+            auto* o = new DynamicObject();
+            o->setProperty ("k", "eq"); o->setProperty ("on", 1); o->setProperty ("lo", t.eq.lowDb); o->setProperty ("mi", t.eq.midDb); o->setProperty ("hi", t.eq.highDb); o->setProperty ("mf", t.eq.midFreq);
+            a.add (var (o));
+        }
+        if (s == kSlots) break;
+        auto& ps = t.plugins[(size_t) s];
+        auto* p = ps.disabled ? nullptr : dynamic_cast<OurPlugin*> (e.getPlugin (index, s));
+        if (p == nullptr) continue;
+        auto o = p->toVar();
+        o.getDynamicObject()->setProperty ("k", kinds[p->kind]); o.getDynamicObject()->setProperty ("on", ps.bypass ? 0 : 1);
+        a.add (o);
+    }
+    if (v.wide)
+    {
+        auto* o = new DynamicObject();
+        o->setProperty ("k", "wide"); o->setProperty ("on", 1); o->setProperty ("width", t.wide.width * 100.0f); o->setProperty ("apri", t.wide.spread); o->setProperty ("mono", 0); o->setProperty ("bass", t.wide.bassMono ? 1 : 0); o->setProperty ("freq", t.wide.bassFreq);
+        a.add (var (o));
+    }
+    return a;
+}
 
 int64 AndroidWorker::estimate (const Project& p, const AndroidOptions& o)
 {
@@ -23,9 +73,9 @@ int64 AndroidWorker::estimate (const Project& p, const AndroidOptions& o)
         if (! o.tracks[i]) continue;
         auto& t = p.tracks[i];
         bool plug = t.midi || t.stereo;
-        for (auto& s : t.plugins) if (s.activeId().isNotEmpty() && ! s.bypass && ! (o.noAntiFeedback && isAntiFeedback (s))) plug = true;
+        for (int s = 0; s < liveOf (t, o.noAntiFeedback).from; ++s) if (t.plugins[(size_t) s].activeId().isNotEmpty() && ! t.plugins[(size_t) s].bypass) plug = true;
         files += plug ? 2.0 : 1.0;
-        for (auto& s : t.sends) if (s.db > -60.0f) { if (o.wet[i]) files += 2.0; else if (! shared) { files += 2.0; shared = true; } }
+        for (auto& s : t.sends) if (s.db > -60.0f && ! liveFx (p, s.fxId, o.noAntiFeedback)) { if (o.wet[i]) files += 2.0; else if (! shared) { files += 2.0; shared = true; } }
     }
     return (int64) (files * (double) (o.end - o.start) * 3.0 * 0.5);
 }
@@ -48,7 +98,9 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     };
     const size_t N = project.tracks.size();
     AudioEngine::Tap tap;
-    tap.want.assign (N, false); tap.noEq.assign (N, false); tap.noSlot.assign (N, {});
+    tap.want.assign (N, false); tap.noEq.assign (N, false); tap.noWide.assign (N, false); tap.noSlot.assign (N, {});
+    std::vector<Live> live (N);
+    bool chains = false;
     tap.out.resize (N);
     for (auto& b : tap.out) b.setSize (2, 4096);
     Array<var> jt, jf;
@@ -60,21 +112,20 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     for (size_t i = 0; i < N; ++i)
     {
         auto& t = project.tracks[i];
-        int last = -1;
+        const auto lv = live[i] = liveOf (t, opt.noAntiFeedback);
         StringArray printed;
         for (int s = 0; s < (int) t.plugins.size(); ++s)
         {
             auto& ps = t.plugins[(size_t) s];
             const bool skip = opt.noAntiFeedback && isAntiFeedback (ps);
-            tap.noSlot[i][(size_t) s] = skip;
-            if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! skip && engine.getPlugin ((int) i, s) != nullptr) { last = s; printed.add (ps.activeName()); }
+            tap.noSlot[i][(size_t) s] = skip || (s >= lv.from && isOurs (ps));
+            if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! skip && s < lv.from && engine.getPlugin ((int) i, s) != nullptr) { printed.add (ps.activeName()); }
         }
         if (t.fx || ! opt.tracks[i]) continue;
         tap.want[i] = true;
-        // l'EQ semplice che sta dopo l'ultimo plugin non si stampa: nell'app resta regolabile, identico
-        const bool liveEq = t.eq.enabled && t.eq.style == 1 && t.eq.position > last;
-        tap.noEq[i] = liveEq;
-        if (t.eq.enabled && ! liveEq) printed.add ("EQ");
+        // quello che viene dopo l'ultimo plugin esterno non si stampa: nell'app resta regolabile, identico
+        tap.noEq[i] = lv.eq; tap.noWide[i] = lv.wide;
+        if (t.eq.enabled && ! lv.eq) printed.add ("EQ");
         const auto name = "t" + String ((int) i) + ".flac";
         if (! open (outs[i], name)) { good = false; err = TR ("Impossibile scrivere ") + name; break; }
         auto* o = new DynamicObject();
@@ -89,12 +140,7 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         o->setProperty ("mute", t.mute);
         o->setProperty ("solo", t.solo);
         o->setProperty ("stampati", printed.joinIntoString (", "));
-        if (liveEq)
-        {
-            auto* e = new DynamicObject();
-            e->setProperty ("bassi", t.eq.lowDb); e->setProperty ("medi", t.eq.midDb); e->setProperty ("alti", t.eq.highDb); e->setProperty ("freq", t.eq.midFreq);
-            o->setProperty ("eq", var (e));
-        }
+        if (auto ch = chainOf (engine, t, (int) i, lv); ! ch.isEmpty()) { o->setProperty ("catena", ch); chains = true; }
         o->setProperty ("mandate", Array<var>());
         jt.add (var (o));
     }
@@ -103,7 +149,7 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     std::vector<int> wetFrom;
     bool shared = false;
     for (size_t i = 0; i < N; ++i)
-        if (opt.tracks[i] && ! project.tracks[i].fx && sends (project.tracks[i])) { if (opt.wet[i]) wetFrom.push_back ((int) i); else shared = true; }
+        if (opt.tracks[i] && ! project.tracks[i].fx && sends (project, project.tracks[i], opt.noAntiFeedback)) { if (opt.wet[i]) wetFrom.push_back ((int) i); else shared = true; }
     const double passes = 1.0 + (double) wetFrom.size() + (shared ? 1.0 : 0.0), len = (double) jmax ((int64) 1, opt.end - opt.start);
     double at = 0;
     auto put = [&] (Out& o, const AudioBuffer<float>& b, int n) {
@@ -132,7 +178,23 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         engine.resetPlugins();
         pass ([&] (int n) { for (size_t i = 0; i < N; ++i) if (outs[i].w != nullptr && ! put (outs[i], tap.out[i], n)) return false; return true; });
     }
-    tap.noEq.assign (N, false);                                // all'effetto il suono arriva con il suo EQ, come qui
+    // all'effetto il suono arriva completo, come qui; restano fuori solo gli effetti nostri in fondo alle tracce effetto
+    for (size_t i = 0; i < N; ++i)
+    {
+        const bool f = project.tracks[i].fx;
+        tap.noEq[i] = f && live[i].eq; tap.noWide[i] = f && live[i].wide;
+        for (int s = 0; s < kSlots; ++s) { auto& ps = project.tracks[i].plugins[(size_t) s]; tap.noSlot[i][(size_t) s] = (opt.noAntiFeedback && isAntiFeedback (ps)) || (f && s >= live[i].from && isOurs (ps)); }
+    }
+    // effetti condivisi tutti nostri: nessun file, l'app li fa suonare lei
+    for (size_t i = 0; i < N; ++i)
+        if (info[i] != nullptr) for (auto& sd : project.tracks[i].sends)
+            if (sd.db > -60.0f) for (auto& fx : project.tracks) if (fx.fx && fx.fxId == sd.fxId && ! project.isOff (fx) && live[(size_t) (&fx - project.tracks.data())].all)
+            {
+                auto* o = new DynamicObject();
+                o->setProperty ("fx", sd.fxId); o->setProperty ("db", sd.db); o->setProperty ("pre", sd.pre);
+                info[i]->getProperty ("mandate").getArray()->add (var (o));
+                chains = true;
+            }
     for (int src : wetFrom)
     {
         if (! good) break;
@@ -142,7 +204,7 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         for (size_t f = 0; f < N; ++f)
         {
             auto& fx = project.tracks[f];
-            if (! fx.fx || project.isOff (fx)) continue;
+            if (! fx.fx || live[f].all || project.isOff (fx)) continue;
             auto* sd = t.findSend (fx.fxId);
             if (sd == nullptr || sd->db <= -60.0f) continue;
             const auto name = "e" + String (src) + "_" + String (fx.fxId) + ".flac";
@@ -163,7 +225,7 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         for (size_t f = 0; f < N; ++f)
         {
             auto& fx = project.tracks[f];
-            if (! fx.fx || project.isOff (fx)) continue;
+            if (! fx.fx || live[f].all || project.isOff (fx)) continue;
             bool any = false;
             for (size_t i = 0; i < N; ++i) if (opt.tracks[i] && ! opt.wet[i] && ! project.tracks[i].fx) if (auto* sd = project.tracks[i].findSend (fx.fxId)) any = any || sd->db > -60.0f;
             if (any && ! open (w[(int) f], "c_" + String (fx.fxId) + ".flac")) good = false;
@@ -186,15 +248,17 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         auto& fx = project.tracks[f];
         if (! fx.fx || project.isOff (fx)) continue;
         StringArray names;
-        for (auto& ps : fx.plugins) if (ps.activeId().isNotEmpty() && ! ps.bypass) names.add (ps.activeName());
+        for (int s = 0; s < live[f].from; ++s) if (auto& ps = fx.plugins[(size_t) s]; ps.activeId().isNotEmpty() && ! ps.bypass) names.add (ps.activeName());
         auto* o = new DynamicObject();
         o->setProperty ("id", fx.fxId); o->setProperty ("nome", fx.name); o->setProperty ("plugin", names.joinIntoString (", "));
         o->setProperty ("volume", fx.volumeDb); o->setProperty ("pan", fx.pan); o->setProperty ("mute", fx.mute);
         if (tmp.getChildFile ("c_" + String (fx.fxId) + ".flac").existsAsFile()) o->setProperty ("comune", "c_" + String (fx.fxId) + ".flac");
+        if (live[f].all) { o->setProperty ("vivo", true); chains = true; }
+        if (auto ch = chainOf (engine, fx, (int) f, live[f]); ! ch.isEmpty()) { o->setProperty ("catena", ch); chains = true; }
         jf.add (var (o));
     }
     auto* j = new DynamicObject();
-    j->setProperty ("palco", 1);
+    j->setProperty ("palco", chains ? 2 : 1);                  // 2: serve l'app V2
     j->setProperty ("id", Uuid().toString());
     j->setProperty ("titolo", opt.title);
     j->setProperty ("progetto", project.name);
@@ -254,7 +318,7 @@ AndroidPanel::AndroidPanel (AudioEngine& e, Project& p, int64 s, int64 en) : eng
     size.setFont (FontOptions (16.0f, Font::bold));
     lWet.setJustificationType (Justification::centredRight);
     lWet.setColour (Label::textColourId, col::dim); note.setColour (Label::textColourId, col::dim);
-    note.setText (TR ("I plugin restano sul computer: ogni traccia parte con il suo suono gi\xc3\xa0 dentro. Nell'app regoli volumi, pan, EQ, dinamica, riverbero, eco e mandate. Il progetto qui non cambia."), dontSendNotification);
+    note.setText (TR ("I plugin esterni restano sul computer: il loro suono \xc3\xa8 gi\xc3\xa0 dentro le tracce. Gli effetti di PalcoDaw messi dopo di loro restano regolabili nell'app. Il progetto qui non cambia."), dontSendNotification);
     note.setJustificationType (Justification::topLeft);
     rangeBox.addItem (TR ("Tutto il progetto"), 1);
     if (selE > selS) rangeBox.addItem (TR ("Selezione sulla timeline"), 2);
@@ -276,7 +340,7 @@ AndroidPanel::AndroidPanel (AudioEngine& e, Project& p, int64 s, int64 en) : eng
         a->onClick = [this] { sync(); };
         holder.addAndMakeVisible (a);
         auto* w = wet.add (new ToggleButton());
-        const bool has = sends (t);
+        const bool has = sends (project, t, true);
         w->setToggleState (has, dontSendNotification);
         w->setVisible (has);
         w->setTooltip (TR ("Acceso: nell'app regoli quanto effetto ha questa traccia. Spento: il file pesa meno e l'effetto resta com'\xc3\xa8, insieme a quello delle altre."));

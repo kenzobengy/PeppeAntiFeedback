@@ -1,4 +1,5 @@
 #include "PluginHost.h"
+#include "OurPlugins.h"
 #include "Lang.h"
 #include "Diag.h"
 #include "Edition.h"
@@ -8,6 +9,7 @@ using namespace juce;
 PluginHost::PluginHost()
 {
     formats.addDefaultFormats();
+    formats.addFormat (new OurFormat());
     loadList();
 }
 
