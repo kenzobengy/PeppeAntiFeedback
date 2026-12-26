@@ -1,16 +1,20 @@
-name: PalcoDaw Mix (Android)
+name: Prova timeline
 # compila e prova l'app; la firma vera e la pubblicazione si fanno a parte, la chiave non sta qui
 on:
   push:
-    branches: [ main ]
-    paths: [ 'PalcoMix/app/**', 'PalcoMix/tools/**', 'PalcoMix/*.gradle', 'PeppeDaw/Source/OurFx.h' ]
+    branches: [ prova-v6 ]
 permissions:
   contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix: { v: [tinta, fermi, muto, verticale, nomeglio, niente] }
     steps:
       - uses: actions/checkout@v4
+      - run: ./variante.sh ${{ matrix.v }}
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
@@ -29,13 +33,6 @@ jobs:
           cp $ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar ../ && ls -la ..
       - name: Brano di prova
         run: sudo apt-get install -y ffmpeg > /dev/null && python3 PalcoMix/tools/brano_prova.py prova.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mix-apk
-          path: |
-            PalcoDawMix.apk
-            apksigner.jar
-          retention-days: 3
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -49,20 +46,3 @@ jobs:
           profile: pixel_c
           disable-animations: true
           script: ./PalcoMix/tools/prova_emulatore.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mix-prova
-          path: |
-            foto_*.png
-            registro.txt
-            u.xml
-          retention-days: 3
-      # bozza privata: serve solo per prendere l'app da firmare e le foto della prova
-      - name: Bozza
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view mix-bozza-${{ github.run_number }} > /dev/null 2>&1 || gh release create mix-bozza-${{ github.run_number }} --draft --title "Bozza di lavoro" --notes "Non pubblicata"
-          gh release upload mix-bozza-${{ github.run_number }} PalcoDawMix.apk apksigner.jar foto_*.png registro.txt u.xml --clobber || true
