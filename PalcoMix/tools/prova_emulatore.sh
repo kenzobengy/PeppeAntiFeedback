@@ -48,6 +48,7 @@ u
 # audio importato: si sceglie un mp3 dalla finestra di Android, nasce una traccia nuova
 ffmpeg -v error -y -f lavfi -i 'sine=330:d=5:r=44100' -ac 2 coro.mp3; adb push coro.mp3 /sdcard/Download/coro.mp3; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/coro.mp3; sleep 2
 adb shell input tap 2494 108; sleep 2; adb shell input tap 1280 681; sleep 6; adb exec-out screencap -p > foto_d_scegli.png; u
+grep -q 'coro.mp3' u.xml || { python3 PalcoMix/tools/tocca.py 'Show roots'; sleep 3; u; python3 PalcoMix/tools/tocca.py Downloads; sleep 4; u; adb exec-out screencap -p > foto_d_scegli.png; }
 python3 PalcoMix/tools/tocca.py coro.mp3 || python3 PalcoMix/tools/tocca.py coro || { sed -e 's/></>\n</g' u.xml | grep -oE '(text|content-desc)="[^"]+"' | head -60; exit 1; }
 for k in $(seq 1 10); do sleep 3; adb logcat -d | grep -q palcomix-audio && break; done; sleep 4; adb exec-out screencap -p > foto_e_importata.png
 adb logcat -d | grep 'palcomix-audio: t-1 x0 2[34][0-9]* stereo' || { adb logcat -d | grep palcomix-audio; exit 1; }
