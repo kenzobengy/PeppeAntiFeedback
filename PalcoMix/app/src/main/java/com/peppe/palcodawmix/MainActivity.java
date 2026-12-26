@@ -1,6 +1,7 @@
 package com.peppe.palcodawmix;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.*;
 import android.media.*;
 import android.net.Uri;
@@ -264,15 +265,98 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
             return android.util.Base64.encodeToString(o, android.util.Base64.NO_WRAP);
         }
-        /** onda di una traccia fra due campioni */
-        @JavascriptInterface public String wave(int t, double a, double b, int cols) {
+        /** onda di una traccia fra due campioni; clean = con sopra i tratti puliti */
+        @JavascriptInterface public String wave(int t, double a, double b, int cols, boolean clean) {
             Player p = player;
             if (p == null) return "";
             try {
-                JSONObject j = p.song.getJSONArray("tracce").getJSONObject(t);
-                return android.util.Base64.encodeToString(Native.wave(new File(song(p.id), j.getString("file")).getPath(), j.optBoolean("mono"), (float) p.song.getDouble("guadagno"), 2048, (long) a, (long) b, cols), android.util.Base64.NO_WRAP);
-            } catch (JSONException e) { return ""; }
+                final boolean m = p.mono(t);
+                byte[] o = Native.wave(p.file(t).getPath(), m, p.head(), 2048, (long) a, (long) b, cols);
+                if (clean) for (File f : p.parts(t)) {
+                    final double per = (b - a) / cols; final long at = Player.at(f), len = f.length() / (m ? 3 : 6);
+                    final int c0 = (int) Math.max(0, Math.ceil((at - a) / per)), c1 = (int) Math.min(cols, Math.floor((at + len - a) / per));
+                    if (c1 <= c0) continue;
+                    byte[] q = Native.wave(f.getPath(), m, p.head(), 2048, (long) (a + c0 * per) - at < 0 ? 0 : (long) (a + c0 * per) - at, (long) (a + c1 * per) - at, c1 - c0);
+                    System.arraycopy(q, 0, o, c0, q.length);
+                }
+                return android.util.Base64.encodeToString(o, android.util.Base64.NO_WRAP);
+            } catch (Exception e) { return ""; }
         }
+
+        // ------------------------------------------------------------ Pulisci
+        private long job; private int jobTrack = -1; private Player jobOf;                    // solo dal filo di lavoro
+        private long job(Player p, int t) throws JSONException {
+            if (job != 0 && jobTrack == t && jobOf == p) return job;
+            if (job != 0) Native.cleanFree(job);
+            final int n = p.count(); String[] f = new String[n]; boolean[] m = new boolean[n];
+            for (int i = 0, k = 1; i < n; i++) { int at = i == t ? 0 : k++; f[at] = p.file(i).getPath(); m[at] = p.mono(i); }
+            jobTrack = t; jobOf = p;
+            return job = Native.cleanNew(f, m, p.head(), p.rate, p.length);
+        }
+        private float[] nums(String s) { if (s.isEmpty()) return new float[0]; String[] l = s.split(","); float[] v = new float[l.length]; for (int i = 0; i < l.length; i++) v[i] = Float.parseFloat(l[i]); return v; }
+        /** quali tracce hanno gia una pulizia: "0,2" */
+        @JavascriptInterface public String cleaned() { Player p = player; StringBuilder s = new StringBuilder(); if (p != null) for (int i = 0; i < p.count(); i++) if (!p.parts(i).isEmpty()) s.append(s.length() > 0 ? "," : "").append(i); return s.toString(); }
+        /** ascolta le altre tracce e dice chi contiene cosa: "sporca,forte,..." nell'ordine delle altre tracce */
+        @JavascriptInterface public void cleanGuess(int t) {
+            final Player p = player; if (p == null) return;
+            cancel = false;
+            work.execute(() -> {
+                String r = "";
+                try { r = list(Native.cleanGuess(job(p, t), x -> { js("UI.cleanStep(" + x + ")"); return !cancel && player == p; })); } catch (Exception ignored) { }
+                js("UI.cleanGuess(" + t + "," + q(r) + ")");
+            });
+        }
+        /** prova di 15 secondi da 'at' (campioni della registrazione) */
+        @JavascriptInterface public void cleanTry(int t, String set, double at, int len, float amount) {
+            final Player p = player; if (p == null) return;
+            cancel = false;
+            work.execute(() -> {
+                boolean ok = false;
+                try {
+                    final long j = job(p, t); final String f = new File(p.dir, "prova.pcm").getPath();
+                    Native.cleanSet(j, nums(set));
+                    ok = Native.cleanTry(j, (long) at, len, x -> !cancel && player == p) && Native.cleanHear(j, amount, f);
+                    if (ok) p.trial(t, f, (long) at, true);
+                } catch (Exception ignored) { }
+                js("UI.cleanTried(" + t + "," + ok + ")");
+            });
+        }
+        @JavascriptInterface public void cleanHear(int t, float amount, double at, boolean on) {
+            final Player p = player; if (p == null) return;
+            work.execute(() -> { try { final String f = new File(p.dir, "prova.pcm").getPath(); if (jobTrack == t && jobOf == p && Native.cleanHear(job, amount, f)) p.trial(t, f, (long) at, on); } catch (Exception ignored) { } });
+        }
+        @JavascriptInterface public void cleanOn(int t, boolean on) { Player p = player; if (p != null) try { p.trial(t, "", 0, on); } catch (JSONException ignored) { } }
+        @JavascriptInterface public void cleanAll(int t, String set, double a, double b, float amount) {
+            final Player p = player; if (p == null) return;
+            cancel = false;
+            work.execute(() -> {
+                busy = true; String err = "";
+                try {
+                    final long from = (long) a, to = Math.min(p.length, (long) b); final boolean whole = from == 0 && to >= p.length, m = p.mono(t);
+                    if (p.dir.getUsableSpace() < (to - from) * (m ? 3 : 6) + (100L << 20)) err = "spazio";
+                    else {
+                        final List<File> old = p.parts(t); final int n = old.isEmpty() ? 1 : Player.num(old.get(old.size() - 1)) + 1;
+                        final File f = new File(p.file(t).getPath() + ".p" + n + "_" + from);
+                        // quanta memoria chiede un filo: cresce con le tracce
+                        final ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo(); ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
+                        final int threads = Math.max(1, Math.min(Math.min(4, Runtime.getRuntime().availableProcessors() / 2), (int) (mi.availMem * 0.6 / ((p.count() * 2 + 6) * 25e6))));
+                        final long j = job(p, t), t0 = SystemClock.elapsedRealtime();
+                        Native.cleanSet(j, nums(set));
+                        err = Native.cleanAll(j, from, to, amount, f.getPath(), threads, x -> {
+                            final double sec = (SystemClock.elapsedRealtime() - t0) / 1000.0; final int left = (int) Math.ceil(sec / Math.max(x, 0.001) * (1 - x) / 60);
+                            progress("Pulisco la traccia..." + (sec > 8 && x > 0.01 ? (left > 1 ? " ancora " + left + " minuti circa" : " quasi un minuto") : ""), x); return !cancel && player == p; });
+                        if (err.isEmpty()) {
+                            android.util.Log.i("palcomix-pulisci", (to - from) / p.rate + " s in " + (SystemClock.elapsedRealtime() - t0) / 1000.0 + " s, fili " + threads);
+                            if (whole) for (File o : old) { new File(o.getPath() + ".pk").delete(); o.delete(); }
+                            p.loadParts(t);
+                        }
+                    }
+                } catch (Exception e) { err = "errore"; }
+                busy = false;
+                js("UI.cleaned(" + t + "," + q(err) + ")");
+            });
+        }
+
         /** misura i livelli di tutte le tracce (una volta sola, poi restano su file) */
         @JavascriptInterface public void measureLevels() {
             final Player p = player;

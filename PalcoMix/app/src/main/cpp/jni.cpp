@@ -1,5 +1,6 @@
 #define DR_FLAC_IMPLEMENTATION
 #include "files.h"
+#include "clean.h"
 #include <jni.h>
 using pm::Mixer;
 static std::string str (JNIEnv* e, jstring s) { const char* c = e->GetStringUTFChars (s, nullptr); std::string r (c); e->ReleaseStringUTFChars (s, c); return r; }
@@ -44,3 +45,39 @@ F (void, cuts) (JNIEnv* e, jclass, jlong h, jstring who, jboolean whole, jlongAr
 F (jbyteArray, wave) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint per, jlong a, jlong b, jint cols) { const auto v = pm::wave (str (e, path), mono, head, per, a, b, cols); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
 F (jbyteArray, levels) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint frame, jobject cb) { const auto v = pm::levels (str (e, path), mono, head, frame, Cb (e, cb)); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
 F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }
+
+// ---------------------------------------------------------------- Pulisci
+struct Job { pm::clean::Cleaner c; std::shared_ptr<pm::clean::Cleaner::Piece> piece; int64_t at = 0; };
+static Job* J (jlong h) { return reinterpret_cast<Job*> (h); }
+F (jlong, cleanNew) (JNIEnv* e, jclass, jobjectArray paths, jbooleanArray mono, jfloat head, jdouble sr, jlong len)        // la prima e quella da pulire
+{
+    auto* j = new Job { { sr, head, len }, nullptr, 0 }; const jsize n = e->GetArrayLength (paths); std::vector<jboolean> m ((size_t) n); e->GetBooleanArrayRegion (mono, 0, n, m.data());
+    for (jsize i = 0; i < n; ++i) { auto p = static_cast<jstring> (e->GetObjectArrayElement (paths, i)); pm::clean::Cleaner::Source s; s.path = str (e, p); s.mono = m[(size_t) i]; e->DeleteLocalRef (p); if (i == 0) { j->c.target = s; j->c.channels = s.mono ? 1 : 2; } else j->c.refs.push_back (s); }
+    return reinterpret_cast<jlong> (j);
+}
+F (void, cleanFree) (JNIEnv*, jclass, jlong h) { delete J (h); }
+// ascolta le tracce: per ognuna, 1 se contiene anche quella da pulire, e quanto e forte. Vuoto = annullato
+F (jfloatArray, cleanGuess) (JNIEnv* e, jclass, jlong h, jobject cb)
+{
+    const Cb go (e, cb); bool stop = false; int k = 0; J (h)->c.guess ([&] { if (! stop && ! go (std::min (0.95f, (float) k++ / (float) (9 * J (h)->c.refs.size() + 1)))) stop = true; return stop; });
+    std::vector<float> v; if (! stop) for (auto& s : J (h)->c.refs) { v.push_back (s.dirty); v.push_back (s.loud); } return arr (e, v);
+}
+F (void, cleanSet) (JNIEnv* e, jclass, jlong h, jfloatArray a)                                                              // per ogni traccia: togli, sporca, forte
+{
+    std::vector<float> v ((size_t) e->GetArrayLength (a)); e->GetFloatArrayRegion (a, 0, (jsize) v.size(), v.data()); auto& r = J (h)->c.refs;
+    for (size_t i = 0; i < r.size() && 3 * i + 2 < v.size(); ++i) { r[i].use = v[3 * i] > 0.5f; r[i].dirty = v[3 * i + 1] > 0.5f; r[i].loud = v[3 * i + 2]; } J (h)->piece.reset();
+}
+F (jboolean, cleanTry) (JNIEnv* e, jclass, jlong h, jlong at, jint len, jobject cb) { const Cb go (e, cb); J (h)->at = at; try { J (h)->piece = J (h)->c.analyse (at, len, [&] { return ! go (0); }); } catch (const std::bad_alloc&) { J (h)->piece.reset(); } return J (h)->piece != nullptr; }
+F (jboolean, cleanHear) (JNIEnv* e, jclass, jlong h, jfloat amount, jstring out)
+{
+    if (J (h)->piece == nullptr) return false; std::vector<std::vector<float>> o; pm::clean::Cleaner::render (*J (h)->piece, amount, o); if (o.empty()) return false;
+    pm::clean::PcmWriter w (str (e, out), o.size() == 1, J (h)->c.head); const bool ok = w.put (o[0].data(), o.back().data(), (int) o[0].size()); return w.close (ok);
+}
+F (jstring, cleanAll) (JNIEnv* e, jclass, jlong h, jlong a, jlong b, jfloat amount, jstring out, jint threads, jobject cb) { auto& c = J (h)->c; c.from_ = a; c.to = b; J (h)->piece.reset(); return e->NewStringUTF (c.cleanAll (str (e, out), amount, threads, Cb (e, cb)).c_str()); }
+F (void, parts) (JNIEnv* e, jclass, jlong h, jint t, jobjectArray files, jlongArray at, jboolean mono)
+{
+    std::vector<pm::Source::Part> v; const jsize n = e->GetArrayLength (files); std::vector<jlong> p ((size_t) n); e->GetLongArrayRegion (at, 0, n, p.data());
+    for (jsize i = 0; i < n; ++i) { auto s = static_cast<jstring> (e->GetObjectArrayElement (files, i)); auto f = std::make_unique<pm::Pcm> (str (e, s), mono); e->DeleteLocalRef (s); if (f->ok()) { pm::Source::Part q; q.f = std::move (f); q.at = p[(size_t) i]; v.push_back (std::move (q)); } }
+    M (h)->setParts (t, std::move (v));
+}
+F (void, trial) (JNIEnv* e, jclass, jlong h, jint t, jstring file, jlong at, jboolean mono, jboolean on) { const auto p = str (e, file); std::unique_ptr<pm::Pcm> f; if (! p.empty()) { f = std::make_unique<pm::Pcm> (p, mono); if (! f->ok()) f.reset(); } M (h)->setTrial (t, std::move (f), at, on); }

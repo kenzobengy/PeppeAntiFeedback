@@ -91,6 +91,7 @@ inline std::string bounce (Mixer& m, const std::string& out, double sr, int64_t 
     float gain = 1;
     auto pass = [&] (const std::function<bool (const float*, int)>& sink, float p0, float p1) {
         m.setLoop (0, 0); m.seek (from);
+        struct Quiet { Mixer& x; Quiet (Mixer& y) : x (y) { x.noClick = true; } ~Quiet() { x.noClick = false; } } hush (m);
         int skip = m.latency(); int64_t left = total;
         while (left > 0) { m.render (b.data(), N); const int s = std::min (skip, N), k = (int) std::min<int64_t> (N - s, left); skip -= s; if (k > 0 && ! sink (b.data() + 2 * s, k)) return false; left -= k; if (! progress (p0 + (p1 - p0) * (float) (1.0 - (double) left / (double) total))) return false; }
         return true;

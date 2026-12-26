@@ -10,12 +10,14 @@ final class Player {
     final double rate;
     final long length;
     final JSONObject song;
+    final File dir;
     private long h;
     private Thread thread;
     private volatile boolean playing;
     private volatile float cpu;
 
     Player(File dir, JSONObject j) throws Exception {
+        this.dir = dir;
         song = j;
         id = j.getString("id");
         rate = j.getDouble("frequenza");
@@ -37,8 +39,31 @@ final class Player {
                     if (fx.getJSONObject(f).getInt("id") == s.getInt("fx"))
                         need(Native.addWet(h, i, f, s.has("file") ? new File(dir, s.getString("file")).getPath() : "", s.optBoolean("pre")));
             }
+            loadParts(i);
         }
     }
+
+    // ------------------------------------------------ Pulisci: tratti puliti accanto alla registrazione, "t0.flac.p<numero>_<inizio>"
+    File file(int t) throws JSONException { return new File(dir, song.getJSONArray("tracce").getJSONObject(t).getString("file")); }
+    boolean mono(int t) throws JSONException { return song.getJSONArray("tracce").getJSONObject(t).optBoolean("mono"); }
+    int count() { return song.optJSONArray("tracce").length(); }
+    float head() { return (float) song.optDouble("guadagno", 1); }
+    static int num(File f) { String n = f.getName(); n = n.substring(n.lastIndexOf(".p") + 2); return Integer.parseInt(n.substring(0, n.indexOf('_'))); }
+    static long at(File f) { String n = f.getName(); return Long.parseLong(n.substring(n.lastIndexOf('_') + 1)); }
+    java.util.List<File> parts(int t) {
+        java.util.List<File> l = new java.util.ArrayList<>();
+        try { String n = file(t).getName(); File[] a = dir.listFiles((d, x) -> x.startsWith(n) && x.substring(n.length()).matches("\\.p\\d+_\\d+")); if (a != null) java.util.Collections.addAll(l, a); } catch (JSONException ignored) { }
+        l.sort((x, y) -> num(x) - num(y));
+        return l;
+    }
+    void loadParts(int t) throws JSONException {
+        java.util.List<File> l = parts(t);
+        String[] f = new String[l.size()]; long[] at = new long[f.length];
+        for (int i = 0; i < f.length; i++) { f[i] = l.get(i).getPath(); at[i] = at(l.get(i)); }
+        final boolean m = mono(t);
+        synchronized (this) { if (h != 0) Native.parts(h, t, f, at, m); }
+    }
+    synchronized void trial(int t, String f, long at, boolean on) throws JSONException { if (h != 0) Native.trial(h, t, f, at, mono(t), on); }
 
     private void need(boolean ok) throws Exception { if (!ok) { close(); throw new Exception("file mancante"); } }
 

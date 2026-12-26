@@ -26,4 +26,15 @@ final class Native {
     static native byte[] levels(String path, boolean mono, float head, int frame, Step cb);
     static native boolean unpack(String in, String out, boolean mono, float head, int perPeak, Step cb);
     static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, Step cb);
+
+    // Pulisci
+    static native long cleanNew(String[] paths, boolean[] mono, float head, double rate, long len);
+    static native void cleanFree(long j);
+    static native float[] cleanGuess(long j, Step cb);
+    static native void cleanSet(long j, float[] useDirtyLoud);
+    static native boolean cleanTry(long j, long at, int len, Step cb);
+    static native boolean cleanHear(long j, float amount, String out);
+    static native String cleanAll(long j, long a, long b, float amount, String out, int threads, Step cb);
+    static native void parts(long h, int track, String[] files, long[] at, boolean mono);
+    static native void trial(long h, int track, String file, long at, boolean mono, boolean on);
 }

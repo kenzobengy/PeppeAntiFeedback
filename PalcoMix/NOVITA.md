@@ -1,5 +1,13 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V6:
+- Timeline come quella di PalcoDaw: su ogni traccia volume, livello, M, S, effetti e Pulisci. Ci sono anche gli effetti condivisi
+- Pulisci: l'aspirapolvere passa dalla traccia pulita all'originale, i tre puntini aprono le opzioni
+- FX: gli effetti in ordine, si accendono, si spostano, si aprono e si aggiungono da lì
+- Menu della traccia: nome, colore, icona, ordine, vista ridotta, mono, disattiva, elimina
+- Battute, griglia, tempo, metronomo, selezione sul righello, Ripeti, Taglia, Duplica
+- "Taglia" adesso si chiama "Dividi", come sul computer. "Taglia" mette il pezzo da parte per incollarlo
+
 Novità della V5:
 - Livella i cambi di gain: trova dove il livello di una traccia è cambiato durante la registrazione e lo pareggia, un punto alla volta e con il tuo ok
 - Punti saturi segnati in rosso
