@@ -5,6 +5,8 @@ P=com.peppe.palcodawmix
 adb root; sleep 3; adb wait-for-device
 adb install -r PalcoDawMix.apk || exit 1
 adb logcat -c
+(adb logcat > registro_vivo.txt 2>&1 &)
+vivo() { adb get-state >/dev/null 2>&1 || { echo 'emulatore fermo'; tail -c 60000 registro_vivo.txt | grep -vE 'Bluetooth|bt_' | tail -150; exit 1; }; }
 adb shell am start -W -n $P/.MainActivity; sleep 6
 adb exec-out screencap -p > foto_1_elenco.png
 U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
@@ -24,11 +26,13 @@ sleep 5
 adb exec-out screencap -p > foto_3_play.png
 python3 PalcoMix/tools/tocca.py 'Basso'; sleep 6; adb exec-out screencap -p > foto_5_ampli.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
-python3 PalcoMix/tools/tocca.py Timeline; sleep 4; adb shell input tap 1100 800; sleep 2; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; python3 PalcoMix/tools/tocca.py Dividi; sleep 3; adb exec-out screencap -p > foto_6_timeline.png; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; python3 PalcoMix/tools/tocca.py Livella; sleep 6; adb exec-out screencap -p > foto_7_livella.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
+python3 PalcoMix/tools/tocca.py Timeline; sleep 4; adb exec-out screencap -p > foto_5b_timeline.png; adb shell input tap 1100 800; sleep 2; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; vivo; python3 PalcoMix/tools/tocca.py Dividi; sleep 3; adb exec-out screencap -p > foto_6_timeline.png; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; python3 PalcoMix/tools/tocca.py Livella; sleep 6; adb exec-out screencap -p > foto_7_livella.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
+vivo
 # Pulisci: opzioni, ascolto delle tracce, prova di 15 secondi, pulizia vera
 u() { adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; }
 python3 PalcoMix/tools/tocca.py 'Opzioni di Pulisci'; for k in 1 2 3 4 5 6; do sleep 5; u; grep -q 'Ascolta 15 secondi' u.xml && break; done
 python3 PalcoMix/tools/tocca.py 'Ascolta 15 secondi'; sleep 12; adb exec-out screencap -p > foto_8_pulisci.png; u; python3 PalcoMix/tools/tocca.py Ferma; sleep 2; u; python3 PalcoMix/tools/tocca.py 'Pulisci la traccia'
+vivo
 for k in $(seq 1 20); do sleep 5; adb logcat -d | grep -q palcomix-pulisci && break; done; sleep 2; adb exec-out screencap -p > foto_9_pulita.png
 adb logcat -d | grep palcomix-pulisci || exit 1
 adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001 | grep -E 'flac\.p1_0$' || exit 1
