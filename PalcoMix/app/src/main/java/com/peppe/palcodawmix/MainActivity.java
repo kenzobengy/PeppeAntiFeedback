@@ -463,11 +463,11 @@ public final class MainActivity extends Activity {
         }
 
         // ------------------------------------------------------------ strumenti SF2
-        @JavascriptInterface public String fonts() { JSONArray a = new JSONArray(); String[] l = sounds(2).list(); if (l != null) { Arrays.sort(l, String.CASE_INSENSITIVE_ORDER); for (String n : l) if (n.toLowerCase(Locale.ROOT).endsWith(".sf2")) a.put(n); } return a.toString(); }
-        @JavascriptInterface public void deleteFont(String n) { new File(sounds(2), new File(n).getName()).delete(); }
+        @JavascriptInterface public String fonts() { JSONArray a = new JSONArray(); String[] l = MainActivity.this.sounds(2).list(); if (l != null) { Arrays.sort(l, String.CASE_INSENSITIVE_ORDER); for (String n : l) if (n.toLowerCase(Locale.ROOT).endsWith(".sf2")) a.put(n); } return a.toString(); }
+        @JavascriptInterface public void deleteFont(String n) { new File(MainActivity.this.sounds(2), new File(n).getName()).delete(); }
         @JavascriptInterface public void pickFont() { runOnUiThread(() -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 4); } catch (ActivityNotFoundException e) { js("UI.say(" + q("Non trovo l'app per scegliere i file.") + ")"); } }); }
         /** i suoni dentro un SF2, in un altro filo: un file grande ci mette qualche secondo */
-        @JavascriptInterface public void fontSounds(String n) { new Thread(() -> js("UI.fontSounds(" + q(n) + "," + q(Native.fontList(new File(sounds(2), new File(n).getName()).getPath())) + ")")).start(); }
+        @JavascriptInterface public void fontSounds(String n) { new Thread(() -> js("UI.fontSounds(" + q(n) + "," + q(Native.fontList(new File(MainActivity.this.sounds(2), new File(n).getName()).getPath())) + ")")).start(); }
         /** forza di tutte le note registrate; vuoto = questa traccia non si puo rifare */
         @JavascriptInterface public String velocities(int t) {
             Player p = player; if (p == null) return "";
@@ -494,7 +494,7 @@ public final class MainActivity extends Activity {
                             else {
                                 final long t0 = SystemClock.elapsedRealtime();
                                 final float[] v = { (float) o.optDouble("banco"), (float) o.optDouble("suono"), (float) o.optDouble("volume"), (float) o.optDouble("attacco"), (float) o.optDouble("rilascio", 100), (float) o.optDouble("trasponi"), (float) o.optDouble("soglia", 1), (float) o.optDouble("doppi") };
-                                err = Native.renderNotes(new File(sounds(2), new File(o.optString("sf2")).getName()).getPath(), v, new File(p.dir, "t" + p.song.getJSONArray("tracce").getJSONObject(t).getInt("id") + ".note").getPath(), p.rate, p.head(), p.length, f.getPath(), x -> { js("UI.midiStep(" + t + "," + x + ")"); return player == p && turn.get(t) == mine; });
+                                err = Native.renderNotes(new File(MainActivity.this.sounds(2), new File(o.optString("sf2")).getName()).getPath(), v, new File(p.dir, "t" + p.song.getJSONArray("tracce").getJSONObject(t).getInt("id") + ".note").getPath(), p.rate, p.head(), p.length, f.getPath(), x -> { js("UI.midiStep(" + t + "," + x + ")"); return player == p && turn.get(t) == mine; });
                                 android.util.Log.i("palcomix-sf2", "t" + t + " '" + err + "' " + p.length / p.rate + " s in " + (SystemClock.elapsedRealtime() - t0) / 1000.0 + " s");
                             }
                         }
