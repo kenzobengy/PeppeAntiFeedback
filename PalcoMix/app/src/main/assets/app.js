@@ -55,10 +55,13 @@ const doUndo=()=>jump(undo,redo),doRedo=()=>jump(redo,undo);
 // catena di partenza: quella del computer, con un EQ e una Dinamica pronti (fermi) se non ci sono
 function startChain(c,name){const ch=(c||[]).map(fromPc);if(!ch.some(n=>n.k==='eq')&&ch.length<MAXFX)ch.unshift(newFx('eq'));if(!ch.some(n=>n.k==='dyn')&&ch.length<MAXFX)ch.push({...newFx('dyn',name),on:0});return ch}
 // mix salvati con la V1
-function older(m){if(!(m.v>=2)){for(const t of m.tr){t.ch=[{k:'eq',...t.eq},{k:'dyn',...t.dyn}];delete t.eq;delete t.dyn}for(const f of m.fx)f.ch=[];m.v=2}return m}
+function older(m){if(!(m.v>=2)){for(const t of m.tr){t.ch=[{k:'eq',...t.eq},{k:'dyn',...t.dyn}];delete t.eq;delete t.dyn}for(const f of m.fx)f.ch=[];m.v=2}for(const k of['rev','echo'])m[k].on??=m.tr.some(t=>t[k]>-60)?1:0;return m}      // fino alla V7 riverbero ed eco c'erano sempre: restano dove si usano
+const OWN=[['rev','Riverbero (app)'],['echo','Echo / Delay (app)']],ownFx=()=>OWN.filter(([k])=>S[k].on);
+function addOwn(){dialog('Aggiungi un effetto condiviso',$('div',{class:'menu'},OWN.filter(([k])=>!S[k].on).map(([k,n])=>$('button',{onclick:()=>{closeDialog();edit(()=>S[k].on=1)}},n.replace(' (app)','')))),buttons(['Chiudi']))}
+const dropOwn=k=>edit(()=>{S[k].on=0;S.tr.forEach(t=>t[k]=-100);if(sel===k)sel=null});
 function fresh(j){return{v:2,bpm:j.bpm||120,num:+(j.battuta||'4/4').split('/')[0]||4,den:+(j.battuta||'4/4').split('/')[1]||4,loop:null,mk:j.marker.map(m=>({n:m.nome,s:m.pos/j.frequenza})),
  tr:j.tracce.map(t=>({...(t.midi?{midi:midiOf(t.midi)}:{}),vol:t.volume,pan:t.pan,mute:t.mute?1:0,solo:t.solo?1:0,ch:startChain(t.catena||(t.eq?[{k:'eq',on:1,lo:t.eq.bassi,mi:t.eq.medi,hi:t.eq.alti,mf:t.eq.freq}]:null),t.nome),w:Object.fromEntries(t.mandate.map(m=>[j.effetti.findIndex(f=>f.id===m.fx),m.db])),rev:-100,echo:-100})),
- fx:j.effetti.map(f=>({vol:f.volume,pan:f.pan,mute:f.mute?1:0,ch:(f.catena||[]).map(fromPc)})),rev:{vol:0,mute:0,preset:'Voce',...REV.Voce},echo:{vol:0,mute:0,preset:'Voce',...ECHO.Voce},master:{vol:j.master||0,lim:1,ceil:-1,mono:0}}}
+ fx:j.effetti.map(f=>({vol:f.volume,pan:f.pan,mute:f.mute?1:0,ch:(f.catena||[]).map(fromPc)})),rev:{on:0,vol:0,mute:0,preset:'Voce',...REV.Voce},echo:{on:0,vol:0,mute:0,preset:'Voce',...ECHO.Voce},master:{vol:j.master||0,lim:1,ceil:-1,mono:0}}}
 
 /* ---------- cursori: si trascinano da dove li prendi, doppio tocco = valore di partenza ---------- */
 function slider(o){const v=o.v&&!phone,e=$('div',{class:v?'fader':'hs'}),b=$('b'),f=$('em');e.append($('i'));if(v)for(const d of[12,6,0,-6,-12,-20,-30,-45]){const u=$('u');u.style.top=(1-toPos(d))*100+'%';e.append(u)}else e.append(f);e.append(b);
@@ -102,8 +105,8 @@ function screen_(){app.innerHTML='';const inner=$('div',{style:'flex:1;display:f
 function draw(){if(!song)return;const box=document.getElementById('strips');if(!box)return;document.getElementById('view').textContent=view==='mix'?'Timeline':'Mixer';const time=view==='time';app.classList.toggle('time',time);tempoLabel();box.style.display=time?'none':'';document.getElementById('tl').style.display=time?'':'none';if(time){meters={};document.getElementById('loop').classList.toggle('on',!!S.loop);panel();TL.build();clock();drawWave();return}const sx=box.scrollLeft,sy=box.scrollTop;box.innerHTML='';meters={};document.getElementById('loop').classList.toggle('on',!!S.loop);
  order().forEach(i=>box.append(strip(song.tracce[i],S.tr[i],'t'+i,i)));
  song.effetti.forEach((f,i)=>folder(box,'f'+i,f.nome,S.fx[i],"",S.tr.map((t,k)=>t.w[i]!=null&&!t.del?[song.tracce[k],()=>t.w[i],v=>t.w[i]=v,-10]:null)));
- folder(box,'rev','Riverbero (app)',S.rev,'',S.tr.map((t,k)=>!t.del&&[song.tracce[k],()=>t.rev,v=>t.rev=v,-10]));
- folder(box,'echo','Echo / Delay (app)',S.echo,'',S.tr.map((t,k)=>!t.del&&[song.tracce[k],()=>t.echo,v=>t.echo=v,-14]));
+ for(const[q,n]of ownFx())folder(box,q,n,S[q],'',S.tr.map((t,k)=>!t.del&&[song.tracce[k],()=>t[q],v=>t[q]=v,q==='rev'?-10:-14]));
+ if(ownFx().length<2)box.append($('div',{class:'st fx',style:phone?'':'align-self:flex-start'},$('button',{class:'fxb',onclick:addOwn},'+ Effetto')));
  box.append(master());box.scrollLeft=sx;box.scrollTop=sy;panel();clock();drawWave()}
 function meterBar(k){const s=$('s');meters[k]=s;return $('div',{class:'mt'},s)}
 function lane(o,key){const v=$('div',{class:'val'}),f=fader({...o,label:x=>v.textContent=db(x)});if(key&&!phone)f.append(meterBar(key));return[f,v]}
@@ -168,10 +171,10 @@ function panel(){document.getElementById('panel')?.remove();if(humOnly&&!sel){hu
  const inside=x=>x&&hd.after($('div',{class:'dim small',style:'padding:0 16px 8px'},'Già dentro il suono: '+x)),panOf=t=>phone?ctl('Pan',{get:()=>t.pan,set:v=>t.pan=v,min:-1,max:1,def:0,centre:0,snap:0,fmt:v=>Math.abs(v)<.01?'centro':Math.round(Math.abs(v)*100)+(v<0?' a sinistra':' a destra')}):null;
  if(sel[0]==='t'){const i=+sel.slice(1),t=S.tr[i],info=song.tracce[i];title.textContent=info.nome;inside(info.stampati);b.append(panOf(t));
   if(!chainUI(p,b,t,sel,info.nome,i)){const g=v=>v<=-60?'spenta':dB(v),o=(n,get,set,def)=>ctl(n,{get:()=>Math.max(-60,get()),set:v=>set(v<=-59.9?-100:v),pos:toPos,from:toDb,min:-60,max:12,def,fmt:g,end:draw});
-   song.effetti.forEach((f,k)=>{if(t.w[k]!=null)b.append(o(f.nome+(f.plugin?' ('+f.plugin+')':''),()=>t.w[k],v=>t.w[k]=v,song.tracce[i].mandate.find(m=>m.fx===f.id).db))});b.append(o('Riverbero dell\'app',()=>t.rev,v=>t.rev=v,-10),o('Echo / Delay dell\'app',()=>t.echo,v=>t.echo=v,-14),$('p',{class:'dim small',style:'margin-top:14px'},'Trascina da zero per far partire l\'effetto su questa traccia. Doppio tocco: valore di partenza.'))}}
+   song.effetti.forEach((f,k)=>{if(t.w[k]!=null)b.append(o(f.nome+(f.plugin?' ('+f.plugin+')':''),()=>t.w[k],v=>t.w[k]=v,song.tracce[i].mandate.find(m=>m.fx===f.id).db))});b.append(ownFx().map(([q,n])=>o(n,()=>t[q],v=>t[q]=v,q==='rev'?-10:-14)),$('p',{class:'dim small',style:'margin-top:14px'},ownFx().length||Object.keys(t.w).length?'Trascina da zero per far partire l\'effetto su questa traccia. Doppio tocco: valore di partenza.':'Nessun effetto condiviso. Aggiungilo dal mixer con + Effetto.'))}}
  if(/^f\d/.test(sel)){const i=+sel.slice(1),f=song.effetti[i];title.textContent=f.nome;inside(f.plugin);b.append(panOf(S.fx[i]));chainUI(p,b,S.fx[i],sel,f.nome,null)}
- if(sel==='rev'){title.textContent='Riverbero';b.append(UIFX.rev(S.rev))}
- if(sel==='echo'){title.textContent='Echo / Delay';b.append(UIFX.echo(S.echo))}
+ if(sel==='rev'){title.textContent='Riverbero';b.append(UIFX.rev(S.rev),$('div',{class:'sec row'},$('button',{class:'grow',onclick:()=>dropOwn('rev')},'Togli')))}
+ if(sel==='echo'){title.textContent='Echo / Delay';b.append(UIFX.echo(S.echo),$('div',{class:'sec row'},$('button',{class:'grow',onclick:()=>dropOwn('echo')},'Togli')))}
  if(sel==='master'){const m=S.master;title.textContent='Master';b.append($('div',{class:'row',style:'margin-top:12px'},$('span',{class:'grow'},'Limiter: non fa mai superare il tetto'),sw(m.lim,()=>m.lim=m.lim?0:1)),ctl('Tetto',{get:()=>m.ceil,set:v=>m.ceil=v,min:-6,max:0,step:.1,def:-1,fmt:v=>db(v)+' dB'}),$('div',{class:'row small dim',style:'margin-top:8px'},'Sta abbassando'),$('div',{class:'bar',style:'margin-top:6px'},meters.red=$('div')),$('p',{class:'dim small',style:'margin-top:14px'},'Per un mix più forte alza il fader del Master: il limiter ferma i picchi. Se la barra lavora sempre, torna un po\' indietro.'),$('div',{class:'sec row'},$('span',{class:'grow'},'Ascolto in mono (il file resta stereo)'),sw(m.mono,()=>m.mono=m.mono?0:1)));meters.redOf='m'}
  p.append(b);document.getElementById('strips').parentNode.append(p);b.scrollTop=y;panel.k=id();panel.y=y;b.onscroll=()=>{panel.y=b.scrollTop;panel.k=id()};const on=p.querySelector('.tabs .on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});tempo()}
 function fit(i,e){const v=A.measure(i).split(',').map(Number);if(v.length<3)return;e.floor=v[0];e.level=v[1]}

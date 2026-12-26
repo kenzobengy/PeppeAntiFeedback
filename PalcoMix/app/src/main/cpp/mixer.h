@@ -162,6 +162,15 @@ struct Chain
     void meter (std::vector<float>& v) const { const Node* d = see >= 0 && see < (int) maxNodes ? n[(size_t) see].get() : nullptr; if (d == nullptr || d->kind != Node::dyn) for (auto& p : n) if (p && p->kind == Node::dyn) { d = p.get(); break; } const bool ok = d != nullptr && d->kind == Node::dyn && d->on; v.push_back (ok ? d->dy.reduction : 0.0f); v.push_back (ok && d->dy.gateOpen ? 1.0f : 0.0f); }
 };
 
+// un effetto condiviso che non riceve niente e ha finito la coda smette di lavorare. Tre secondi: l'eco arriva a 2,5
+struct Rest
+{
+    int still = 1 << 30;
+    static float top (const float* l, const float* r, int n) { float p = 0; for (int i = 0; i < n; ++i) p = std::max (p, std::max (std::fabs (l[i]), std::fabs (r[i]))); return p; }
+    bool sleeps (const float* l, const float* r, int n, double sr) { if (top (l, r, n) > 1e-7f) still = 0; return still > (int) (sr * 3); }
+    void after (const float* l, const float* r, int n) { if (top (l, r, n) > 1e-6f) still = 0; else if (still < (1 << 30)) still += n; }
+};
+
 struct Smooth { float now = 0; bool first = true; void ramp (float to, int n, float& from, float& step) { if (first) { now = to; first = false; } from = now; step = (to - now) / (float) n; now = to; } };
 
 // una traccia: la registrazione, e sopra i tratti puliti da Pulisci. Si passa dall'una agli altri senza toccare la registrazione
@@ -360,7 +369,7 @@ private:
     {
         Source src; Cuts cuts; float db = 0, pan = 0, toRev = -100, toEcho = -100; bool mute = false, solo = false, off = false, mono = false; Chain chain; std::vector<Wet> wets; Smooth gl, gr, gRev, gEcho; float peak = 0;
     };
-    struct Fx { float db = 0, pan = 0, peak = 0; bool mute = false, solo = false; std::unique_ptr<Pcm> common; Cuts cuts; Chain chain; Smooth gl, gr; std::array<std::vector<float>, 2> b { std::vector<float> (maxN), std::vector<float> (maxN) }; };
+    struct Fx { float db = 0, pan = 0, peak = 0; bool mute = false, solo = false; std::unique_ptr<Pcm> common; Cuts cuts; Chain chain; Rest rest; Smooth gl, gr; std::array<std::vector<float>, 2> b { std::vector<float> (maxN), std::vector<float> (maxN) }; };
 
     static void add (float* d, const float* s, Smooth& g, float to, int n) { float a, st; g.ramp (to, n, a, st); if (a == 0 && st == 0) return; for (int i = 0; i < n; ++i) { d[i] += s[i] * a; a += st; } }
     static float panL (float p) { return std::cos ((p + 1) * (float) M_PI * 0.25f) * 1.41421356f; }
@@ -400,9 +409,10 @@ private:
                 Smooth c = s.g; add (fx[(size_t) s.fx]->b[0].data(), from[0].data(), c, to, n); add (fx[(size_t) s.fx]->b[1].data(), from[1].data(), s.g, to, n);
             }
         }
-        for (auto& f : fx) { f->chain.run (f->b[0].data(), f->b[1].data(), n, sr, y[0].data(), y[1].data()); const float v = f->mute || (fxSolo && ! f->solo) ? 0 : toGain (f->db); for (int i = 0; i < n; ++i) f->peak = std::max (f->peak, std::max (std::fabs (f->b[0][(size_t) i]), std::fabs (f->b[1][(size_t) i])) * v); add (m[0].data(), f->b[0].data(), f->gl, v * panL (f->pan), n); add (m[1].data(), f->b[1].data(), f->gr, v * panR (f->pan), n); }
+        for (auto& f : fx) { if (! f->rest.sleeps (f->b[0].data(), f->b[1].data(), n, sr)) { f->chain.run (f->b[0].data(), f->b[1].data(), n, sr, y[0].data(), y[1].data()); f->rest.after (f->b[0].data(), f->b[1].data(), n); } const float v = f->mute || (fxSolo && ! f->solo) ? 0 : toGain (f->db); for (int i = 0; i < n; ++i) f->peak = std::max (f->peak, std::max (std::fabs (f->b[0][(size_t) i]), std::fabs (f->b[1][(size_t) i])) * v); add (m[0].data(), f->b[0].data(), f->gl, v * panL (f->pan), n); add (m[1].data(), f->b[1].data(), f->gr, v * panR (f->pan), n); }
         rs.mix = 1; es.mix = 1;
-        rev.process (ri[0].data(), ri[1].data(), n, rs); echo.process (ei[0].data(), ei[1].data(), n, es);
+        if (! revRest.sleeps (ri[0].data(), ri[1].data(), n, sr)) { rev.process (ri[0].data(), ri[1].data(), n, rs); revRest.after (ri[0].data(), ri[1].data(), n); }
+        if (! echoRest.sleeps (ei[0].data(), ei[1].data(), n, sr)) { echo.process (ei[0].data(), ei[1].data(), n, es); echoRest.after (ei[0].data(), ei[1].data(), n); }
         auto top = [n] (auto& b, float v, float& pk) { for (int i = 0; i < n; ++i) pk = std::max (pk, std::max (std::fabs (b[0][(size_t) i]), std::fabs (b[1][(size_t) i])) * v); };
         { const float v = revMute || fxSolo ? 0 : toGain (revDb); top (ri, v, pRev); Smooth s = gRev; add (m[0].data(), ri[0].data(), s, v, n); add (m[1].data(), ri[1].data(), gRev, v, n); }
         { const float v = echoMute || fxSolo ? 0 : toGain (echoDb); top (ei, v, pEcho); Smooth s = gEcho; add (m[0].data(), ei[0].data(), s, v, n); add (m[1].data(), ei[1].data(), gEcho, v, n); }
@@ -436,7 +446,7 @@ private:
     double sr = 48000; int64_t length = 0, pos = 0, loopA = 0, loopB = 0; float head = 1; int L = 0; bool wantReset = false;
     std::vector<std::unique_ptr<Track>> tracks; std::vector<std::unique_ptr<Fx>> fx;
     std::array<std::vector<float>, 2> x, y, w, m, ri, ei, cq;
-    ourfx::Dynamics limiter; ourfx::Reverb rev; ourfx::Echo echo; ourfx::RevSet rs; ourfx::EchoSet es;
+    ourfx::Dynamics limiter; ourfx::Reverb rev; ourfx::Echo echo; ourfx::RevSet rs; ourfx::EchoSet es; Rest revRest, echoRest;
     float masterDb = 0, limCeil = -1, revDb = 0, echoDb = 0, mL = 0, mR = 0; bool limOn = true, mono = false, revMute = false, echoMute = false; Smooth gM, gRev, gEcho;
 };
 }

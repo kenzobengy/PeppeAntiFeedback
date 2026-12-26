@@ -1,5 +1,9 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V8:
+- Riverbero ed Echo / Delay dell'app non sono più già lì: trovi solo le mandate create in PalcoDaw. Se ne vuoi un'altra la aggiungi tu con + Effetto, e la togli con Togli
+- Un effetto condiviso che non riceve niente non lavora e non consuma CPU
+
 Novità della V7:
 - Lettore SF2: se in PalcoDaw una traccia MIDI suona con il Lettore SF2, qui trovi la scheda Suono. Cambi suono, carichi altri file .sf2, regoli volume, attacco e rilascio
 - Trasponi per semitoni o ottave, e Gate MIDI: toglie le note sfiorate e i doppi colpi. Le note registrate non cambiano
