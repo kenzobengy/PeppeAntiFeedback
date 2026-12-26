@@ -129,14 +129,14 @@ const TL=(()=>{
   g.font='600 12px Inter';let edge=-1;for(const m of S.mk.slice().sort((a,b)=>a.s-b.s)){const x=X(m.s*R());if(x<-200||x>w)continue;g.fillStyle=col('--orange');g.fillRect(x,0,1.5,h);if(x>edge){g.fillText(m.n,x+5,12);edge=x+10+g.measureText(m.n).width}}
   T.cursor();if(busy)requestAnimationFrame(()=>view==='time'&&paint())}
  T.paint=paint;
- T.cursor=()=>{if(!cv()||!W())return;const g=ctx(cv().children[1]),x=X(pos*R()),t=getComputedStyle(document.body).getPropertyValue('--text').trim();if(x<-8||x>W()+8)return;g.fillStyle=t;g.fillRect(x-1,0,2,H());g.beginPath();g.moveTo(x-9,0);g.lineTo(x+9,0);g.lineTo(x,13);g.fill()};
+ T.cursor=()=>{const c=cv();if(!c||!spp)return;const x=X(pos*R()),e=c.lastChild;if(x<-12||x>W()+12){e.style.opacity=0;return}e.style.opacity=1;e.style.transform='translateX('+(x-9).toFixed(1)+'px)'};
  T.follow=()=>{if(!cv()||!spp||tab)return;const x=X(pos*R());if(x>W()-30||x<0){x0=pos*R()-W()*.1*spp;view_()}};
  T.centre=()=>{if(!cv()||!spp)return;const x=X(pos*R());if(x<0||x>W()){x0=pos*R()-W()/2*spp;view_()}};
 
  /* ----- dita ----- */
  // le testate scorrono in su e in giu insieme alle tracce
  function scrollHeads(h){let s=null,skip=false;h.addEventListener('pointerdown',e=>{skip=false;s=e.target.closest('.hs')?null:{id:e.pointerId,y:e.clientY,y0,m:false}});h.addEventListener('pointermove',e=>{if(!s||e.pointerId!==s.id)return;if(!s.m&&Math.abs(e.clientY-s.y)<9)return;s.m=skip=true;y0=s.y0+s.y-e.clientY;view_()});const up=()=>s=null;h.addEventListener('pointerup',up);h.addEventListener('pointercancel',up);h.addEventListener('click',e=>{if(skip){e.stopPropagation();e.preventDefault();skip=false}},true)}
- function make(t){const c=$('div',{class:'cv'},$('canvas'),$('canvas'));t.append($('div',{class:'mid'},$('div',{class:'heads'}),c),$('div',{class:'tools'}));const f=new Map();let g=null;
+ function make(t){const c=$('div',{class:'cv'},$('canvas'),$('div',{class:'cur'}));t.append($('div',{class:'mid'},$('div',{class:'heads'}),c),$('div',{class:'tools'}));const f=new Map();let g=null;
   const at=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]},row=y=>{const r=rows.find(r=>y+y0>=r.y&&y+y0<r.y+r.h);return r&&r.i!=null?r.i:-1};scrollHeads(t.querySelector('.heads'));
   // si attacca a cursore, marker e bordi degli altri pezzi
   const snap=(p,skip)=>{const l=[0,D(),pos*R(),...S.mk.map(m=>m.s*R())];S.tr.forEach(o=>o.del||list(o).forEach(q=>{if(!skip(q))l.push(q.s,end(q))}));let b=p,d=9*spp;if(grid){b=gridAt(p);d=Math.min(Math.abs(b-p),d)}for(const v of l)if(Math.abs(v-p)<d){d=Math.abs(v-p);b=v}return Math.round(b)};
