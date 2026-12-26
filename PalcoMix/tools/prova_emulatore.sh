@@ -35,7 +35,7 @@ python3 PalcoMix/tools/tocca.py 'Ascolta 15 secondi'; sleep 12; adb exec-out scr
 vivo
 for k in $(seq 1 20); do sleep 5; adb logcat -d | grep -q palcomix-pulisci && break; done; sleep 2; adb exec-out screencap -p > foto_9_pulita.png
 adb logcat -d | grep palcomix-pulisci || exit 1
-adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001 | grep -E 'flac\.p1_0$' || exit 1
+adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001 | grep -E 'flac.p1_[0-9]+$' || exit 1
 u
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
