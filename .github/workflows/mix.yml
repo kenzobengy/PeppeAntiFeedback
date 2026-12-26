@@ -3,7 +3,7 @@ name: PalcoDaw Mix (Android)
 on:
   push:
     branches: [ main ]
-    paths: [ 'PalcoMix/app/**', 'PalcoMix/tools/**', 'PalcoMix/*.gradle', 'PeppeDaw/Source/OurFx.h' ]
+    paths: [ 'PalcoMix/app/**', 'PalcoMix/tools/**', 'PalcoMix/*.gradle', 'PeppeDaw/Source/OurFx.h', 'PeppeDaw/Source/Notes.h' ]
 permissions:
   contents: write
 jobs:
@@ -66,4 +66,4 @@ jobs:
         run: |
           gh release view mix-bozza-${{ github.run_number }} > /dev/null 2>&1 || gh release create mix-bozza-${{ github.run_number }} --draft --title "Bozza di lavoro" --notes "Non pubblicata"
           touch registro.txt u.xml; test -s registro.txt || cp registro_vivo.txt registro.txt || true
-          gh release upload mix-bozza-${{ github.run_number }} PalcoDawMix.apk apksigner.jar foto_*.png registro.txt u.xml --clobber || true
+          gh release upload mix-bozza-${{ github.run_number }} PalcoDawMix.apk apksigner.jar foto_*.png registro.txt u*.xml --clobber || true

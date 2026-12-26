@@ -28,7 +28,7 @@ python3 PalcoMix/tools/tocca.py 'Basso'; sleep 6; adb exec-out screencap -p > fo
 adb shell dumpsys media.audio_flinger | grep -E 'Total writes: [1-9]' || exit 1
 # Lettore SF2: si cambia suono e la traccia va rifatta dalle note
 g() { adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; }
-python3 PalcoMix/tools/tocca.py 'Tastiera'; sleep 3; g; python3 PalcoMix/tools/tocca.py 'Suono'; for k in 1 2 3 4; do sleep 3; g; grep -q 'Brillante' u.xml && break; done
+python3 PalcoMix/tools/tocca.py 'Tastiera'; sleep 5; g; adb exec-out screencap -p > foto_a0_traccia.png; cp u.xml u_traccia.xml; python3 PalcoMix/tools/tocca.py 'Suono'; for k in 1 2 3 4; do sleep 3; g; grep -q 'Brillante' u.xml && break; done
 adb exec-out screencap -p > foto_a_suono.png; python3 PalcoMix/tools/tocca.py 'Brillante 2' || python3 PalcoMix/tools/tocca.py 'Brillante'; for k in 1 2 3 4 5 6; do sleep 3; adb logcat -d | grep -q palcomix-sf2 && break; done
 adb exec-out screencap -p > foto_b_brillante.png; adb logcat -d | grep "palcomix-sf2: t2 ''" || { head -c 6000 u.xml; exit 1; }
 adb shell input keyevent BACK; sleep 1; g; python3 PalcoMix/tools/tocca.py 'Menu'; sleep 2; g; python3 PalcoMix/tools/tocca.py 'Uscita audio...'; sleep 3; adb exec-out screencap -p > foto_c_uscita.png; g; grep -q 'Automatica' u.xml || { head -c 6000 u.xml; exit 1; }; adb shell input keyevent BACK; sleep 1; g; vivo
