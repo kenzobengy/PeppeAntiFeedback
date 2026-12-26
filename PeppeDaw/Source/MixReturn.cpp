@@ -216,7 +216,7 @@ bool MixReturn::apply (Project& p, StringArray& notes, String& error) const
         else
         {
             if (del) { fxId.push_back (-1); continue; }
-            Track n; n.fx = true; n.fxId = p.nextFxId++; n.input = -1; n.page = p.currentPage; p.setupTrackForMode (n, -1); n.monitor = false; n.arm = false; fxId.push_back (n.fxId); born.push_back (n); t = &born.back();
+            Track n; n.fx = n.smallRow = true; n.fxId = p.nextFxId++; n.input = -1; n.page = p.currentPage; p.setupTrackForMode (n, -1); n.monitor = false; n.arm = false; fxId.push_back (n.fxId); born.push_back (n); t = &born.back();
         }
         if (t == nullptr) continue;
         if (m.hasProperty ("nome") && m["nome"].toString().isNotEmpty()) t->name = m["nome"].toString();

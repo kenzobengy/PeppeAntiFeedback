@@ -418,6 +418,7 @@ void MixerPanel::addEffect()
 {
     Track t;
     t.fx = true;
+    t.smallRow = true;                                       // nella timeline parte in piccolo
     t.fxId = project.nextFxId++;
     t.name = TR ("Effetto ") + String (t.fxId);
     t.input = -1;

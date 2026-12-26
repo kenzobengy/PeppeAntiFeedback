@@ -163,6 +163,7 @@ var Project::trackSettingsToVar (const Track& t)
     to->setProperty ("larghezza", wideToVar (t.wide));
     to->setProperty ("disattivata", t.off);
     to->setProperty ("ridotta_timeline", t.smallRow);
+    if (t.fx) to->setProperty ("return_v31", true);          // da qui in poi la riga sta come l'hai lasciata
     to->setProperty ("ridotta_mixer", t.smallStrip);
     to->setProperty ("era_muta", t.mutedBefore);
     return var (to);
@@ -189,7 +190,7 @@ void Project::trackSettingsFromVar (const var& t, Track& tk, bool volumes, bool 
         tk.fx = (bool) t.getProperty ("effetto", false);
         tk.fxId = (int) t.getProperty ("effetto_id", 0);
         tk.off = (bool) t.getProperty ("disattivata", false);
-        tk.smallRow = (bool) t.getProperty ("ridotta_timeline", false);
+        tk.smallRow = (bool) t.getProperty ("ridotta_timeline", false) || (tk.fx && ! t.hasProperty ("return_v31"));   // nei progetti di prima gli effetti condivisi partono chiusi
         tk.smallStrip = (bool) t.getProperty ("ridotta_mixer", false);
     }
     if (volumes)
