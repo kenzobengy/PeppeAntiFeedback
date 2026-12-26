@@ -1,6 +1,7 @@
 #include "AndroidExport.h"
 #include "TrackLook.h"
 #include "OurPlugins.h"
+#include "OurMidi.h"
 
 using namespace juce;
 
@@ -17,6 +18,12 @@ bool AndroidWorker::isAntiFeedback (const PluginSlot& s) { return s.activeName()
 struct Live { int from = 0; bool eq = false, wide = false, all = false; };
 // l'Ampli NAM no: nell'app non c'e, il suo suono si stampa
 static bool isOurs (const PluginSlot& s) { PluginDescription d; return PluginHost::describe (s.activeId(), d) && OurPlugin::isOurs (d) && OurFormat::kindOf (d) >= 0 && OurFormat::kindOf (d) < OurPlugin::numKinds; }
+static bool isPlugin (const PluginSlot& s, const char* id) { PluginDescription d; return PluginHost::describe (s.activeId(), d) && OurPlugin::isOurs (d) && d.fileOrIdentifier == id; }
+#if PALCO_STUDIO_FREE
+static bool isMidiFx (const PluginSlot&) { return false; }       // i plugin MIDI e il Lettore SF2 stanno solo in PalcoDaw
+#else
+static bool isMidiFx (const PluginSlot& s) { return isPlugin (s, OurMidi::ids[0]) || isPlugin (s, OurMidi::ids[1]); }
+#endif
 static Live liveOf (const Track& t, bool noAnti)
 {
     Live v;
@@ -24,7 +31,7 @@ static Live liveOf (const Track& t, bool noAnti)
     for (int s = 0; s < kSlots; ++s)
     {
         auto& ps = t.plugins[(size_t) s];
-        if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! isOurs (ps) && ! (noAnti && AndroidWorker::isAntiFeedback (ps))) v.from = jmax (v.from, s + 1);
+        if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! isOurs (ps) && ! isMidiFx (ps) && ! (noAnti && AndroidWorker::isAntiFeedback (ps))) v.from = jmax (v.from, s + 1);
     }
     v.eq = t.eq.enabled && t.eq.style == 1 && t.eq.position >= v.from;
     for (int s = v.from; s < kSlots; ++s) v.wide = v.wide || (isOurs (t.plugins[(size_t) s]) && ! t.plugins[(size_t) s].disabled);
@@ -33,6 +40,42 @@ static Live liveOf (const Track& t, bool noAnti)
     return v;
 }
 static bool liveFx (const Project& p, int id, bool noAnti) { for (auto& t : p.tracks) if (t.fx && t.fxId == id) return liveOf (t, noAnti).all; return false; }
+// traccia suonata dal nostro Lettore SF2: nell'app viaggiano anche le note e il file, e il suono si puo cambiare. -1 = no
+#if PALCO_STUDIO_FREE
+static int sf2Slot (AudioEngine&, const Track&, int, const Live&) { return -1; }
+#else
+static int sf2Slot (AudioEngine& e, const Track& t, int index, const Live& v)
+{
+    if (! t.midi || v.from < 1) return -1;
+    auto& ps = t.plugins[(size_t) (v.from - 1)];
+    if (! isPlugin (ps, OurSf2::id) || ps.bypass || ps.disabled || (t.eq.enabled && ! v.eq)) return -1;
+    for (int s = 0; s < v.from - 1; ++s) { auto& q = t.plugins[(size_t) s]; if (q.activeId().isNotEmpty() && ! q.bypass && ! q.disabled && ! isMidiFx (q)) return -1; }
+    auto* p = dynamic_cast<OurSf2*> (e.getPlugin (index, v.from - 1));
+    return p != nullptr && p->waitReady (60000) && p->state().font != nullptr ? v.from - 1 : -1;
+}
+#endif
+// le note come sono state registrate, dall'inizio del brano: posizione e tre byte
+static String notesOf (const Project& p, const Track& t, int64 a, int64 b)
+{
+    std::vector<std::pair<int64, std::array<int, 3>>> ev;
+    for (auto& c : t.clips)
+    {
+        MidiMessageSequence seq;
+        if (! c.midi || c.end() <= a || c.start >= b || ! AudioEngine::loadMidiFile (p.clipFile (c), p.sampleRate, seq)) continue;
+        for (auto* h : seq)
+        {
+            const auto& m = h->message; const int64 at = (int64) m.getTimeStamp();
+            if (at < c.offset || at >= c.offset + c.length || m.getRawDataSize() < 2 || m.getRawDataSize() > 3 || m.getRawData()[0] >= 0xf0) continue;
+            const int64 pos = c.start - c.offset + at;
+            if (pos >= a && pos < b) ev.push_back ({ pos - a, { m.getRawData()[0], m.getRawData()[1], m.getRawDataSize() > 2 ? m.getRawData()[2] : 0 } });
+        }
+        if (c.end() <= b) for (int ch = 0; ch < 16; ++ch) ev.push_back ({ c.end() - 1 - a, { 0xb0 | ch, 123, 0 } });
+    }
+    std::stable_sort (ev.begin(), ev.end(), [] (auto& x, auto& y) { return x.first < y.first; });
+    MemoryOutputStream s;
+    for (auto& [at, m] : ev) s << at << ' ' << m[0] << ' ' << m[1] << ' ' << m[2] << '\n';
+    return s.toString();
+}
 // mandate verso effetti da stampare
 static bool sends (const Project& p, const Track& t, bool noAnti) { for (auto& s : t.sends) if (s.db > -60.0f && ! liveFx (p, s.fxId, noAnti)) return true; return false; }
 
@@ -107,6 +150,8 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     Array<var> jt, jf;
     std::vector<Out> outs (N);
     std::vector<DynamicObject*> info (N, nullptr);
+    std::vector<File> fonts;                                   // SF2 usati, una volta sola
+    std::vector<bool> playable (N, false);
     bool good = true;
     String err;
 
@@ -120,13 +165,15 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
             auto& ps = t.plugins[(size_t) s];
             const bool skip = opt.noAntiFeedback && isAntiFeedback (ps);
             tap.noSlot[i][(size_t) s] = skip || (s >= lv.from && isOurs (ps));
-            if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! skip && s < lv.from && engine.getPlugin ((int) i, s) != nullptr) { printed.add (ps.activeName()); }
+            if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! skip && s < lv.from && engine.getPlugin ((int) i, s) != nullptr && ! isMidiFx (ps)) { printed.add (ps.activeName()); }
         }
         if (t.fx || ! opt.tracks[i]) continue;
         tap.want[i] = true;
         // quello che viene dopo l'ultimo plugin esterno non si stampa: nell'app resta regolabile, identico
         tap.noEq[i] = lv.eq; tap.noWide[i] = lv.wide;
         if (t.eq.enabled && ! lv.eq) printed.add ("EQ");
+        const int sf = sf2Slot (engine, t, (int) i, lv);
+        if (sf >= 0) printed.clear();
         const auto name = "t" + String ((int) i) + ".flac";
         if (! open (outs[i], name)) { good = false; err = TR ("Impossibile scrivere ") + name; break; }
         auto* o = new DynamicObject();
@@ -143,6 +190,22 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         o->setProperty ("stampati", printed.joinIntoString (", "));
         if (auto ch = chainOf (engine, t, (int) i, lv); ! ch.isEmpty()) { o->setProperty ("catena", ch); chains = true; }
         o->setProperty ("mandate", Array<var>());
+       #if ! PALCO_STUDIO_FREE
+        if (sf >= 0)
+        {
+            auto* p = dynamic_cast<OurSf2*> (engine.getPlugin ((int) i, sf)); const auto st = p->state(); const auto k = p->setup();
+            int f = 0; while (f < (int) fonts.size() && fonts[(size_t) f] != st.file) ++f;
+            if (f == (int) fonts.size()) fonts.push_back (st.file);
+            auto* m = new DynamicObject();
+            m->setProperty ("note", "t" + String ((int) i) + ".note"); m->setProperty ("sf2", st.file.getFileName()); m->setProperty ("zip", "s" + String (f) + ".sf2");
+            m->setProperty ("banco", k.bank); m->setProperty ("suono", k.program); m->setProperty ("volume", k.volume); m->setProperty ("attacco", k.attack); m->setProperty ("rilascio", k.release);
+            float semis = 0, thr = 1, dbl = 0;
+            for (int s = 0; s < kSlots; ++s) if (auto* q = dynamic_cast<OurMidi*> (engine.getPlugin ((int) i, s)); q != nullptr && ! t.plugins[(size_t) s].bypass && ! t.plugins[(size_t) s].disabled) { if (q->semis != nullptr) semis += q->semis->get(); else { thr = jmax (thr, q->thr->get()); dbl = jmax (dbl, q->dbl->get()); } }
+            m->setProperty ("trasponi", semis); m->setProperty ("soglia", thr); m->setProperty ("doppi", dbl);
+            o->setProperty ("midi", var (m)); playable[i] = true;
+            tmp.getChildFile ("t" + String ((int) i) + ".note").replaceWithText (notesOf (project, t, opt.start, opt.end), false, false, "\n");
+        }
+       #endif
         jt.add (var (o));
     }
 
@@ -240,7 +303,7 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     }
     engine.endExport();
     engine.resetPlugins();
-    for (size_t i = 0; i < N; ++i) if (info[i] != nullptr) info[i]->setProperty ("mono", outs[i].diff < 2.0e-5f * jmax (0.05f, outs[i].peak));
+    for (size_t i = 0; i < N; ++i) if (info[i] != nullptr) info[i]->setProperty ("mono", ! playable[i] && outs[i].diff < 2.0e-5f * jmax (0.05f, outs[i].peak));
     for (auto& o : outs) o.w.reset();                          // chiude i FLAC
     if (! good) { result = err; return false; }
 
@@ -283,6 +346,9 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     files.sort();
     std::vector<Array<File>> parts (1);
     int64 sum = 0;
+    // le note e gli SF2 vanno per primi: servono appena si apre il brano
+    for (auto& f : tmp.findChildFiles (File::findFiles, false, "*.note")) parts[0].add (f);
+    for (size_t k = 0; k < fonts.size(); ++k) files.insert ((int) k, fonts[k]);
     for (auto& f : files) { if (sum > 0 && sum + f.getSize() > maxPart) { parts.push_back ({}); sum = 0; } parts.back().add (f); sum += f.getSize(); }
     j->setProperty ("parti", (int) parts.size());
     const auto text = JSON::toString (var (j));
@@ -291,7 +357,11 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     {
         ZipFile::Builder z;
         z.addEntry (new MemoryInputStream (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 6, "brano.json", Time::getCurrentTime());
-        for (auto& f : parts[k]) z.addFile (f, 0, f.getFileName());
+        for (auto& f : parts[k])
+        {
+            int font = -1; for (size_t q = 0; q < fonts.size(); ++q) if (fonts[q] == f) font = (int) q;
+            z.addFile (f, f.hasFileExtension ("flac") ? 0 : 6, font >= 0 ? "s" + String (font) + ".sf2" : f.getFileName());
+        }
         const auto to = parts.size() == 1 ? opt.file : opt.file.getSiblingFile (opt.file.getFileNameWithoutExtension() + " (" + String (k + 1) + TR (" di ") + String (parts.size()) + ").zip");
         TemporaryFile safe (to);
         {

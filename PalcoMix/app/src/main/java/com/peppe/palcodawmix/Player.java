@@ -44,7 +44,11 @@ final class Player {
     }
 
     // ------------------------------------------------ Pulisci: tratti puliti accanto alla registrazione, "t0.flac.p<numero>_<inizio>"
-    File file(int t) throws JSONException { return new File(dir, song.getJSONArray("tracce").getJSONObject(t).getString("file")); }
+    private final java.util.Map<Integer, File> made = new java.util.concurrent.ConcurrentHashMap<>();      // strumenti MIDI rifatti qui
+    File original(int t) throws JSONException { return new File(dir, song.getJSONArray("tracce").getJSONObject(t).getString("file")); }
+    /** f = null: torna il suono arrivato dal computer */
+    synchronized void sound(int t, File f) throws JSONException { if (f == null) made.remove(t); else made.put(t, f); if (h != 0) Native.setPcm(h, t, file(t).getPath(), mono(t)); }
+    File file(int t) throws JSONException { final File m = made.get(t); if (m != null) return m; return new File(dir, song.getJSONArray("tracce").getJSONObject(t).getString("file")); }
     boolean mono(int t) throws JSONException { return song.getJSONArray("tracce").getJSONObject(t).optBoolean("mono"); }
     int count() { return song.optJSONArray("tracce").length(); }
     float head() { return (float) song.optDouble("guadagno", 1); }
@@ -96,6 +100,11 @@ final class Player {
         thread = null;
     }
 
+    // uscita scelta: null = decide Android
+    private static volatile AudioDeviceInfo want; private volatile AudioTrack live;
+    static void route(AudioDeviceInfo d, Player p) { want = d; AudioTrack t = p != null ? p.live : null; if (t != null) try { t.setPreferredDevice(d); } catch (IllegalStateException ignored) { } }
+    AudioDeviceInfo routed() { AudioTrack t = live; try { return t != null ? t.getRoutedDevice() : null; } catch (IllegalStateException e) { return null; } }
+
     private void run() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
         final int n = 1024, sr = (int) rate;
@@ -105,6 +114,8 @@ final class Player {
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setBufferSizeInBytes(Math.max(min * 2, sr / 6 * 8)).build();        // circa 170 ms: per mixare il ritardo non conta, i vuoti si
         float[] b = new float[n * 2];
+        out.setPreferredDevice(want);
+        live = out;
         out.play();
         double load = 0;
         while (playing) {
@@ -116,6 +127,7 @@ final class Player {
             if (Native.finished(h)) break;
         }
         playing = false;
+        live = null;
         out.pause();
         out.flush();
         out.release();

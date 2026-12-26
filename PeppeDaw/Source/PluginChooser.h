@@ -5,6 +5,7 @@
 #include "Lang.h"
 
 // Finestra "Scegli plugin": ricerca, preferiti, ultimi usati, categorie, produttori, nascosti.
+// Due sezioni come in Ableton: "PalcoDaw" (i nostri) e "Plugin del computer".
 // Se un plugin c'e sia VST3 sia AU, compare solo il VST3 (progetti uguali su Mac e Windows).
 class PluginChooser : public juce::Component, private juce::ListBoxModel
 {
@@ -24,7 +25,10 @@ public:
     static void addRecent (AudioEngine& engine, const juce::PluginDescription& d);
 
 private:
-    struct Entry { juce::PluginDescription desc; juce::String key, category; };
+    struct Entry { juce::PluginDescription desc; juce::String key, category; bool ours = false; };     // key vuota = titolo di un gruppo
+    static bool isOurs (const juce::PluginDescription& d);
+    void setSection (bool ours);
+    int firstRow() const;
 
     int getNumRows() override { return (int) shown.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
@@ -50,7 +54,8 @@ private:
     juce::String group;      // categoria o produttore scelto
 
     juce::TextEditor search;
-    juce::TextButton views[6];
+    juce::TextButton views[6], bOurs, bTheirs;
+    bool ours = true, forMidi = false;
     juce::ListBox groups, list;
     struct GroupModel : public juce::ListBoxModel
     {

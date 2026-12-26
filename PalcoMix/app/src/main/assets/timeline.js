@@ -17,7 +17,7 @@ const TL=(()=>{
  function source(i,x){const c=list(own(i)).find(c=>x>=c.s&&x<end(c));return c?[Math.round(x),Math.round(c.a+x-c.s),end(c),c.s]:null}
  // tratto della registrazione scelto per Pulisci: intervallo sul righello, o il pezzo toccato
  function chosen(i){const l=list(own(i)),r=T.range||(T.pick?.i===i&&l.length>1&&cur()?[cur().s,end(cur())]:null);if(!r)return null;let a=1/0,b=0;for(const c of l){const p=Math.max(r[0],c.s),q=Math.min(r[1],end(c));if(q>p){a=Math.min(a,c.a+p-c.s);b=Math.max(b,c.a+q-c.s)}}return b-a>R()?[a,b]:null}
- T.fresh=()=>{tiles.clear();peaks=null};
+ T.fresh=()=>{tiles.clear();peaks=null;raw.n=''};
  const bt=()=>beat()*R(),unit=()=>{let u=bt();if(u/spp<13)u*=num();while(u/spp<13)u*=2;return u},gridAt=p=>Math.round(Math.round(p/unit())*unit());
 
  /* ----- operazioni ----- */
@@ -78,14 +78,15 @@ const TL=(()=>{
  const bound=()=>{const w=W();spp=clamp(spp,R()/400,D()/(w*.96));x0=clamp(x0,-20*spp,Math.max(-20*spp,D()+40*spp-w*spp));y0=clamp(y0,0,Math.max(0,total-H()))};
  T.seen=()=>cv()&&spp?[Math.max(0,x0/R()),Math.min(dur(),P(W())/R())]:[0,dur()];
  const setSolo=(o,v)=>edit(()=>{o.solo=v;if(v)o.mute=0});
+ const midiB=i=>$('button',{class:'fxb',onclick:()=>MD.show(i)},'Suono');
  function head(r){const o=r.o,t=r.i!=null,fx=r.f!=null,k=r.k,low=r.h<=LOW,c=t?r.info.colore||'var(--accent)':'var(--violet)',val=$('span',{class:'val'}),n=o.ch?busyFx(o.ch):0;
   const fold=ico(low?'shut':'open',{class:'ar','aria-label':low?'Riapri la traccia':'Riduci la traccia',onclick:()=>edit(()=>o.small=low?0:1)}),more=ico('more',{class:'plain','aria-label':'Opzioni della traccia',onclick:()=>t?trackMenu(r.i):fxMenu(r)}),nm=$('button',{class:'nm cut',onclick:()=>choose(k)},r.info.nome),
    M=$('button',{class:'m'+(o.mute?' on':''),onclick:()=>edit(()=>{o.mute=o.mute?0:1;if(o.mute)o.solo=0})},'M'),So=t||fx?$('button',{class:'s'+(o.solo?' on':''),onclick:()=>setSolo(o,o.solo?0:1)},'S'):null,FX=$('button',{class:'fxb'+(n?' on':''),onclick:()=>t||fx?fxPopup(k):choose(k)},t||fx?(n?'FX '+n:'FX'):'Regola'),icon=t?$('span',{class:'ic',html:trackIcon(r.info.tipo)}):null;
   const e=$('div',{class:'h'+(sel===k||(t&&T.pick?.i===r.i)?' sel':'')+(o.off?' off':''),style:'--c:'+c+';top:'+(r.y-y0)+'px;height:'+r.h+'px'});
   const mt=()=>{const z=$('s');z.flat=true;meters[k]=z;return $('div',{class:'mh'},z)},vol=()=>$('div',{},phone?null:$('span',{class:'lb'},'Volume'),slider({get:()=>o.vol,set:x=>o.vol=x,pos:toPos,from:toDb,min:-60,max:12,snap:0,slow:1.7,def:t?song.tracce[r.i].volume:0,label:x=>val.textContent=db(x)+' dB'}),val);
   if(low)e.append($('div',{},fold,icon,nm,M,So));
-  else if(phone)e.append($('div',{},fold,icon,nm,more),$('div',{},M,So,FX),t?$('div',{},PU.button(r.i),mt()):$('div',{},mt()),vol());
-  else e.append($('div',{},fold,more,icon,nm,M,So),$('div',{style:'padding-left:6px'},t?PU.button(r.i):$('span',{class:'lb',style:'padding:0 6px 0 0'},'Effetto condiviso'),FX,mt()),vol());
+  else if(phone)e.append($('div',{},fold,icon,nm,more),$('div',{},M,So,FX),t?$('div',{},S.tr[r.i].midi?midiB(r.i):PU.button(r.i),mt()):$('div',{},mt()),vol());
+  else e.append($('div',{},fold,more,icon,nm,M,So),$('div',{style:'padding-left:6px'},t?(S.tr[r.i].midi?midiB(r.i):PU.button(r.i)):$('span',{class:'lb',style:'padding:0 6px 0 0'},'Effetto condiviso'),FX,mt()),vol());
   return e}
  const busyFx=ch=>ch.filter(n=>n.on&&(n.k!=='eq'||n.lo||n.mi||n.hi)).length;
  /* ----- menu della traccia: gli stessi di PalcoDaw, senza la registrazione ----- */
@@ -93,11 +94,11 @@ const TL=(()=>{
  function viewMenu(o){const A_=[...S.tr,...S.fx,S.rev,S.echo];menu('Vista ridotta',[o.small?'Riapri questa':'Riduci questa',()=>edit(()=>o.small=o.small?0:1)],['Riduci tutte tranne questa',()=>edit(()=>A_.forEach(x=>x.small=x===o?0:1))],['Riapri tutte',()=>edit(()=>A_.forEach(x=>x.small=0))])}
  function openEq(i){const t=own(i);let j=t.ch.findIndex(n=>n.k==='eq');if(j<0){if(t.ch.length>=MAXFX)return toast('Al massimo '+MAXFX+' effetti per traccia.');edit(()=>t.ch.unshift(newFx('eq')),false);j=0}tab='eq';tabAt=j;sel=null;choose('t'+i)}
  function trackMenu(i){const t=own(i),l=order(),at=l.indexOf(i),go=d=>()=>edit(()=>{l.splice(at,1);l.splice(at+d,0,i);S.ord=l});
-  menu(name(i),['Rinomina...',()=>rename('Rinomina la traccia',name(i),n=>edit(()=>t.nome=n))],['Apri EQ',()=>openEq(i)],['Effetti...',()=>fxPopup('t'+i)],['Pulisci...',()=>PU.show(i)],['Colore...',()=>dialog('Colore di '+name(i),$('div',{class:'pick'},$('button',{onclick:()=>{closeDialog();edit(()=>delete t.colore)}},$('i',{style:'background:'+(base.t[i][1]||'var(--accent)')}),'Di partenza'),COLS.map(([n,c])=>$('button',{onclick:()=>{closeDialog();edit(()=>t.colore=c)}},$('i',{style:'background:'+c}),n))),buttons(['Chiudi']))],
+  menu(name(i),['Rinomina...',()=>rename('Rinomina la traccia',name(i),n=>edit(()=>t.nome=n))],['Apri EQ',()=>openEq(i)],['Effetti...',()=>fxPopup('t'+i)],S.tr[i].midi?['Suono e note...',()=>MD.show(i)]:['Pulisci...',()=>PU.show(i)],['Colore...',()=>dialog('Colore di '+name(i),$('div',{class:'pick'},$('button',{onclick:()=>{closeDialog();edit(()=>delete t.colore)}},$('i',{style:'background:'+(base.t[i][1]||'var(--accent)')}),'Di partenza'),COLS.map(([n,c])=>$('button',{onclick:()=>{closeDialog();edit(()=>t.colore=c)}},$('i',{style:'background:'+c}),n))),buttons(['Chiudi']))],
    ['Icona...',()=>dialog('Icona di '+name(i),$('div',{class:'pick'},$('button',{onclick:()=>{closeDialog();edit(()=>t.tipo='')}},'Nessuna'),Object.keys(ICO).map(k=>$('button',{html:trackIcon(k)+ICO[k][0],onclick:()=>{closeDialog();edit(()=>t.tipo=k)}}))),buttons(['Chiudi']))],['Sposta in alto',go(-1),at===0],['Sposta in basso',go(1),at===l.length-1],song.tracce[i].mono?null:[t.mono?'Rendi stereo':'Rendi mono',()=>edit(()=>t.mono=t.mono?0:1)],['Vista ridotta...',()=>viewMenu(t)],
    [t.off?'Riattiva traccia':'Disattiva traccia',()=>edit(()=>t.off=t.off?0:1)],['Elimina traccia',()=>{edit(()=>{t.del=1;t.solo=0;if(T.pick?.i===i)T.pick=null;if(sel==='t'+i)sel=null});toast('Eliminata dal mix. Torna con Annulla, o dal menu in alto: Rimetti le tracce eliminate.',6000)},l.length<2])}
  function fxMenu(r){menu(r.info.nome,r.f!=null?['Rinomina...',()=>rename('Rinomina',r.info.nome,n=>edit(()=>r.o.nome=n))]:null,r.f!=null?['Effetti...',()=>fxPopup(r.k)]:['Regola...',()=>{sel=null;choose(r.k)}],['Vista ridotta...',()=>viewMenu(r.o)])}
- function clipMenu(){if(!need())return;const c=cur(),i=T.pick.i;menu(name(i),['Duplica',T.twice],['Ripeti questo pezzo',()=>{edit(()=>S.loop=[c.s/R(),end(c)/R()]);applyLoop()}],S.loop?['Togli la ripetizione',()=>{edit(()=>S.loop=null);applyLoop()}]:null,['Marker qui',()=>newMarker(pos)],['Pulisci...',()=>PU.show(i)],['Elimina e chiudi il vuoto',()=>T.del(true)])}
+ function clipMenu(){if(!need())return;const c=cur(),i=T.pick.i;menu(name(i),['Duplica',T.twice],['Ripeti questo pezzo',()=>{edit(()=>S.loop=[c.s/R(),end(c)/R()]);applyLoop()}],S.loop?['Togli la ripetizione',()=>{edit(()=>S.loop=null);applyLoop()}]:null,['Marker qui',()=>newMarker(pos)],S.tr[i].midi?null:['Pulisci...',()=>PU.show(i)],['Elimina e chiudi il vuoto',()=>T.del(true)])}
  T.build=()=>{const t=el('tl');if(!t||view!=='time')return;if(!t.firstChild)make(t);if(!W())return;if(!spp){spp=D()/(W()*.96);x0=-20*spp}layout();bound();
   const h=t.querySelector('.heads');h.innerHTML='';for(const r of rows)h.append(head(r));h.append($('div',{class:'h',style:'top:0;height:'+RUL+'px;z-index:2;border-left:0'},$('span',{class:'dim small',style:'padding-left:8px'},grid?'Griglia accesa':'')));
   const b=t.querySelector('.tools'),sx=b.scrollLeft,c=cur(),off=x=>x?false:'',solo=[...S.tr,...S.fx].some(x=>x.solo);b.innerHTML='';

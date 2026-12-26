@@ -37,4 +37,9 @@ final class Native {
     static native String cleanAll(long j, long a, long b, float amount, String out, int threads, Step cb);
     static native void parts(long h, int track, String[] files, long[] at, boolean mono);
     static native void trial(long h, int track, String file, long at, boolean mono, boolean on);
+
+    // strumenti SF2
+    static native void setPcm(long h, int track, String file, boolean mono);
+    static native String fontList(String file);
+    static native String renderNotes(String sf2, float[] set, String notes, double rate, float head, long length, String out, Step cb);
 }

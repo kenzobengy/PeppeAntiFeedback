@@ -4,6 +4,7 @@
 #include "Templates.h"
 #include "Project.h"
 #include "OurAmp.h"
+#include "OurMidi.h"
 
 using namespace juce;
 
@@ -25,6 +26,8 @@ int OurFormat::kindOf (const PluginDescription& d)
     if (d.pluginFormatName != OurPlugin::formatName) return -1;
    #if ! PALCO_STUDIO_FREE
     if (d.fileOrIdentifier == OurAmp::id) return OurPlugin::numKinds;
+    if (d.fileOrIdentifier == OurSf2::id) return OurPlugin::numKinds + 1;
+    for (int i = 0; i < OurMidi::numKinds; ++i) if (d.fileOrIdentifier == OurMidi::ids[i]) return OurPlugin::numKinds + 2 + i;
    #endif
     for (int i = 0; i < OurPlugin::numKinds; ++i) if (d.fileOrIdentifier == kindIds[i]) return i;
     return -1;
@@ -36,6 +39,8 @@ void OurFormat::createPluginInstance (const PluginDescription& d, double sr, int
     if (k < 0) { cb (nullptr, TR ("Questo effetto \xc3\xa8 di una versione pi\xc3\xb9 nuova di PalcoDaw")); return; }
    #if ! PALCO_STUDIO_FREE
     if (k == OurPlugin::numKinds) { auto a = std::make_unique<OurAmp>(); a->setRateAndBufferSizeDetails (sr, block); cb (std::move (a), {}); return; }
+    if (k == OurPlugin::numKinds + 1) { auto a = std::make_unique<OurSf2>(); a->setRateAndBufferSizeDetails (sr, block); cb (std::move (a), {}); return; }
+    if (k > OurPlugin::numKinds + 1) { auto a = std::make_unique<OurMidi> ((OurMidi::Kind) (k - OurPlugin::numKinds - 2)); a->setRateAndBufferSizeDetails (sr, block); cb (std::move (a), {}); return; }
    #endif
     auto p = std::make_unique<OurPlugin> ((OurPlugin::Kind) k);
     p->setRateAndBufferSizeDetails (sr, block);

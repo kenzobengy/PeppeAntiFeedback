@@ -47,9 +47,37 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() { @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; } });
         web.addJavascriptInterface(new Bridge(), "A");
         web.loadUrl("file:///android_asset/index.html");
+        ((AudioManager) getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(plugged, null);
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         take(getIntent());
     }
+
+    // ---------------------------------------------------------------- uscita audio: si sceglie fra quello che e collegato
+    private static String kindOf(AudioDeviceInfo d) {
+        switch (d.getType()) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "Altoparlante";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: case AudioDeviceInfo.TYPE_WIRED_HEADSET: return "Cuffie con il filo";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: case 26: case 27: return "Bluetooth";
+            case AudioDeviceInfo.TYPE_USB_DEVICE: case AudioDeviceInfo.TYPE_USB_ACCESSORY: case 22: return "USB";
+            case AudioDeviceInfo.TYPE_HDMI: case AudioDeviceInfo.TYPE_HDMI_ARC: return "HDMI";
+            case AudioDeviceInfo.TYPE_LINE_ANALOG: case AudioDeviceInfo.TYPE_DOCK: return "Uscita linea";
+            default: return "";
+        }
+    }
+    private static String keyOf(AudioDeviceInfo d) { return kindOf(d) + "|" + (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || d.getType() == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || d.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET ? "" : d.getProductName()); }
+    private AudioDeviceInfo[] devices() { return ((AudioManager) getSystemService(AUDIO_SERVICE)).getDevices(AudioManager.GET_DEVICES_OUTPUTS); }
+    private String outputs() {
+        final String want = getPreferences(MODE_PRIVATE).getString("uscita", ""); final Player p = player; final AudioDeviceInfo now = p != null ? p.routed() : null; final JSONArray l = new JSONArray(); final Set<String> done = new HashSet<>();
+        try {
+            for (AudioDeviceInfo d : devices()) if (!kindOf(d).isEmpty() && done.add(keyOf(d))) l.put(new JSONObject().put("k", keyOf(d)).put("n", kindOf(d)).put("m", keyOf(d).substring(keyOf(d).indexOf('|') + 1)));
+            return new JSONObject().put("scelta", want).put("adesso", now != null ? keyOf(now) : "").put("lista", l).toString();
+        } catch (JSONException e) { return "{\"lista\":[]}"; }
+    }
+    private void route() { final String want = getPreferences(MODE_PRIVATE).getString("uscita", ""); AudioDeviceInfo to = null; if (!want.isEmpty()) for (AudioDeviceInfo d : devices()) if (keyOf(d).equals(want)) { to = d; break; } Player.route(to, player); }
+    private final AudioDeviceCallback plugged = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { route(); js("UI.outputs()"); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { route(); js("UI.outputs()"); }
+    };
 
     private final BroadcastReceiver noisy = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { pause(); } };
     private final AudioManager.OnAudioFocusChangeListener focus = g -> { if (g < 0) pause(); };
@@ -57,7 +85,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); take(i); }
     @Override protected void onStop() { super.onStop(); if (!busy) pause(); js("UI.keep()"); }
-    @Override protected void onDestroy() { cancel = true; unregisterReceiver(noisy); if (player != null) player.close(); player = null; web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { cancel = true; ((AudioManager) getSystemService(AUDIO_SERVICE)).unregisterAudioDeviceCallback(plugged); unregisterReceiver(noisy); if (player != null) player.close(); player = null; web.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() { js("UI.back()"); }
 
     @SuppressWarnings("deprecation") private void take(Intent i) {
@@ -70,12 +98,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
-        if ((req == 2 || req == 3) && res == RESULT_OK && d != null) {
+        if (req >= 2 && req <= 4 && res == RESULT_OK && d != null) {
             final List<Uri> l = new ArrayList<>();
             if (d.getClipData() != null) for (int k = 0; k < d.getClipData().getItemCount(); k++) l.add(d.getClipData().getItemAt(k).getUri());
             else if (d.getData() != null) l.add(d.getData());
-            final boolean ir = req == 3;
-            work.execute(() -> { String first = "", bad = ""; for (Uri u : l) { String n = keepSound(u, ir); if (n.isEmpty()) bad = "1"; else if (first.isEmpty()) first = n; } js("UI.sound(" + ir + "," + q(first) + "," + q(bad) + ")"); });
+            final int kind = req - 2;
+            work.execute(() -> { String first = "", bad = ""; for (Uri u : l) { String n = keepSound(u, kind); if (n.isEmpty()) bad = "1"; else if (first.isEmpty()) first = n; } js("UI.sound(" + kind + "," + q(first) + "," + q(bad) + ")"); });
             return;
         }
         if (req != 1 || res != RESULT_OK || d == null) return;
@@ -85,15 +113,17 @@ public final class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- suoni NAM e casse, tenuti nell'app
-    private File sounds(boolean ir) { File d = getExternalFilesDir(ir ? "Casse" : "Suoni NAM"); if (d == null) d = new File(getFilesDir(), ir ? "Casse" : "Suoni NAM"); d.mkdirs(); return d; }
-    private String keepSound(Uri u, boolean ir) {
+    private File sounds(boolean ir) { return sounds(ir ? 1 : 0); }
+    /** 0 suoni NAM, 1 casse, 2 file SF2 */
+    private File sounds(int kind) { final String n = kind == 2 ? "Suoni SF2" : kind == 1 ? "Casse" : "Suoni NAM"; File d = getExternalFilesDir(n); if (d == null) d = new File(getFilesDir(), n); d.mkdirs(); return d; }
+    private String keepSound(Uri u, int kind) {
         String n = "";
         try (android.database.Cursor c = getContentResolver().query(u, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) { if (c != null && c.moveToFirst()) n = c.getString(0); } catch (Exception ignored) { }
         if (n == null || n.isEmpty()) n = String.valueOf(u.getLastPathSegment());
         n = new File(n).getName().replaceAll("[\\\\/:*?\"<>|;=\\n]", " ").trim();
-        if (!n.toLowerCase(Locale.ROOT).endsWith(ir ? ".wav" : ".nam")) return "";
-        File to = new File(sounds(ir), n), t = new File(to.getPath() + ".tmp");
-        try (InputStream i = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(t)) { byte[] b = new byte[65536]; long all = 0; for (int k; (k = i.read(b)) > 0; ) { o.write(b, 0, k); if ((all += k) > 64L << 20) throw new IOException(); } }
+        if (!n.toLowerCase(Locale.ROOT).endsWith(kind == 2 ? ".sf2" : kind == 1 ? ".wav" : ".nam")) return "";
+        File to = new File(sounds(kind), n), t = new File(to.getPath() + ".tmp");
+        try (InputStream i = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(t)) { byte[] b = new byte[65536]; long all = 0; for (int k; (k = i.read(b)) > 0; ) { o.write(b, 0, k); if ((all += k) > (kind == 2 ? 2000L << 20 : 64L << 20)) throw new IOException(); } }
         catch (Exception e) { t.delete(); return ""; }
         return t.renameTo(to) ? n : "";
     }
@@ -123,7 +153,9 @@ public final class MainActivity extends Activity {
             String last = "", err = "";
             for (int k = 0; k < list.size() && !cancel; k++) {
                 String[] id = { "" };
-                String snd = keepSound(list.get(k), false);           // aperto un .nam invece di un brano: va fra i suoni
+                String snd = keepSound(list.get(k), 0);               // aperto un .nam invece di un brano: va fra i suoni
+                String fnt = snd.isEmpty() ? keepSound(list.get(k), 2) : "";
+                if (!fnt.isEmpty()) { js("UI.say(" + q("File SF2 aggiunto: " + fnt) + ")"); continue; }
                 if (!snd.isEmpty()) { js("UI.say(" + q("Suono NAM aggiunto: " + snd) + ")"); continue; }
                 try { importOne(list.get(k), list.size() > 1 ? " (" + (k + 1) + " di " + list.size() + ")" : "", id); last = id[0]; }
                 catch (Exception e) { err = cancel ? "" : e instanceof ZipException || e.getMessage() == null ? "Il file non si apre: riscaricalo e riprova." : e.getMessage(); }
@@ -157,6 +189,8 @@ public final class MainActivity extends Activity {
             byte[] b = new byte[1 << 16];
             while ((e = z.getNextEntry()) != null) {
                 final String n = e.getName();
+                if (n.matches("t\\d+\\.note")) { try (OutputStream o = new FileOutputStream(new File(dir, n))) { for (int k; (k = z.read(b)) > 0; ) o.write(b, 0, k); } continue; }
+                if (n.matches("s\\d+\\.sf2")) { takeFont(z, e, n, j, more); continue; }
                 if (!n.matches("[a-z0-9_]+\\.flac")) continue;
                 final File flac = new File(dir, n + ".in");
                 final float p0 = done / (float) files, dp = 1f / files;
@@ -173,6 +207,22 @@ public final class MainActivity extends Activity {
             write(new File(dir, "brano.json"), j.toString());
         } catch (Exception ex) { if (!idOut[0].isEmpty() && !new File(song(idOut[0]), "brano.json").exists()) wipe(song(idOut[0])); throw ex; }
     }
+
+    /** l'SF2 arrivato col brano va fra i suoni dell'app: se c'e gia lo stesso non si copia due volte */
+    private void takeFont(ZipInputStream z, ZipEntry e, String n, JSONObject j, String more) throws Exception {
+        final List<JSONObject> users = new ArrayList<>(); final JSONArray tr = j.getJSONArray("tracce"); String name = "";
+        for (int i = 0; i < tr.length(); i++) { JSONObject m = tr.getJSONObject(i).optJSONObject("midi"); if (m != null && n.equals(m.optString("zip"))) { users.add(m); name = m.optString("sf2"); } }
+        name = new File(name).getName().replaceAll("[\\\\/:*?\"<>|;=\\n]", " ").trim(); if (users.isEmpty() || !name.toLowerCase(Locale.ROOT).endsWith(".sf2")) return;
+        final File t = new File(sounds(2), "arrivo.tmp"); final byte[] b = new byte[1 << 16]; long got = 0; final java.util.zip.CRC32 c = new java.util.zip.CRC32();
+        try {
+            try (OutputStream o = new FileOutputStream(t)) { for (int k; (k = z.read(b)) > 0; ) { o.write(b, 0, k); c.update(b, 0, k); got += k; if (cancel) throw new Exception("annullato"); if ((got & 0x3fffff) < k) progress("Copio lo strumento" + more + "...", Math.min(0.99f, got / (float) Math.max(got, e.getSize()))); } }
+            File to = new File(sounds(2), name);
+            for (int k = 2; to.exists() && !(to.length() == got && crc(to) == c.getValue()); k++) to = new File(sounds(2), name.substring(0, name.length() - 4) + " " + k + ".sf2");
+            if (!to.exists() && !t.renameTo(to)) throw new Exception("Lo strumento SF2 non si copia: riprova.");
+            for (JSONObject m : users) m.put("sf2", to.getName());
+        } finally { t.delete(); }
+    }
+    private static long crc(File f) throws IOException { final java.util.zip.CRC32 c = new java.util.zip.CRC32(); final byte[] b = new byte[1 << 16]; try (InputStream i = new FileInputStream(f)) { for (int k; (k = i.read(b)) > 0; ) c.update(b, 0, k); } return c.getValue(); }
 
     private static List<String> needed(JSONObject j) throws JSONException {
         List<String> l = new ArrayList<>();
@@ -367,7 +417,7 @@ public final class MainActivity extends Activity {
                     JSONArray t = p.song.getJSONArray("tracce");
                     for (int i = 0; i < t.length() && !cancel; i++) {
                         JSONObject j = t.getJSONObject(i);
-                        File f = new File(song(p.id), j.getString("file")), o = new File(f.getPath() + ".lv");
+                        File f = p.file(i), o = new File(f.getPath() + ".lv");
                         if (o.exists()) continue;
                         final int at = i, n = t.length();
                         byte[] b = Native.levels(f.getPath(), j.optBoolean("mono"), (float) p.song.getDouble("guadagno"), (int) Math.round(p.rate / 10), x -> { progress("Ascolto le tracce...", (at + x) / n); return !cancel; });
@@ -383,7 +433,7 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public String levels(int t) {
             Player p = player;
-            try (InputStream in = new FileInputStream(new File(song(p.id), p.song.getJSONArray("tracce").getJSONObject(t).getString("file") + ".lv"))) { return android.util.Base64.encodeToString(all(in), android.util.Base64.NO_WRAP); }
+            try (InputStream in = new FileInputStream(new File(p.file(t).getPath() + ".lv"))) { return android.util.Base64.encodeToString(all(in), android.util.Base64.NO_WRAP); }
             catch (Exception e) { return ""; }
         }
         /** tagli: "inizio,da,a,volume;..." in campioni. "*" = traccia intera */
@@ -411,6 +461,58 @@ public final class MainActivity extends Activity {
             String a = nam.isEmpty() ? "" : new File(MainActivity.this.sounds(false), new File(nam).getName()).getPath(), c = ir.isEmpty() ? "" : new File(MainActivity.this.sounds(true), new File(ir).getName()).getPath();
             work.execute(() -> { if (player == p) js("UI.ampReady(" + q(who) + "," + at + "," + q(p.amp(who, at, a, c, full)) + ")"); });
         }
+
+        // ------------------------------------------------------------ strumenti SF2
+        @JavascriptInterface public String fonts() { JSONArray a = new JSONArray(); String[] l = sounds(2).list(); if (l != null) { Arrays.sort(l, String.CASE_INSENSITIVE_ORDER); for (String n : l) if (n.toLowerCase(Locale.ROOT).endsWith(".sf2")) a.put(n); } return a.toString(); }
+        @JavascriptInterface public void deleteFont(String n) { new File(sounds(2), new File(n).getName()).delete(); }
+        @JavascriptInterface public void pickFont() { runOnUiThread(() -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 4); } catch (ActivityNotFoundException e) { js("UI.say(" + q("Non trovo l'app per scegliere i file.") + ")"); } }); }
+        /** i suoni dentro un SF2, in un altro filo: un file grande ci mette qualche secondo */
+        @JavascriptInterface public void fontSounds(String n) { new Thread(() -> js("UI.fontSounds(" + q(n) + "," + q(Native.fontList(new File(sounds(2), new File(n).getName()).getPath())) + ")")).start(); }
+        /** forza di tutte le note registrate; vuoto = questa traccia non si puo rifare */
+        @JavascriptInterface public String velocities(int t) {
+            Player p = player; if (p == null) return "";
+            StringBuilder s = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new FileReader(new File(p.dir, "t" + p.song.getJSONArray("tracce").getJSONObject(t).getInt("id") + ".note")))) {
+                for (String l; (l = r.readLine()) != null; ) { String[] x = l.split(" "); if (x.length == 4 && (Integer.parseInt(x[1]) & 0xf0) == 0x90 && !x[3].equals("0")) s.append(s.length() > 0 ? "," : "").append(x[3]); }
+            } catch (Exception e) { return ""; }
+            return s.toString();
+        }
+        private final Map<Integer, Integer> turn = new java.util.concurrent.ConcurrentHashMap<>();
+        /** rifa il suono di una traccia. same = e quello arrivato dal computer */
+        @JavascriptInterface public void midi(int t, String set, boolean same) {
+            final Player p = player; if (p == null) return;
+            final int mine = turn.merge(t, 1, Integer::sum);
+            work.execute(() -> {
+                if (player != p || turn.get(t) != mine) return;
+                String err = "";
+                try {
+                    if (same) p.sound(t, null);
+                    else {
+                        final JSONObject o = new JSONObject(set); final File f = new File(p.original(t).getPath() + ".m" + Long.toHexString((set.hashCode() & 0xffffffffL) * 31 + set.length()));
+                        if (!f.exists() || !new File(f.getPath() + ".pk").exists()) {
+                            if (p.dir.getUsableSpace() < p.length * 6 + (100L << 20)) err = "spazio";
+                            else {
+                                final long t0 = SystemClock.elapsedRealtime();
+                                final float[] v = { (float) o.optDouble("banco"), (float) o.optDouble("suono"), (float) o.optDouble("volume"), (float) o.optDouble("attacco"), (float) o.optDouble("rilascio", 100), (float) o.optDouble("trasponi"), (float) o.optDouble("soglia", 1), (float) o.optDouble("doppi") };
+                                err = Native.renderNotes(new File(sounds(2), new File(o.optString("sf2")).getName()).getPath(), v, new File(p.dir, "t" + p.song.getJSONArray("tracce").getJSONObject(t).getInt("id") + ".note").getPath(), p.rate, p.head(), p.length, f.getPath(), x -> { js("UI.midiStep(" + t + "," + x + ")"); return player == p && turn.get(t) == mine; });
+                                android.util.Log.i("palcomix-sf2", "t" + t + " '" + err + "' " + p.length / p.rate + " s in " + (SystemClock.elapsedRealtime() - t0) / 1000.0 + " s");
+                            }
+                        }
+                        if (err.isEmpty()) {
+                            f.setLastModified(System.currentTimeMillis()); p.sound(t, f);
+                            // si tengono gli ultimi tre suoni, per Annulla
+                            final String n = p.original(t).getName() + ".m"; File[] l = p.dir.listFiles((d, x) -> x.startsWith(n) && !x.contains(".pk") && !x.contains(".lv") && !x.endsWith(".tmp"));
+                            if (l != null) { Arrays.sort(l, (a, b) -> Long.compare(b.lastModified(), a.lastModified())); for (int i = 3; i < l.length; i++) { for (String x : new String[] { ".pk", ".lv", "" }) new File(l[i].getPath() + x).delete(); } }
+                        }
+                    }
+                } catch (Exception e) { err = "errore"; }
+                if (!err.equals("annullato")) js("UI.midiReady(" + t + "," + q(err) + ")");
+            });
+        }
+
+        // ------------------------------------------------------------ uscita audio
+        @JavascriptInterface public String outputs() { return MainActivity.this.outputs(); }
+        @JavascriptInterface public void setOutput(String key) { getPreferences(MODE_PRIVATE).edit().putString("uscita", key).apply(); route(); }
 
         @JavascriptInterface public void export(String name, double a, double b, int kbps, boolean norm) {
             final Player p = player;

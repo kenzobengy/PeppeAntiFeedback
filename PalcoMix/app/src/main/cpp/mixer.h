@@ -264,6 +264,8 @@ public:
     }
     double sampleRate() const { return sr; }
     float headroom() const { return head; }
+    // un altro suono per la traccia (strumento MIDI rifatto): si scambia senza fermare la musica
+    void setPcm (int t, std::unique_ptr<Pcm> f) { const std::lock_guard<std::mutex> g (lock); if (t >= 0 && t < (int) tracks.size() && f != nullptr && f->ok()) tracks[(size_t) t]->src.pcm.swap (f); }
     // tratti puliti di una traccia, dal piu vecchio al piu nuovo; trial = la prova dei 15 secondi (null = basta)
     void setParts (int t, std::vector<Source::Part> v) { const std::lock_guard<std::mutex> g (lock); if (t >= 0 && t < (int) tracks.size()) tracks[(size_t) t]->src.parts.swap (v); }
     void setTrial (int t, std::unique_ptr<Pcm> f, int64_t at, bool on) { const std::lock_guard<std::mutex> g (lock); if (t < 0 || t >= (int) tracks.size()) return; auto& s = tracks[(size_t) t]->src; if (f != nullptr) { s.trial.f.swap (f); s.trial.at = at; } s.tryOn = on && s.trial.f != nullptr; }

@@ -1398,5 +1398,8 @@ const LangPair langEn[] = {
     { "Come l'avevi lasciato. Cambia quello che vuoi, o rifai l'ascolto.", "As you left it. Change what you like, or listen again." },
     { "Crea una traccia nuova", "Create a new track" },
     { "Rifai l'ascolto", "Listen again" },
+    { "Plugin del computer", "Computer plugins" },
+    { "Doppio clic per inserire.", "Double click to insert." },
+    { "Effetti", "Effects" },
 };
 const int langEnCount = (int) (sizeof (langEn) / sizeof (langEn[0]));

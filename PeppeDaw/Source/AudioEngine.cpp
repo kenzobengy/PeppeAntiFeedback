@@ -2,6 +2,7 @@
 #include "Lang.h"
 #include "Diag.h"
 #include "OurAmp.h"
+#include "OurMidi.h"
 #include <cmath>
 #include <map>
 
@@ -1066,7 +1067,7 @@ void AudioEngine::beginExport()
     while (inCallback.load()) Thread::sleep (1);
    #if ! PALCO_STUDIO_FREE
     // un suono NAM ancora in caricamento uscirebbe muto
-    for (auto& c : chains) for (auto& p : c->slot) if (auto* a = dynamic_cast<OurAmp*> (p.get())) a->waitReady (8000);
+    for (auto& c : chains) for (auto& p : c->slot) if (auto* a = dynamic_cast<OurAmp*> (p.get())) a->waitReady (8000); else if (auto* f = dynamic_cast<OurSf2*> (p.get())) f->waitReady (60000);
    #endif
     const ScopedLock sl (lock);
     for (auto& t : rt)
@@ -1325,6 +1326,13 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
     if (! cl.isLocked()) return;
     if (ch.allNotesOff.exchange (false))
         for (int c = 1; c <= 16; ++c) { midi.addEvent (MidiMessage::allNotesOff (c), 0); midi.addEvent (MidiMessage::allSoundOff (c), 0); }
+   #if ! PALCO_STUDIO_FREE
+    // i nostri plugin MIDI lavorano prima degli strumenti, in qualunque posto della catena li si metta
+    if (tr.midi.load())
+        for (int s = 0; s < kSlots; ++s)
+            if (auto* p = ch.slot[(size_t) s].get(); p != nullptr && p->isMidiEffect())
+                if (auto* m = dynamic_cast<OurMidi*> (p)) m->notes (midi, n, ch.bypass[(size_t) s].load());
+   #endif
     const int eqPos = ch.eqPos.load();
     float* l = trackBuf.getWritePointer (0);
     float* r = trackBuf.getWritePointer (1);
@@ -1339,6 +1347,9 @@ void AudioEngine::runChain (TrackRt& tr, int n, MidiBuffer& midi)
         auto* p = ch.slot[(size_t) s].get();
         if (p == nullptr) continue;
         if (tap != nullptr && tap->noSlot[(size_t) tr.tapIndex][(size_t) s]) continue;
+       #if ! PALCO_STUDIO_FREE
+        if (p->isMidiEffect() && dynamic_cast<OurMidi*> (p) != nullptr) continue;
+       #endif
         // bypass con dissolvenza di 10 ms: niente clic anche suonando
         float& mx = ch.mix[(size_t) s];
         const float target = ch.bypass[(size_t) s].load() ? 0.0f : 1.0f;

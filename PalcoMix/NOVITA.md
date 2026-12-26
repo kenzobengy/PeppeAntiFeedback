@@ -1,5 +1,10 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V7:
+- Lettore SF2: se in PalcoDaw una traccia MIDI suona con il Lettore SF2, qui trovi la scheda Suono. Cambi suono, carichi altri file .sf2, regoli volume, attacco e rilascio
+- Trasponi per semitoni o ottave, e Gate MIDI: toglie le note sfiorate e i doppi colpi. Le note registrate non cambiano
+- Uscita audio: scegli altoparlante, cuffie, Bluetooth o scheda USB dal menu del brano
+
 Novità della V6:
 - Timeline come quella di PalcoDaw: su ogni traccia volume, livello, M, S, effetti e Pulisci. Ci sono anche gli effetti condivisi
 - Pulisci: l'aspirapolvere passa dalla traccia pulita all'originale, i tre puntini aprono le opzioni

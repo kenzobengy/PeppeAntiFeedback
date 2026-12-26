@@ -1,6 +1,7 @@
 #include "PluginChooser.h"
 #include "OurPlugins.h"
 #include "OurAmp.h"
+#include "OurMidi.h"
 #include "Lang.h"
 #include <map>
 
@@ -60,8 +61,16 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst, const Strin
 
     search.setTextToShowWhenEmpty (TR ("Cerca (es. rev, comp, kontakt)..."), col::dim);
     search.setFont (FontOptions (17.0f));
-    search.onTextChange = [this] { refilter(); };
+    search.setJustification (Justification::centredLeft);
+    search.onTextChange = [this] { refilter(); resized(); };
     addAndMakeVisible (search);
+    forMidi = instrumentsFirst;
+    for (auto* b : { &bOurs, &bTheirs })
+    {
+        b->setClickingTogglesState (true); b->setRadioGroupId (901); b->setColour (TextButton::buttonOnColourId, col::accent);
+        b->onClick = [this, b] { if (b->getToggleState()) { search.clear(); setSection (b == &bOurs); } };
+        addAndMakeVisible (*b);
+    }
     for (int i = 0; i < 6; ++i)
     {
         views[i].setButtonText (TR (viewNames[i]));
@@ -77,7 +86,6 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst, const Strin
     list.setModel (this);
     list.setRowHeight (40);
     addAndMakeVisible (list);
-    hint.setText (TR ("Doppio clic per inserire. Stellina = preferito. Tasto destro o tocco lungo: categoria, nascondi."), dontSendNotification);
     hint.setColour (Label::textColourId, col::dim);
     hint.setFont (FontOptions (13.0f));
     addAndMakeVisible (hint);
@@ -109,7 +117,8 @@ PluginChooser::PluginChooser (AudioEngine& e, bool instrumentsFirst, const Strin
     }
     else view = favorites.isEmpty() ? 2 : 0;
     views[view].setToggleState (true, dontSendNotification);
-    refilter();
+    // si riparte dalla sezione usata l'ultima volta; per sostituire un plugin mancante, da quelli del computer
+    setSection (insteadOf.isEmpty() && st.getValue ("plugin_sezione", "palco") == "palco");
     setSize (860, 620);
 }
 
@@ -216,19 +225,79 @@ void PluginChooser::buildEntries()
         // stesso plugin in piu formati: si tiene il VST3
         if (it == best.end() || (d.pluginFormatName == "VST3" && it->second.pluginFormatName != "VST3")) best[k] = d;
     }
-    for (auto& [k, d] : best) all.push_back ({ d, k, categoryOf (d) });
-    for (int i = 0; i < OurPlugin::numKinds; ++i) { const auto d = OurPlugin::describe ((OurPlugin::Kind) i); all.push_back ({ d, keyOf (d), categoryOf (d) }); }
+    for (auto& [k, d] : best) all.push_back ({ d, k, categoryOf (d), isOurs (d) });
+    for (int i = 0; i < OurPlugin::numKinds; ++i) { const auto d = OurPlugin::describe ((OurPlugin::Kind) i); all.push_back ({ d, keyOf (d), categoryOf (d), true }); }
    #if ! PALCO_STUDIO_FREE
-    { const auto d = OurAmp::describe(); all.push_back ({ d, keyOf (d), categoryOf (d) }); }
+    { const auto d = OurAmp::describe(); all.push_back ({ d, keyOf (d), categoryOf (d), true }); }
+    // note e strumento: solo sulle tracce MIDI, altrove non avrebbero niente da suonare
+    if (forMidi)
+    {
+        { const auto d = OurSf2::describe(); all.push_back ({ d, keyOf (d), catNames[0], true }); }
+        for (int i = 0; i < OurMidi::numKinds; ++i) { const auto d = OurMidi::describe ((OurMidi::Kind) i); all.push_back ({ d, keyOf (d), "MIDI", true }); }
+    }
    #endif
-    // i nostri per primi, poi in ordine alfabetico
-    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { const bool x = OurPlugin::isOurs (a.desc), y = OurPlugin::isOurs (b.desc); if (x != y) return x; return a.desc.name.compareIgnoreCase (b.desc.name) < 0; });
+    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { return a.desc.name.compareIgnoreCase (b.desc.name) < 0; });
+    int mine = 0, theirs = 0;
+    for (auto& e : all) { if (e.ours) ++mine; else if (! hidden.contains (e.key)) ++theirs; }
+    bOurs.setButtonText ("PalcoDaw  (" + String (mine) + ")");
+    bTheirs.setButtonText (TR ("Plugin del computer") + "  (" + String (theirs) + ")");
 }
+
+// i nostri: quelli interni, piu Peppe AntiFeedback e Peppe Amp quando sono installati
+bool PluginChooser::isOurs (const PluginDescription& d)
+{
+    const auto n = norm (d.name);
+    return OurPlugin::isOurs (d) || (norm (d.manufacturerName) == "giuseppemadonia" && (n == "peppeantifeedback" || n == "peppeamp"));
+}
+
+void PluginChooser::setSection (bool o)
+{
+    ours = o;
+    bOurs.setToggleState (o, dontSendNotification); bTheirs.setToggleState (! o, dontSendNotification);
+    engine.settings().setValue ("plugin_sezione", o ? "palco" : "computer");
+    refilter();
+    resized();
+}
+
+int PluginChooser::firstRow() const { for (int i = 0; i < (int) shown.size(); ++i) if (shown[(size_t) i].key.isNotEmpty()) return i; return -1; }
 
 void PluginChooser::refilter()
 {
     shown.clear();
     const auto q = search.getText().trim().toLowerCase();
+    hint.setText (ours ? TR ("Doppio clic per inserire.")
+                       : TR ("Doppio clic per inserire. Stellina = preferito. Tasto destro o tocco lungo: categoria, nascondi."), dontSendNotification);
+    auto title = [this] (const String& t) { Entry e; e.desc.name = t; shown.push_back (e); };
+    auto fits = [&q] (const Entry& e) { return q.isEmpty() || (e.desc.name + " " + e.desc.manufacturerName + " " + e.category + " " + TR (e.category.toRawUTF8())).toLowerCase().contains (q); };
+    // cercando si guarda dappertutto, sempre con le due sezioni separate
+    if (q.isNotEmpty())
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            const bool mine = k == 0; bool first = true;                       // i nostri per primi: sono pochi e resterebbero in fondo
+            for (auto& e : all) if (e.ours == mine && fits (e) && ! hidden.contains (e.key)) { if (first) title (mine ? String ("PalcoDaw") : String (TR ("Plugin del computer"))); first = false; shown.push_back (e); }
+        }
+        list.updateContent(); list.repaint();
+        if (const int r = firstRow(); r >= 0) list.selectRow (r);
+        return;
+    }
+    if (ours)
+    {
+        const std::pair<const char*, const char*> parts[] = { { "Strumenti", "Strumenti" }, { "MIDI", "MIDI" }, { "Effetti", "" } };
+        for (auto& [name, cat] : parts)
+        {
+            bool first = true;
+            for (auto& e : all)
+            {
+                const bool special = e.desc.isInstrument || e.category == "MIDI";
+                if (! e.ours || (cat[0] == 0 ? special : ! (String (cat) == "MIDI" ? e.category == "MIDI" : e.desc.isInstrument))) continue;
+                if (first) title (TR (name)); first = false; shown.push_back (e);
+            }
+        }
+        list.updateContent(); list.repaint();
+        if (const int r = firstRow(); r >= 0) list.selectRow (r);
+        return;
+    }
     // elenco di sinistra (categorie o produttori)
     if (view == 3 || view == 4)
     {
@@ -236,7 +305,7 @@ void PluginChooser::refilter()
         if (view == 3) items = categories();
         else
         {
-            for (auto& e : all) if (! hidden.contains (e.key)) items.addIfNotAlreadyThere (e.desc.manufacturerName.isEmpty() ? TR ("(sconosciuto)") : e.desc.manufacturerName);
+            for (auto& e : all) if (! e.ours && ! hidden.contains (e.key)) items.addIfNotAlreadyThere (e.desc.manufacturerName.isEmpty() ? TR ("(sconosciuto)") : e.desc.manufacturerName);
             items.sortNatural();
         }
         groupModel.items = items;
@@ -246,9 +315,9 @@ void PluginChooser::refilter()
     }
     for (auto& e : all)
     {
+        if (e.ours) continue;
         const bool isHidden = hidden.contains (e.key);
         if (view == 5 ? ! isHidden : isHidden) continue;
-        if (q.isNotEmpty() && ! (e.desc.name + " " + e.desc.manufacturerName + " " + e.category).toLowerCase().contains (q)) continue;
         if (view == 0 && ! favorites.contains (e.key)) continue;
         if (view == 1 && ! recents.contains (e.key)) continue;
         if (view == 3 && e.category != group) continue;
@@ -262,26 +331,38 @@ void PluginChooser::refilter()
     if (! shown.empty()) list.selectRow (0);
 }
 
+static String niceName (const String& n) { return n == "PeppeAmp" ? String ("Peppe Amp") : n == "PeppeAntiFeedback" ? String ("Peppe AntiFeedback") : n; }
+
 void PluginChooser::paintListBoxItem (int row, Graphics& g, int w, int h, bool selected)
 {
     if (row < 0 || row >= (int) shown.size()) return;
     auto& e = shown[(size_t) row];
+    if (e.key.isEmpty())
+    {
+        g.setColour (col::accent); g.setFont (FontOptions (14.0f, Font::bold)); g.drawText (e.desc.name, 12, 6, w - 24, h - 8, Justification::bottomLeft, true);
+        g.setColour (col::line (0.14f)); g.fillRect (12, h - 1, w - 24, 1);
+        return;
+    }
     if (selected) g.fillAll (col::accent.withAlpha (0.45f));
     const bool fav = favorites.contains (e.key);
+    if (! e.ours)
+    {
     g.setColour (fav ? col::orange : col::dim.withAlpha (0.5f));
     g.setFont (FontOptions (22.0f));
     g.drawText (fav ? String::fromUTF8 ("\xe2\x98\x85") : String::fromUTF8 ("\xe2\x98\x86"), 6, 0, 30, h, Justification::centred);
+    }
     g.setColour (col::text);
     g.setFont (FontOptions (16.0f, Font::bold));
-    g.drawText (e.desc.name, 42, 0, w / 2, h, Justification::centredLeft, true);
+    g.drawText (e.ours ? TR (niceName (e.desc.name).toRawUTF8()) : e.desc.name, e.ours ? 20 : 42, 0, w / 2, h, Justification::centredLeft, true);
     g.setColour (col::dim);
     g.setFont (FontOptions (13.0f));
+    if (e.ours) { g.drawText (OurPlugin::isOurs (e.desc) ? TR (e.category.toRawUTF8()) : (norm (e.desc.name) == "peppeantifeedback" ? String ("Anti-Larsen") : TR (e.category.toRawUTF8())) + "   " + e.desc.pluginFormatName, w / 2, 0, w / 2 - 16, h, Justification::centredRight, true); return; }
     g.drawText (e.desc.manufacturerName + "   " + TR (e.category.toRawUTF8()) + "   " + e.desc.pluginFormatName, w / 2, 0, w / 2 - 10, h, Justification::centredRight, true);
 }
 
 void PluginChooser::listBoxItemClicked (int row, const MouseEvent& e)
 {
-    if (row < 0 || row >= (int) shown.size()) return;
+    if (row < 0 || row >= (int) shown.size() || shown[(size_t) row].key.isEmpty() || shown[(size_t) row].ours) return;
     if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 600) { entryMenu (row); return; }
     if (e.x < 40)
     {
@@ -297,7 +378,7 @@ void PluginChooser::listBoxItemDoubleClicked (int row, const MouseEvent&) { choo
 
 void PluginChooser::choose (int row)
 {
-    if (row < 0 || row >= (int) shown.size()) return;
+    if (row < 0 || row >= (int) shown.size() || shown[(size_t) row].key.isEmpty()) return;
     auto d = shown[(size_t) row].desc;
     addRecent (engine, d);
     auto fn = onChosen;
@@ -346,18 +427,26 @@ void PluginChooser::resized()
     auto r = getLocalBounds().reduced (12);
     search.setBounds (r.removeFromTop (38));
     r.removeFromTop (8);
-    auto vr = r.removeFromTop (36);
-    const int vw = vr.getWidth() / 6;
-    for (auto& b : views) b.setBounds (vr.removeFromLeft (vw).reduced (2, 0));
+    auto sr = r.removeFromTop (44);
+    bOurs.setBounds (sr.removeFromLeft (sr.getWidth() / 2).reduced (2, 0)); bTheirs.setBounds (sr.reduced (2, 0));
     r.removeFromTop (8);
+    const bool plain = ours || search.getText().trim().isNotEmpty();
+    for (auto& b : views) b.setVisible (! plain);
+    if (! plain)
+    {
+        auto vr = r.removeFromTop (36);
+        const int vw = vr.getWidth() / 6;
+        for (auto& b : views) b.setBounds (vr.removeFromLeft (vw).reduced (2, 0));
+        r.removeFromTop (8);
+    }
     auto bottom = r.removeFromBottom (44);
     bCancel.setBounds (bottom.removeFromRight (120).reduced (2));
     bInsert.setBounds (bottom.removeFromRight (140).reduced (2));
     bScan.setBounds (bottom.removeFromLeft (220).reduced (2));
     hint.setBounds (r.removeFromBottom (22));
-    const bool side = view == 3 || view == 4;
+    const bool side = ! plain && (view == 3 || view == 4);
     groups.setVisible (side);
-    bNewCat.setVisible (view == 3);
+    bNewCat.setVisible (side && view == 3);
     if (side)
     {
         auto g = r.removeFromLeft (210);

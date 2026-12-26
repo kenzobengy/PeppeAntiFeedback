@@ -1,6 +1,7 @@
 #define DR_FLAC_IMPLEMENTATION
 #include "files.h"
 #include "clean.h"
+#include "midi.h"
 #include <jni.h>
 using pm::Mixer;
 static std::string str (JNIEnv* e, jstring s) { const char* c = e->GetStringUTFChars (s, nullptr); std::string r (c); e->ReleaseStringUTFChars (s, c); return r; }
@@ -81,3 +82,17 @@ F (void, parts) (JNIEnv* e, jclass, jlong h, jint t, jobjectArray files, jlongAr
     M (h)->setParts (t, std::move (v));
 }
 F (void, trial) (JNIEnv* e, jclass, jlong h, jint t, jstring file, jlong at, jboolean mono, jboolean on) { const auto p = str (e, file); std::unique_ptr<pm::Pcm> f; if (! p.empty()) { f = std::make_unique<pm::Pcm> (p, mono); if (! f->ok()) f.reset(); } M (h)->setTrial (t, std::move (f), at, on); }
+
+// ---------------------------------------------------------------- strumenti SF2
+F (void, setPcm) (JNIEnv* e, jclass, jlong h, jint t, jstring file, jboolean mono) { M (h)->setPcm (t, std::make_unique<pm::Pcm> (str (e, file), mono)); }
+// "!errore" oppure una riga per suono: banco, programma, nome
+F (jstring, fontList) (JNIEnv* e, jclass, jstring file)
+{
+    std::string err; auto f = notes::Font::open (str (e, file), err); if (f == nullptr) return e->NewStringUTF (("!" + err).c_str());
+    std::string s; for (auto& x : f->sounds) s += std::to_string (x.bank) + "\t" + std::to_string (x.program) + "\t" + x.name + "\n"; return e->NewStringUTF (s.c_str());
+}
+F (jstring, renderNotes) (JNIEnv* e, jclass, jstring sf2, jfloatArray set, jstring notesFile, jdouble rate, jfloat head, jlong length, jstring out, jobject cb)
+{
+    float v[8]; e->GetFloatArrayRegion (set, 0, 8, v); notes::Setup k; k.bank = (int) v[0]; k.program = (int) v[1]; k.volume = v[2]; k.attack = v[3]; k.release = v[4]; k.semis = (int) v[5]; k.threshold = (int) v[6]; k.doubleMs = v[7];
+    std::string r; try { r = pm::renderNotes (str (e, sf2), k, str (e, notesFile), rate, head, length, str (e, out), Cb (e, cb)); } catch (const std::bad_alloc&) { r = "memoria"; } return e->NewStringUTF (r.c_str());
+}

@@ -3730,7 +3730,7 @@ void ProjectView::showInfo()
 {
     String s;
     s << APP_NAME " " << DAW_VERSION_TEXT << "\n"
-      << String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia\n") << "MP3: LAME (lame.sourceforge.io)\n\n"
+      << String::fromUTF8 ("\xc2\xa9 2026 Giuseppe Madonia\n") << "MP3: LAME (lame.sourceforge.io)\n" << (PALCO_STUDIO_FREE ? "\n" : "SF2: TinySoundFont, Bernhard Schelling (MIT)\n\n")
       << TR ("Progetto: ") << (project.untitled ? String (TR ("nuovo, non ancora salvato")) : project.name) << "\n"
       << TR ("Cartella: ") << (project.untitled ? String ("-") : project.folder.getFullPathName()) << "\n"
       << TR ("Modalit\xc3\xa0: ") << Project::modeName (project.mode) << "\n"

@@ -96,7 +96,7 @@ else()
     if(MSVC)
         target_compile_options(palcoamp PRIVATE /bigobj)
     endif()
-    target_sources(${APP} PRIVATE Source/OurAmp.cpp $<TARGET_OBJECTS:namcore> $<TARGET_OBJECTS:palcoamp>)
+    target_sources(${APP} PRIVATE Source/OurAmp.cpp Source/OurMidi.cpp $<TARGET_OBJECTS:namcore> $<TARGET_OBJECTS:palcoamp>)
 endif()
 
 set_source_files_properties(${LAME_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS "HAVE_CONFIG_H=1;_USE_MATH_DEFINES=1")
