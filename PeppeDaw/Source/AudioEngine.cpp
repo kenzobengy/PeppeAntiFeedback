@@ -448,7 +448,7 @@ void AudioEngine::rebuild()
                     cr->start = c.start;
                     cr->offset = jlimit ((int64) 0, r->lengthInSamples, t.soundOffset (c));
                     cr->length = jmin (c.length, r->lengthInSamples - cr->offset);
-                    cr->fadeIn = c.fadeIn; cr->fadeOut = c.fadeOut;
+                    cr->fadeIn = c.fadeIn; cr->fadeOut = c.fadeOut; cr->gain = Decibels::decibelsToGain (c.gainDb, -100.0f);
                     cr->channels = jlimit (1, 2, (int) r->numChannels);
                     cr->reader = std::make_unique<BufferingAudioReader> (r, readThread, (int) project->sampleRate * 3);
                     cr->reader->setReadTimeout (exporting ? 5000 : 0);
@@ -1272,6 +1272,7 @@ void AudioEngine::renderClip (ClipRt& c, int64 pos, int n, float* l, float* r)
     float* cl = clipBuf.getWritePointer (0);
     float* cr = clipBuf.getWritePointer (1);
     if (c.channels == 1) FloatVectorOperations::copy (cr, cl, len);
+    if (c.gain != 1.0f) { FloatVectorOperations::multiply (cl, c.gain, len); FloatVectorOperations::multiply (cr, c.gain, len); }
 
     // dissolvenze in entrata e in uscita (e brevissime ai bordi, contro i clic)
     const int64 fin = jmax ((int64) 32, c.fadeIn), fout = jmax ((int64) 32, c.fadeOut);

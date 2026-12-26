@@ -98,6 +98,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
+        if (req == 5) { if (res == RESULT_OK && d != null && d.getData() != null) { final Uri u = d.getData(); final int t = audioTrack; work.execute(() -> takeAudio(u, t)); } return; }
         if (req >= 2 && req <= 4 && res == RESULT_OK && d != null) {
             final List<Uri> l = new ArrayList<>();
             if (d.getClipData() != null) for (int k = 0; k < d.getClipData().getItemCount(); k++) l.add(d.getClipData().getItemAt(k).getUri());
@@ -171,7 +172,7 @@ public final class MainActivity extends Activity {
             ZipEntry e = z.getNextEntry();
             if (e == null || !e.getName().equals("brano.json")) throw new Exception("Questo file non arriva da \"Esporta per Android\" di PalcoDaw.");
             JSONObject j = new JSONObject(new String(all(z), StandardCharsets.UTF_8));
-            if (j.optInt("palco") < 1 || j.optInt("palco") > 2) throw new Exception("Questo brano è di una versione più nuova: aggiorna l'app.");
+            if (j.optInt("palco") < 1 || j.optInt("palco") > 3) throw new Exception("Questo brano è di una versione più nuova: aggiorna l'app.");
             final File dir = song(j.getString("id"));
             idOut[0] = j.getString("id");
             dir.mkdirs();
@@ -204,8 +205,76 @@ public final class MainActivity extends Activity {
                 } finally { flac.delete(); }
                 done++;
             }
+            keepOwn(new File(dir, "brano.json"), j);
             write(new File(dir, "brano.json"), j.toString());
         } catch (Exception ex) { if (!idOut[0].isEmpty() && !new File(song(idOut[0]), "brano.json").exists()) wipe(song(idOut[0])); throw ex; }
+    }
+
+    /** lo stesso file aperto di nuovo: le tracce importate qui restano */
+    private static void keepOwn(File f, JSONObject j) throws JSONException {
+        if (!f.exists()) return;
+        final JSONObject old; try { old = new JSONObject(text(f)); } catch (JSONException e) { return; }
+        final JSONArray a = old.getJSONArray("tracce"), b = j.getJSONArray("tracce");
+        for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).optInt("app") == 1) b.put(a.getJSONObject(i));
+        if (old.optLong("durata") > j.getLong("durata")) j.put("durata", old.getLong("durata"));
+    }
+
+    // ---------------------------------------------------------------- audio importato: lo decodifica Android, qualunque formato conosca
+    private int audioTrack = -1; private long audioAt;
+    private String nameOf(Uri u) { try (android.database.Cursor c = getContentResolver().query(u, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) { if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0); } catch (Exception ignored) { } final String l = u.getLastPathSegment(); return l == null ? "Audio" : new File(l).getName(); }
+    private void takeAudio(Uri u, int t) {
+        final Player p = player; if (p == null) return;
+        busy = true; cancel = false; String err = ""; long len = 0; int k = 0; boolean mono = false; File out = null;
+        final String name = nameOf(u).replaceFirst("\\.[A-Za-z0-9]{1,5}$", "");
+        try {
+            final JSONArray tr = p.song.getJSONArray("tracce");
+            if (p.dir.getUsableSpace() < 200L << 20) throw new Exception("spazio");
+            final File base = new File(p.dir, "arrivo"); final long[] r = decode(u, p, base);
+            len = r[0]; mono = r[1] == 1;
+            if (t >= 0) { final List<File> l = p.extras(t); k = l.isEmpty() ? 1 : Player.extraNum(l.get(l.size() - 1)) + 1; out = new File(p.original(t).getPath() + ".x" + k + (mono ? "m" : "s")); }
+            else {
+                int id = 0; for (int i = 0; i < tr.length(); i++) id = Math.max(id, tr.getJSONObject(i).getInt("id") + 1); id = Math.max(id, 1000);
+                out = new File(p.dir, "n" + id + ".flac");
+                tr.put(new JSONObject().put("id", id).put("nome", name).put("colore", "").put("tipo", "").put("file", out.getName()).put("mono", mono).put("volume", 0).put("pan", 0).put("mute", false).put("solo", false).put("stampati", "").put("mandate", new JSONArray()).put("app", 1).put("inizio", audioAt).put("lunga", len));
+            }
+            if (!base.renameTo(out) || !new File(base.getPath() + ".pk").renameTo(new File(out.getPath() + ".pk"))) throw new Exception("errore");
+            if (t >= 0) p.extra(t, out); else write(new File(p.dir, "brano.json"), p.song.toString());
+            android.util.Log.i("palcomix-audio", "t" + t + " x" + k + " " + len + " " + (mono ? "mono" : "stereo"));
+        } catch (Exception e) { err = cancel ? "annullato" : "spazio".equals(e.getMessage()) ? "spazio" : "errore"; android.util.Log.i("palcomix-audio", "errore " + e); }
+        busy = false;
+        js("UI.gotAudio(" + t + "," + q(name) + "," + k + "," + len + "," + q(err) + ")");
+    }
+    /** lunghezza nel brano, e 1 se mono */
+    private long[] decode(Uri u, Player p, File out) throws Exception {
+        final MediaExtractor x = new MediaExtractor(); MediaCodec c = null; long j = 0;
+        try {
+            x.setDataSource(this, u, null); MediaFormat f = null;
+            for (int i = 0; i < x.getTrackCount() && f == null; i++) if (x.getTrackFormat(i).getString(MediaFormat.KEY_MIME).startsWith("audio/")) { f = x.getTrackFormat(i); x.selectTrack(i); }
+            if (f == null) throw new Exception("errore");
+            final long total = f.containsKey(MediaFormat.KEY_DURATION) ? Math.max(1, f.getLong(MediaFormat.KEY_DURATION)) : 1;
+            f.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
+            c = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)); c.configure(f, null, null, 0); c.start();
+            final MediaCodec.BufferInfo b = new MediaCodec.BufferInfo(); boolean in = true, end = false, mono = false; int ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE), enc = AudioFormat.ENCODING_PCM_16BIT; float[] v = new float[0]; long seen = 0;
+            while (!end) {
+                if (cancel || player != p) throw new Exception("annullato");
+                if (in) { final int i = c.dequeueInputBuffer(5000); if (i >= 0) { final int n = x.readSampleData(c.getInputBuffer(i), 0); if (n < 0) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); in = false; } else { c.queueInputBuffer(i, 0, n, x.getSampleTime(), 0); x.advance(); } } }
+                final int o = c.dequeueOutputBuffer(b, 5000);
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { final MediaFormat g = c.getOutputFormat(); ch = g.getInteger(MediaFormat.KEY_CHANNEL_COUNT); rate = g.getInteger(MediaFormat.KEY_SAMPLE_RATE); enc = g.containsKey(MediaFormat.KEY_PCM_ENCODING) ? g.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT; continue; }
+                if (o < 0) continue;
+                if (b.size > 0) {
+                    if (j == 0) { mono = ch == 1; j = Native.importNew(out.getPath(), mono, p.head(), rate, p.rate); }
+                    final java.nio.ByteBuffer d = c.getOutputBuffer(o).order(java.nio.ByteOrder.nativeOrder()); d.position(b.offset); d.limit(b.offset + b.size);
+                    final int each = enc == AudioFormat.ENCODING_PCM_FLOAT || enc == 22 ? 4 : enc == 21 ? 3 : 2, n = b.size / (each * ch); if (v.length < n * 2) v = new float[n * 2];
+                    final int at = b.offset;
+                    for (int i = 0; i < n; i++) for (int k = 0; k < 2; k++) { final int w = at + (i * ch + Math.min(k, ch - 1)) * each; v[2 * i + k] = enc == AudioFormat.ENCODING_PCM_FLOAT ? d.getFloat(w) : enc == 22 ? d.getInt(w) / 2147483648f : enc == 21 ? ((d.get(w) & 255) << 8 | (d.get(w + 1) & 255) << 16 | d.get(w + 2) << 24) / 2147483648f : d.getShort(w) / 32768f; }
+                    if (!Native.importPut(j, v, n)) throw new Exception("spazio");
+                    if (b.presentationTimeUs - seen > 2000000) { seen = b.presentationTimeUs; progress("Importo l'audio...", Math.min(0.99f, seen / (float) total)); }
+                }
+                end = (b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0; c.releaseOutputBuffer(o, false);
+            }
+            final long len = j != 0 ? Native.importEnd(j, true) : 0; j = 0; if (len <= 0) throw new Exception("errore");
+            return new long[] { len, mono ? 1 : 0 };
+        } finally { if (j != 0) Native.importEnd(j, false); if (c != null) c.release(); x.release(); }
     }
 
     /** l'SF2 arrivato col brano va fra i suoni dell'app: se c'e gia lo stesso non si copia due volte */
@@ -320,6 +389,7 @@ public final class MainActivity extends Activity {
             Player p = player;
             if (p == null) return "";
             try {
+                if (a > Player.FAR / 2) { final long k = Math.round((a + (b - a) / 2) / Player.FAR); for (File f : p.extras(t)) if (Player.extraNum(f) == k) { final double d = k * (double) Player.FAR, a0 = Math.max(0, a - d); final int skip = (int) Math.min(cols, Math.round((a0 - (a - d)) / ((b - a) / cols))); final byte[] w = Native.wave(f.getPath(), Player.extraMono(f), p.head(), 2048, (long) a0, (long) (b - d), cols - skip), z = new byte[cols]; System.arraycopy(w, 0, z, skip, w.length); return android.util.Base64.encodeToString(z, android.util.Base64.NO_WRAP); } return ""; }
                 final boolean m = p.mono(t);
                 byte[] o = Native.wave(p.file(t).getPath(), m, p.head(), 2048, (long) a, (long) b, cols);
                 if (clean) for (File f : p.parts(t)) {
@@ -436,14 +506,18 @@ public final class MainActivity extends Activity {
             try (InputStream in = new FileInputStream(new File(p.file(t).getPath() + ".lv"))) { return android.util.Base64.encodeToString(all(in), android.util.Base64.NO_WRAP); }
             catch (Exception e) { return ""; }
         }
-        /** tagli: "inizio,da,a,volume;..." in campioni. "*" = traccia intera */
+        /** sceglie un file audio: t = traccia, -1 = una nuova */
+        @JavascriptInterface public void pickAudio(int t, double at) { audioTrack = t; audioAt = (long) at; runOnUiThread(() -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 5); } catch (ActivityNotFoundException e) { js("UI.say(" + q("Non trovo l'app per scegliere i file.") + ")"); } }); }
+        /** il brano si allunga per far posto all'audio importato */
+        @JavascriptInterface public void grow(double len) { final Player p = player; if (p != null) try { p.song.put("durata", (long) len); write(new File(p.dir, "brano.json"), p.song.toString()); } catch (Exception ignored) { } }
+        /** tagli: "inizio,da,a,volume,dissolvenza in entrata,in uscita;..." in campioni. "*" = traccia intera */
         @JavascriptInterface public void cuts(String who, String all) {
             Player p = player;
             if (p == null) return;
             String[] l = all.isEmpty() || all.equals("*") ? new String[0] : all.split(";");
-            long[] s = new long[l.length * 3];
+            long[] s = new long[l.length * 5];
             float[] g = new float[l.length];
-            for (int i = 0; i < l.length; i++) { String[] x = l[i].split(","); for (int k = 0; k < 3; k++) s[3 * i + k] = Long.parseLong(x[k]); g[i] = Float.parseFloat(x[3]); }
+            for (int i = 0; i < l.length; i++) { String[] x = l[i].split(","); for (int k = 0; k < 3; k++) s[5 * i + k] = Long.parseLong(x[k]); g[i] = Float.parseFloat(x[3]); s[5 * i + 3] = Long.parseLong(x[4]); s[5 * i + 4] = Long.parseLong(x[5]); }
             p.cuts(who, all.equals("*"), s, g);
         }
         private String list(float[] v) { StringBuilder s = new StringBuilder(); for (float f : v) s.append(s.length() > 0 ? "," : "").append(f); return s.toString(); }
@@ -514,44 +588,75 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String outputs() { return MainActivity.this.outputs(); }
         @JavascriptInterface public void setOutput(String key) { getPreferences(MODE_PRIVATE).edit().putString("uscita", key).apply(); route(); }
 
-        @JavascriptInterface public void export(String name, double a, double b, int kbps, boolean norm) {
+        /** stems: "" = il mix; altrimenti le tracce da esportare una per una, "0,2,3": WAV, stessi inizio e fine */
+        @JavascriptInterface public void export(String name, double a, double b, int kbps, boolean norm, String stems) {
             final Player p = player;
             if (p == null) return;
             work.execute(() -> {
                 busy = true; cancel = false;
-                String clean = name.replaceAll("[\\\\/:*?\"<>|\\n]", " ").trim();
-                File f = new File(ShareFiles.dir(MainActivity.this), (clean.isEmpty() ? "Mix" : clean) + (kbps > 0 ? ".mp3" : ".wav"));
-                String err = p.bounce(f.getPath(), (long) (a * p.rate), (long) (b * p.rate), kbps, norm, x -> { progress("Creo il mix...", x); return !cancel; });
-                String where = "";
-                if (err.isEmpty()) where = keep(f, kbps > 0 ? "audio/mpeg" : "audio/x-wav");
+                String clean = name.replaceAll("[\\\\/:*?\"<>|\\n]", " ").trim(); if (clean.isEmpty()) clean = "Mix";
+                String err = "", where = ""; File f = new File(ShareFiles.dir(MainActivity.this), clean + (kbps > 0 ? ".mp3" : ".wav"));
+                if (stems.isEmpty()) {
+                    err = p.bounce(f.getPath(), (long) (a * p.rate), (long) (b * p.rate), kbps, norm, -1, x -> { progress("Creo il mix...", x); return !cancel; });
+                    if (err.isEmpty()) where = keep(f, kbps > 0 ? "audio/mpeg" : "audio/x-wav", "");
+                } else {
+                    final String[] l = stems.split(",");
+                    for (int i = 0; i < l.length && err.isEmpty(); i++) {
+                        final int t = Integer.parseInt(l[i]), at = i; String n = "";
+                        try { n = p.song.getJSONArray("tracce").getJSONObject(t).getString("nome"); } catch (JSONException ignored) { }
+                        final String label = n; f = new File(ShareFiles.dir(MainActivity.this), String.format(Locale.ROOT, "%s - %02d %s.wav", clean, i + 1, n.replaceAll("[\\\\/:*?\"<>|\\n]", " ").trim()));
+                        err = p.bounce(f.getPath(), (long) (a * p.rate), (long) (b * p.rate), 0, false, t, x -> { progress("Traccia: " + label, (at + x) / l.length); return !cancel; });
+                        if (err.isEmpty()) { where = keep(f, "audio/x-wav", clean); if (where.isEmpty()) err = "file"; }
+                        f.delete();
+                    }
+                    f = new File(clean);
+                }
                 busy = false;
-                js("UI.exported(" + q(err) + "," + q(f.getName()) + "," + q(where) + ")");
+                js("UI.exported(" + q(err) + "," + q(f.getName()) + "," + q(where) + "," + !stems.isEmpty() + ")");
             });
         }
         /** copia nella cartella Musica del dispositivo, cosi' resta anche fuori dall'app */
-        private String keep(File f, String mime) {
+        private String keep(File f, String mime, String folder) {
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
                     ContentValues v = new ContentValues();
                     v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
                     v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/PalcoDaw Mix");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/PalcoDaw Mix" + (folder.isEmpty() ? "" : "/" + folder));
                     Uri u = getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v);
                     try (InputStream i = new FileInputStream(f); OutputStream o = getContentResolver().openOutputStream(u)) { byte[] b = new byte[65536]; for (int n; (n = i.read(b)) > 0; ) o.write(b, 0, n); }
-                    return "Musica / PalcoDaw Mix";
+                    return "Musica / PalcoDaw Mix" + (folder.isEmpty() ? "" : " / " + folder);
                 }
             } catch (Exception ignored) { }
             return "";
         }
         @JavascriptInterface public void share(String file) { MainActivity.this.share(new File(ShareFiles.dir(MainActivity.this), new File(file).getName()), "Invia il mix"); }
-        @JavascriptInterface public void sendToComputer(String id, String mix) {
-            try {
-                JSONObject j = new JSONObject(text(new File(song(id), "brano.json")));
-                JSONObject o = new JSONObject().put("palcomix", 1).put("id", id).put("titolo", j.getString("titolo")).put("progetto", j.optString("progetto")).put("inizio", j.getLong("inizio")).put("durata", j.getLong("durata")).put("brano", j).put("mix", new JSONObject(mix));
-                File f = new File(ShareFiles.dir(MainActivity.this), j.getString("titolo").replaceAll("[\\\\/:*?\"<>|\\n]", " ").trim() + ".palcomix");
-                write(f, o.toString());
-                MainActivity.this.share(f, "Invia al computer");
-            } catch (Exception e) { js("UI.say(" + q("Non riesco a preparare il file.") + ")"); }
+        /** il mix torna in PalcoDaw: un pacchetto con le regolazioni e l'audio importato qui. used = file audio usati nel mix, "traccia:numero" */
+        @JavascriptInterface public void sendToComputer(String id, String mix, String used) {
+            final Player p = player; if (p == null || !p.id.equals(id)) return;
+            work.execute(() -> {
+                busy = true; cancel = false;
+                try {
+                    final JSONObject j = new JSONObject(text(new File(song(id), "brano.json"))), o = new JSONObject().put("palcomix", 2).put("id", id).put("titolo", j.getString("titolo")).put("progetto", j.optString("progetto")).put("inizio", j.getLong("inizio")).put("durata", j.getLong("durata")).put("brano", j).put("mix", new JSONObject(mix));
+                    final File f = new File(ShareFiles.dir(MainActivity.this), j.getString("titolo").replaceAll("[\\\\/:*?\"<>|\\n]", " ").trim() + ".palcomix"), w = new File(p.dir, "invio.wav");
+                    final JSONArray audio = new JSONArray(); final String[] l = used.isEmpty() ? new String[0] : used.split(",");
+                    try (ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(f)))) {
+                        z.setLevel(1);
+                        for (int i = 0; i < l.length; i++) {
+                            final int t = Integer.parseInt(l[i].substring(0, l[i].indexOf(':'))), k = Integer.parseInt(l[i].substring(l[i].indexOf(':') + 1)); File in = k == 0 ? p.original(t) : null; boolean m = p.mono(t);
+                            if (k > 0) for (File e : p.extras(t)) if (Player.extraNum(e) == k) { in = e; m = Player.extraMono(e); }
+                            progress("Preparo il file...", i / (float) l.length);
+                            if (in == null || cancel || !Native.toWav(in.getPath(), m, p.head(), p.rate, w.getPath())) throw new IOException();
+                            final String n = "audio/" + t + "_" + k + ".wav"; audio.put(new JSONObject().put("traccia", t).put("numero", k).put("file", n));
+                            z.putNextEntry(new ZipEntry(n)); final byte[] b = new byte[1 << 16]; try (InputStream s = new FileInputStream(w)) { for (int c; (c = s.read(b)) > 0; ) z.write(b, 0, c); } z.closeEntry();
+                        }
+                        z.putNextEntry(new ZipEntry("mix.json")); z.write(o.put("audio", audio).toString().getBytes(StandardCharsets.UTF_8)); z.closeEntry();
+                    } finally { w.delete(); }
+                    progress("", 1);
+                    MainActivity.this.share(f, "Invia al computer");
+                } catch (Exception e) { progress("", 1); if (!cancel) js("UI.say(" + q("Non riesco a preparare il file.") + ")"); }
+                busy = false;
+            });
         }
 
         // ------------------------------------------------------------ aggiornamenti

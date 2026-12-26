@@ -2,6 +2,7 @@
 #include "files.h"
 #include "clean.h"
 #include "midi.h"
+#include "import.h"
 #include <jni.h>
 using pm::Mixer;
 static std::string str (JNIEnv* e, jstring s) { const char* c = e->GetStringUTFChars (s, nullptr); std::string r (c); e->ReleaseStringUTFChars (s, c); return r; }
@@ -37,15 +38,22 @@ F (void, giveAmp) (JNIEnv* e, jclass, jlong h, jlong r, jstring who, jint at) { 
 F (jboolean, unpack) (JNIEnv* e, jclass, jstring in, jstring out, jboolean mono, jfloat head, jint per, jobject cb) { return pm::unpack (str (e, in), str (e, out), mono, head, per, Cb (e, cb)); }
 F (void, cuts) (JNIEnv* e, jclass, jlong h, jstring who, jboolean whole, jlongArray sab, jfloatArray g)
 {
-    std::vector<pm::Seg> v ((size_t) e->GetArrayLength (g)); std::vector<jlong> p (v.size() * 3); std::vector<jfloat> q (v.size());
+    std::vector<pm::Seg> v ((size_t) e->GetArrayLength (g)); std::vector<jlong> p (v.size() * 5); std::vector<jfloat> q (v.size());
     if ((size_t) e->GetArrayLength (sab) < p.size()) return;
     e->GetLongArrayRegion (sab, 0, (jsize) p.size(), p.data()); e->GetFloatArrayRegion (g, 0, (jsize) q.size(), q.data());
-    for (size_t i = 0; i < v.size(); ++i) v[i] = { p[3 * i], p[3 * i + 1], p[3 * i + 2], q[i] };
+    for (size_t i = 0; i < v.size(); ++i) v[i] = { p[5 * i], p[5 * i + 1], p[5 * i + 2], q[i], p[5 * i + 3], p[5 * i + 4] };
     M (h)->setCuts (str (e, who), whole, std::move (v));
 }
 F (jbyteArray, wave) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint per, jlong a, jlong b, jint cols) { const auto v = pm::wave (str (e, path), mono, head, per, a, b, cols); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
 F (jbyteArray, levels) (JNIEnv* e, jclass, jstring path, jboolean mono, jfloat head, jint frame, jobject cb) { const auto v = pm::levels (str (e, path), mono, head, frame, Cb (e, cb)); auto o = e->NewByteArray ((jsize) v.size()); e->SetByteArrayRegion (o, 0, (jsize) v.size(), reinterpret_cast<const jbyte*> (v.data())); return o; }
-F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jobject cb) { return e->NewStringUTF (pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)).c_str()); }
+F (jstring, bounce) (JNIEnv* e, jclass, jlong h, jstring out, jdouble sr, jlong a, jlong b, jint kbps, jboolean norm, jint stem, jobject cb) { M (h)->stem = stem; const auto r = pm::bounce (*M (h), str (e, out), sr, a, b, kbps, norm, "", Cb (e, cb)); M (h)->stem = -1; return e->NewStringUTF (r.c_str()); }
+
+// ---------------------------------------------------------------- audio importato
+F (void, extra) (JNIEnv* e, jclass, jlong h, jint t, jint k, jstring p, jboolean mono) { M (h)->setExtra (t, k, std::make_unique<pm::Pcm> (str (e, p), mono)); }
+F (jlong, importNew) (JNIEnv* e, jclass, jstring p, jboolean mono, jfloat head, jdouble from, jdouble to) { return reinterpret_cast<jlong> (new pm::Importer (str (e, p), mono, head, from, to)); }
+F (jboolean, importPut) (JNIEnv* e, jclass, jlong h, jfloatArray d, jint n) { std::vector<float> v ((size_t) n * 2); e->GetFloatArrayRegion (d, 0, n * 2, v.data()); return reinterpret_cast<pm::Importer*> (h)->put (v.data(), n); }
+F (jlong, importEnd) (JNIEnv*, jclass, jlong h, jboolean keep) { std::unique_ptr<pm::Importer> i (reinterpret_cast<pm::Importer*> (h)); return i->finish (keep); }
+F (jboolean, toWav) (JNIEnv* e, jclass, jstring in, jboolean mono, jfloat head, jdouble sr, jstring out) { return pm::toWav (str (e, in), mono, head, sr, str (e, out)); }
 
 // ---------------------------------------------------------------- Pulisci
 struct Job { pm::clean::Cleaner c; std::shared_ptr<pm::clean::Cleaner::Piece> piece; int64_t at = 0; };

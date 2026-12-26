@@ -26,9 +26,26 @@ struct Biq   // stesse formule dell'EQ di PalcoDaw
         r.b0 = A * ((A + 1) - h * (A - 1) * c + sa) / a0; r.b1 = h * 2 * A * ((A - 1) - h * (A + 1) * c) / a0; r.b2 = A * ((A + 1) - h * (A - 1) * c - sa) / a0;
         r.a1 = h * -2 * ((A - 1) + h * (A + 1) * c) / a0; r.a2 = ((A + 1) + h * (A - 1) * c - sa) / a0; return r;
     }
+    static Biq cut (double sr, double f, double q, bool low) { const double w = 2 * M_PI * f / sr, al = std::sin (w) / (2 * q), c = std::cos (w), a0 = 1 + al, h = low ? 1 - c : 1 + c; Biq r; r.b0 = h / 2 / a0; r.b1 = (low ? h : -h) / a0; r.b2 = h / 2 / a0; r.a1 = -2 * c / a0; r.a2 = (1 - al) / a0; return r; }
     void copy (const Biq& o) { b0 = o.b0; b1 = o.b1; b2 = o.b2; a1 = o.a1; a2 = o.a2; }
     void run (float* x, int n, int ch) { double p = z[ch][0], q = z[ch][1]; for (int i = 0; i < n; ++i) { const double v = x[i], y = b0 * v + p; p = b1 * v - a1 * y + q; q = b2 * v - a2 * y; x[i] = (float) y; } z[ch][0] = std::fabs (p) < 1e-20 ? 0 : p; z[ch][1] = std::fabs (q) < 1e-20 ? 0 : q; }
 };
+
+// un punto dell'EQ avanzato. tipo: 0 taglia sotto, 1 campana, 2 taglia sopra, 3 scaffale bassi, 4 scaffale alti
+struct Band { bool on = false; int type = 1; float freq = 1000, gain = 0, q = 1; int slope = 12; };
+inline std::vector<Biq> stages (const std::array<Band, 5>& bands, double sr)
+{
+    std::vector<Biq> o; const double nyq = sr * 0.49;
+    for (auto& b : bands)
+    {
+        if (! b.on) continue;
+        const double f = std::max (10.0, std::min (nyq, (double) b.freq));
+        if (b.type == 1 || b.type >= 3) { if (std::fabs (b.gain) > 0.05f) o.push_back (b.type == 1 ? Biq::peak (sr, f, std::max (0.1f, b.q), b.gain) : Biq::shelf (sr, f, b.gain, b.type == 4)); continue; }
+        const int order = std::max (2, std::min (8, b.slope / 6)), n = order / 2;
+        for (int k = 0; k < n; ++k) o.push_back (Biq::cut (sr, f, 1.0 / (2.0 * std::cos (M_PI * (2.0 * k + 1.0) / (2.0 * order))), b.type == 2));
+    }
+    return o;
+}
 
 // file decompresso: 24 bit, mono o stereo
 class Pcm
@@ -65,12 +82,12 @@ private:
 };
 
 // tagli: il file non si tocca mai, ogni pezzo dice solo dove sta (s), da dove a dove legge (a, b) e il suo volume
-struct Seg { int64_t s = 0, a = 0, b = 0; float g = 1; int64_t e() const { return s + b - a; } };
+struct Seg { int64_t s = 0, a = 0, b = 0; float g = 1; int64_t fi = 0, fo = 0; int64_t e() const { return s + b - a; } };
 struct Cuts
 {
     std::vector<Seg> v; bool whole = true;                // whole: nessun taglio, si legge il file com'e
     static constexpr int F = 256;                         // giunture morbide, circa 5 ms
-    static bool joined (const Seg& p, const Seg& n) { return p.e() == n.s && p.b == n.a; }
+    static bool joined (const Seg& p, const Seg& n) { return p.e() == n.s && p.b == n.a && p.fo == 0 && n.fi == 0; }
     template <class In> void read (In& f, int64_t pos, int n, float gain, float* l, float* r, std::array<std::vector<float>, 2>& q) const
     {
         if (whole) { f.read (pos, n, gain, l, r); return; }
@@ -88,6 +105,8 @@ struct Cuts
                 const int64_t t = from + x; float g = c.g;
                 if (soft && t < c.s + F) g = g0 + (c.g - g0) * ((float) (t - c.s) + 0.5f) / F;
                 if (t >= c.e()) g *= 1.0f - ((float) (t - c.e()) + 0.5f) / F;
+                if (t - c.s < c.fi) g *= (float) (t - c.s) / (float) c.fi;
+                if (c.e() - t < c.fo) g *= (float) std::max<int64_t> (0, c.e() - t) / (float) c.fo;
                 l[at + x] += q[0][(size_t) x] * g; r[at + x] += q[1][(size_t) x] * g;
             }
         }
@@ -99,17 +118,19 @@ struct Node
 {
     enum { none, eq, dyn, hum, wide, rev, echo, amp };
     const int kind; bool on = true; float mx = -1;
-    float lo = 0, mi = 0, hi = 0, mf = 1000; bool eqNew = true; Biq q[3];
+    float lo = 0, mi = 0, hi = 0, mf = 1000; bool eqNew = true; Biq q[3]; bool adv = false; std::array<Band, 5> band; std::vector<Biq> st;
     ourfx::DynSet d; ourfx::Dynamics dy; ourfx::HumProfile hp; ourfx::HumRemover hr; float much = 1; bool only = false;
     ourfx::WideSet ws; ourfx::Wide wi; ourfx::RevSet rs; ourfx::Reverb re; ourfx::EchoSet es; ourfx::Echo ec;
     std::unique_ptr<Tone> tone; std::unique_ptr<Cab> cab; float gain = 5, bass = 5, mid = 5, treb = 5, vol = 5; bool cabOn = true; float gNow = -1, vNow = -1, dcx = 0, dcy = 0; std::vector<float> am, ao;
     Node (int k, double sr) : kind (k) { d.ahead = false; if (k == dyn) dy.prepare (sr); if (k == hum) hr.prepare (sr); if (k == wide) wi.prepare (sr); if (k == rev) re.prepare (sr); if (k == echo) ec.prepare (sr); if (k == amp) { am.assign (512, 0); ao.assign (512, 0); } }
-    void reset() { mx = -1; dcx = dcy = 0; if (cab) cab->reset(); for (auto& e : q) e.z[0][0] = e.z[0][1] = e.z[1][0] = e.z[1][1] = 0; if (kind == dyn) dy.reset(); if (kind == hum) hr.reset(); if (kind == wide) wi.reset(); if (kind == rev) re.reset(); if (kind == echo) ec.reset(); }
+    void reset() { mx = -1; dcx = dcy = 0; if (cab) cab->reset(); for (auto& e : q) e.z[0][0] = e.z[0][1] = e.z[1][0] = e.z[1][1] = 0; for (auto& e : st) e.z[0][0] = e.z[0][1] = e.z[1][0] = e.z[1][1] = 0; if (kind == dyn) dy.reset(); if (kind == hum) hr.reset(); if (kind == wide) wi.reset(); if (kind == rev) re.reset(); if (kind == echo) ec.reset(); }
     void set (const std::string& k, float v)
     {
         const bool b = v > 0.5f;
         if (k == "on") { on = b; return; }
-        if (kind == eq) { if (k == "lo") lo = v; else if (k == "mi") mi = v; else if (k == "hi") hi = v; else if (k == "mf") mf = v; eqNew = true; }
+        if (kind == eq) { if (k == "lo") lo = v; else if (k == "mi") mi = v; else if (k == "hi") hi = v; else if (k == "mf") mf = v; else if (k == "adv") adv = b;
+            else if (k.size() == 3 && k[0] == 'b' && k[1] >= '0' && k[1] <= '4') { auto& e = band[(size_t) (k[1] - '0')]; switch (k[2]) { case 'o': e.on = b; break; case 't': e.type = (int) std::lrint (v); break; case 'f': e.freq = v; break; case 'g': e.gain = v; break; case 'q': e.q = v; break; case 's': e.slope = (int) std::lrint (v); break; } }
+            eqNew = true; }
         else if (kind == dyn)
         {
             if (k == "gate") d.gate = b; else if (k == "gthr") d.gateThr = v; else if (k == "grange") d.gateRange = v; else if (k == "grel") d.gateRel = v; else if (k == "ghold") d.gateHold = v;
@@ -145,8 +166,11 @@ struct Node
         const bool fade = mx != to; if (fade) { std::copy (l, l + n, dl); std::copy (r, r + n, dr); }
         if (kind == eq)
         {
+            if (eqNew && adv) { eqNew = false; auto d = stages (band, sr); if (d.size() == st.size()) for (size_t k = 0; k < d.size(); ++k) st[k].copy (d[k]); else st.swap (d); }
+            if (adv) { for (auto& e : st) { e.run (l, n, 0); e.run (r, n, 1); } }
+            else {
             if (eqNew) { eqNew = false; q[0].copy (Biq::shelf (sr, 120, lo, false)); q[1].copy (Biq::peak (sr, mf, 0.8, mi)); q[2].copy (Biq::shelf (sr, 8000, hi, true)); }
-            const float gain[3] = { lo, mi, hi }; for (int k = 0; k < 3; ++k) if (std::fabs (gain[k]) > 0.05f) { q[k].run (l, n, 0); q[k].run (r, n, 1); }
+            const float gain[3] = { lo, mi, hi }; for (int k = 0; k < 3; ++k) if (std::fabs (gain[k]) > 0.05f) { q[k].run (l, n, 0); q[k].run (r, n, 1); } }
         }
         else if (kind == dyn) dy.process (l, r, n, d); else if (kind == hum) hr.process (l, r, n, hp, much, only); else if (kind == wide) wi.process (l, r, n, ws); else if (kind == rev) re.process (l, r, n, rs); else if (kind == echo) ec.process (l, r, n, es); else if (kind == amp && tone) amplify (l, r, n, sr);
         if (fade) { const float st = (float) (1.0 / (0.01 * sr)); for (int i = 0; i < n; ++i) { mx = to > mx ? std::min (to, mx + st) : std::max (to, mx - st); l[i] = dl[i] + (l[i] - dl[i]) * mx; r[i] = dr[i] + (r[i] - dr[i]) * mx; } }
@@ -177,12 +201,15 @@ struct Smooth { float now = 0; bool first = true; void ramp (float to, int n, fl
 struct Source
 {
     struct Part { std::unique_ptr<Pcm> f; int64_t at = 0; };
+    static constexpr int64_t K = 4000000000LL;             // audio importato: il file n si legge da n x K in poi
+    std::map<int, std::unique_ptr<Pcm>> extra;
     std::unique_ptr<Pcm> pcm; std::vector<Part> parts; Part trial; bool clean = false, tryOn = false; float now = 0, st = 0; std::vector<float> a, b, c, d;
     int64_t length() const { return pcm->length(); }
     // da chiamare una volta per blocco: il passaggio e una dissolvenza lunga un blocco
     void step (int n) { const float to = clean ? 1.0f : 0.0f; st = (to - now) / (float) n; from = now; now = to; }
     void read (int64_t pos, int n, float g, float* l, float* r)
     {
+        if (pos > K / 2) { const int64_t k = (pos + K / 2) / K; const auto e = extra.find ((int) k); if (e != extra.end()) e->second->read (pos - k * K, n, g, l, r); else { std::fill (l, l + n, 0.0f); std::fill (r, r + n, 0.0f); } return; }
         pcm->read (pos, n, g, l, r);
         if ((parts.empty() || (from == 0 && now == 0)) && ! tryOn) return;
         if (from == now && ! tryOn) { over (pos, n, g, l, r); return; }
@@ -212,9 +239,9 @@ public:
     void start (double rate, int64_t len, float headroom)
     {
         sr = rate; length = len; head = headroom;
-        limiter.prepare (sr); rev.prepare (sr); echo.prepare (sr);
+        limiter.prepare (sr); wide.prepare (sr);
         ourfx::DynSet d; L = limiter.latency (d);
-        for (auto& b : { &x, &y, &w, &m, &ri, &ei, &cq }) for (auto& c : *b) c.assign (maxN, 0.0f);
+        for (auto& b : { &x, &y, &w, &m, &cq }) for (auto& c : *b) c.assign (maxN, 0.0f);
     }
     int addTrack (const std::string& path, bool mono)
     {
@@ -237,10 +264,9 @@ public:
         if (layout && v > 0.5f) made = std::make_unique<Node> ((int) std::lrint (v), sr);
         const std::lock_guard<std::mutex> g (lock);
         const bool on = v > 0.5f;
-        if (who == "master") { if (k == "vol") masterDb = v; else if (k == "lim") limOn = on; else if (k == "ceil") limCeil = v; else if (k == "mono") mono = on; return; }
-        if (who == "click") { if (k == "on") click = on; else if (k == "bpm") clickBpm = std::max (20.0f, v); else if (k == "num") clickNum = std::max (1, (int) v); else if (k == "den") clickDen = std::max (1, (int) v); return; }
-        if (who == "rev") { if (k == "vol") revDb = v; else if (k == "mute") revMute = on; else if (k == "time") rs.time = v; else if (k == "size") rs.size = v; else if (k == "pre") rs.pre = v; else if (k == "low") rs.lowCut = v; else if (k == "high") rs.highCut = v; else if (k == "damp") rs.damp = v; return; }
-        if (who == "echo") { if (k == "vol") echoDb = v; else if (k == "mute") echoMute = on; else if (k == "ms") es.ms = v; else if (k == "fb") es.feedback = v; else if (k == "low") es.lowCut = v; else if (k == "high") es.highCut = v; else if (k == "ping") es.ping = on; else if (k == "duck") es.duck = v; return; }
+        if (who == "master") { if (k == "vol") masterDb = v; else if (k == "lim") limOn = on; else if (k == "ceil") limCeil = v; else if (k == "mono") mono = on; else if (k == "width") ws.width = v; else if (k == "apri") ws.open = v; else if (k == "bass") ws.bass = on; else if (k == "freq") ws.freq = v; return; }
+        if (who == "click") { if (k == "on") click = on; else if (k == "vol") clickDb = v; else if (k == "bpm") clickBpm = std::max (20.0f, v); else if (k == "num") clickNum = std::max (1, (int) v); else if (k == "den") clickDen = std::max (1, (int) v); return; }
+        if (who[0] == 'f') room ((size_t) std::atoi (who.c_str() + 1));
         const size_t i = (size_t) std::atoi (who.c_str() + 1);
         if (layout || k == "see" || (k[0] == 'p' && k.size() > 1 && k[1] >= '0' && k[1] <= '9'))
         {
@@ -258,8 +284,12 @@ public:
         auto& t = *tracks[i];
         if (k == "vol") t.db = v; else if (k == "pan") t.pan = v; else if (k == "mute") t.mute = on; else if (k == "solo") t.solo = on;
         else if (k == "off") t.off = on; else if (k == "mono") t.mono = on; else if (k == "clean") t.src.clean = on;
-        else if (k == "rev") t.toRev = v; else if (k == "echo") t.toEcho = v;
-        else if (k[0] == 'w' && k.size() > 1 && k[1] >= '0' && k[1] <= '9') { const int f = std::atoi (k.c_str() + 1); for (auto& s : t.wets) if (s.fx == f) s.db = v; }
+        else if (k[0] == 'w' && k.size() > 1 && k[1] >= '0' && k[1] <= '9') 
+        {
+            const int f = std::atoi (k.c_str() + 1); const bool p = k.back() == 'p'; if (f >= 64) return; bool found = false;
+            for (auto& s : t.wets) if (s.fx == f) { found = true; if (p) s.pre = on; else s.db = v; }
+            if (! found) { room ((size_t) f); Wet w; w.fx = f; if (p) w.pre = on; else w.db = v; t.wets.push_back (std::move (w)); }      // mandata nata qui: l'effetto suona nell'app
+        }
     }
 
     // suono e cassa di un Ampli NAM: si preparano fuori, qui si scambiano soltanto
@@ -271,6 +301,8 @@ public:
         if (c == nullptr || at < 0 || at >= (int) Chain::maxNodes || ! c->n[(size_t) at] || c->n[(size_t) at]->kind != Node::amp) return;
         std::swap (c->n[(size_t) at]->tone, tone); std::swap (c->n[(size_t) at]->cab, cab);
     }
+    void setExtra (int t, int k, std::unique_ptr<Pcm> f) { const std::lock_guard<std::mutex> g (lock); if (t >= 0 && t < (int) tracks.size() && f != nullptr && f->ok()) std::swap (tracks[(size_t) t]->src.extra[k], f); }
+    int stem = -1;                                                         // esporta una traccia da sola: i suoi pezzi e i suoi effetti, senza volume, pan e mandate
     double sampleRate() const { return sr; }
     float headroom() const { return head; }
     // un altro suono per la traccia (strumento MIDI rifatto): si scambia senza fermare la musica
@@ -319,7 +351,6 @@ public:
         std::vector<float> v { mL, mR, limiter.reduction }; mL = mR = 0;
         for (auto& t : tracks) { v.push_back (t->peak); t->chain.meter (v); t->peak = 0; }
         for (auto& f : fx) { v.push_back (f->peak); f->chain.meter (v); f->peak = 0; }
-        v.push_back (pRev); v.push_back (pEcho); pRev = pEcho = 0;
         return v;
     }
 
@@ -367,7 +398,7 @@ private:
     struct Wet { int fx = 0; bool pre = false; float db = -100; std::unique_ptr<Pcm> pcm; Smooth g; };
     struct Track
     {
-        Source src; Cuts cuts; float db = 0, pan = 0, toRev = -100, toEcho = -100; bool mute = false, solo = false, off = false, mono = false; Chain chain; std::vector<Wet> wets; Smooth gl, gr, gRev, gEcho; float peak = 0;
+        Source src; Cuts cuts; float db = 0, pan = 0; bool mute = false, solo = false, off = false, mono = false; Chain chain; std::vector<Wet> wets; Smooth gl, gr; float peak = 0;
     };
     struct Fx { float db = 0, pan = 0, peak = 0; bool mute = false, solo = false; std::unique_ptr<Pcm> common; Cuts cuts; Chain chain; Rest rest; Smooth gl, gr; std::array<std::vector<float>, 2> b { std::vector<float> (maxN), std::vector<float> (maxN) }; };
 
@@ -375,19 +406,27 @@ private:
     static float panL (float p) { return std::cos ((p + 1) * (float) M_PI * 0.25f) * 1.41421356f; }
     static float panR (float p) { return std::sin ((p + 1) * (float) M_PI * 0.25f) * 1.41421356f; }
 
+    void room (size_t f) { while (fx.size() <= f && fx.size() < 64) fx.push_back (std::make_unique<Fx>()); }
+    void alone (float* out, int n)
+    {
+        std::fill (out, out + 2 * n, 0.0f); if (stem >= (int) tracks.size()) return; auto& t = *tracks[(size_t) stem];
+        t.src.step (n); t.cuts.read (t.src, pos, n, head, x[0].data(), x[1].data(), cq);
+        if (t.mono) for (int i = 0; i < n; ++i) x[0][(size_t) i] = x[1][(size_t) i] = 0.5f * (x[0][(size_t) i] + x[1][(size_t) i]);
+        t.chain.run (x[0].data(), x[1].data(), n, sr, y[0].data(), y[1].data());
+        for (int i = 0; i < n; ++i) { out[2 * i] = x[0][(size_t) i]; out[2 * i + 1] = x[1][(size_t) i]; }
+    }
     void block (float* out, int n)
     {
-        if (wantReset) { wantReset = false; for (auto& t : tracks) t->chain.reset(); for (auto& f : fx) f->chain.reset(); limiter.reset(); rev.reset(); echo.reset(); }
+        if (wantReset) { wantReset = false; for (auto& t : tracks) t->chain.reset(); for (auto& f : fx) f->chain.reset(); limiter.reset(); wide.reset(); }
+        if (stem >= 0) { alone (out, n); return; }
         bool anySolo = false; for (auto& t : tracks) anySolo = anySolo || (t->solo && ! t->off); bool fxSolo = false; for (auto& f : fx) fxSolo = fxSolo || f->solo;
         for (auto& c : m) std::fill (c.begin(), c.begin() + n, 0.0f);
-        for (auto& c : ri) std::fill (c.begin(), c.begin() + n, 0.0f);
-        for (auto& c : ei) std::fill (c.begin(), c.begin() + n, 0.0f);
         for (auto& f : fx) { if (f->common != nullptr) f->cuts.read (*f->common, pos, n, head, f->b[0].data(), f->b[1].data(), cq); else for (auto& c : f->b) std::fill (c.begin(), c.begin() + n, 0.0f); }
 
         for (auto& tp : tracks)
         {
             auto& t = *tp;
-            if (t.off) { t.gl.now = t.gr.now = t.gRev.now = t.gEcho.now = 0; for (auto& s : t.wets) s.g.now = 0; continue; }
+            if (t.off) { t.gl.now = t.gr.now = 0; for (auto& s : t.wets) s.g.now = 0; continue; }
             // in Solo un effetto condiviso: le tracce non si sentono dirette, ma continuano a mandargli il suono
             const bool quiet = t.mute || (anySolo && ! t.solo), noDry = quiet || (fxSolo && ! t.solo);
             t.src.step (n);
@@ -397,9 +436,6 @@ private:
             t.chain.run (x[0].data(), x[1].data(), n, sr, y[0].data(), y[1].data());
             for (int i = 0; i < n; ++i) t.peak = std::max (t.peak, std::max (std::fabs (x[0][(size_t) i]), std::fabs (x[1][(size_t) i])) * v);
             { const float d = noDry ? 0.0f : v; add (m[0].data(), x[0].data(), t.gl, d * panL (t.pan), n); add (m[1].data(), x[1].data(), t.gr, d * panR (t.pan), n); }
-            const float a = v * toGain (t.toRev <= -60 ? -120 : t.toRev), b = v * toGain (t.toEcho <= -60 ? -120 : t.toEcho);
-            { Smooth s = t.gRev; add (ri[0].data(), x[0].data(), s, a, n); add (ri[1].data(), x[1].data(), t.gRev, a, n); }
-            { Smooth s = t.gEcho; add (ei[0].data(), x[0].data(), s, b, n); add (ei[1].data(), x[1].data(), t.gEcho, b, n); }
             for (auto& s : t.wets)
             {
                 const float to = quiet || s.db <= -60 ? 0.0f : toGain (s.db) * (s.pre ? 1.0f : v);
@@ -410,13 +446,7 @@ private:
             }
         }
         for (auto& f : fx) { if (! f->rest.sleeps (f->b[0].data(), f->b[1].data(), n, sr)) { f->chain.run (f->b[0].data(), f->b[1].data(), n, sr, y[0].data(), y[1].data()); f->rest.after (f->b[0].data(), f->b[1].data(), n); } const float v = f->mute || (fxSolo && ! f->solo) ? 0 : toGain (f->db); for (int i = 0; i < n; ++i) f->peak = std::max (f->peak, std::max (std::fabs (f->b[0][(size_t) i]), std::fabs (f->b[1][(size_t) i])) * v); add (m[0].data(), f->b[0].data(), f->gl, v * panL (f->pan), n); add (m[1].data(), f->b[1].data(), f->gr, v * panR (f->pan), n); }
-        rs.mix = 1; es.mix = 1;
-        if (! revRest.sleeps (ri[0].data(), ri[1].data(), n, sr)) { rev.process (ri[0].data(), ri[1].data(), n, rs); revRest.after (ri[0].data(), ri[1].data(), n); }
-        if (! echoRest.sleeps (ei[0].data(), ei[1].data(), n, sr)) { echo.process (ei[0].data(), ei[1].data(), n, es); echoRest.after (ei[0].data(), ei[1].data(), n); }
-        auto top = [n] (auto& b, float v, float& pk) { for (int i = 0; i < n; ++i) pk = std::max (pk, std::max (std::fabs (b[0][(size_t) i]), std::fabs (b[1][(size_t) i])) * v); };
-        { const float v = revMute || fxSolo ? 0 : toGain (revDb); top (ri, v, pRev); Smooth s = gRev; add (m[0].data(), ri[0].data(), s, v, n); add (m[1].data(), ri[1].data(), gRev, v, n); }
-        { const float v = echoMute || fxSolo ? 0 : toGain (echoDb); top (ei, v, pEcho); Smooth s = gEcho; add (m[0].data(), ei[0].data(), s, v, n); add (m[1].data(), ei[1].data(), gEcho, v, n); }
-
+        { const bool on = ws.width != 1 || ws.bass || ws.open > 0; if (on || wasWide) wide.process (m[0].data(), m[1].data(), n, ws); wasWide = on; }
         float a, st; gM.ramp (toGain (masterDb), n, a, st);
         for (int i = 0; i < n; ++i) { m[0][(size_t) i] *= a; m[1][(size_t) i] *= a; a += st; }
         ourfx::DynSet d; d.gate = d.lev = d.comp = false; d.lim = limOn; d.ceil = limCeil;
@@ -437,16 +467,16 @@ private:
         for (int i = 0; i < n; ++i)
         {
             const int64_t at = pos - L + i; if (at < 0) continue; const int64_t k = (int64_t) ((double) at / beat); const int64_t in = at - (int64_t) std::ceil ((double) k * beat); if (in < 0 || in >= dur) continue;
-            const float v = 0.35f * std::exp (-(float) in / (float) (sr * 0.006)) * std::sin (2.0f * (float) M_PI * (k % clickNum == 0 ? 1600.0f : 1000.0f) * (float) in / (float) sr); out[2 * i] += v; out[2 * i + 1] += v;
+            const float v = 0.35f * toGain (clickDb) * std::exp (-(float) in / (float) (sr * 0.006)) * std::sin (2.0f * (float) M_PI * (k % clickNum == 0 ? 1600.0f : 1000.0f) * (float) in / (float) sr); out[2 * i] += v; out[2 * i + 1] += v;
         }
     }
 
-    bool click = false; float clickBpm = 120, pRev = 0, pEcho = 0; int clickNum = 4, clickDen = 4;
+    bool click = false; float clickBpm = 120, clickDb = 0; int clickNum = 4, clickDen = 4;
     std::mutex lock;
     double sr = 48000; int64_t length = 0, pos = 0, loopA = 0, loopB = 0; float head = 1; int L = 0; bool wantReset = false;
     std::vector<std::unique_ptr<Track>> tracks; std::vector<std::unique_ptr<Fx>> fx;
-    std::array<std::vector<float>, 2> x, y, w, m, ri, ei, cq;
-    ourfx::Dynamics limiter; ourfx::Reverb rev; ourfx::Echo echo; ourfx::RevSet rs; ourfx::EchoSet es; Rest revRest, echoRest;
-    float masterDb = 0, limCeil = -1, revDb = 0, echoDb = 0, mL = 0, mR = 0; bool limOn = true, mono = false, revMute = false, echoMute = false; Smooth gM, gRev, gEcho;
+    std::array<std::vector<float>, 2> x, y, w, m, cq;
+    ourfx::Dynamics limiter; ourfx::Wide wide; ourfx::WideSet ws { 1, 0 }; bool wasWide = false;
+    float masterDb = 0, limCeil = -1, mL = 0, mR = 0; bool limOn = true, mono = false; Smooth gM;
 };
 }

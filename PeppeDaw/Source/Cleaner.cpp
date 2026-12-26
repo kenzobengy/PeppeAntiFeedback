@@ -268,13 +268,14 @@ void TrackCleaner::read (const Source& s, int channel, int64 start, int n, float
         rd->read (&tmp, 0, len, a - c.start + c.offset, true, true);
         auto* l = tmp.getReadPointer (0); auto* q = tmp.getReadPointer (rd->numChannels > 1 ? 1 : 0);
         float* d = dst + (a - start);
+        const float gain = c.gainDb == 0.0f ? 1.0f : Decibels::decibelsToGain (c.gainDb, -100.0f);
         for (int i = 0; i < len; ++i)
         {
             float v = channel < 0 ? 0.5f * (l[i] + q[i]) : channel == 0 ? l[i] : q[i];
             const int64 in = a + i - c.start, out = c.end() - 1 - (a + i);
             if (c.fadeIn > 0 && in < c.fadeIn) v *= (float) in / (float) c.fadeIn;
             if (c.fadeOut > 0 && out < c.fadeOut) v *= (float) out / (float) c.fadeOut;
-            d[i] += v;
+            d[i] += v * gain;
         }
     }
 }

@@ -358,6 +358,7 @@ bool Project::saveTo (const File& target, bool backup) const
             co->setProperty ("offset", (int64) c.offset);
             co->setProperty ("fade_in", (int64) c.fadeIn);
             co->setProperty ("fade_out", (int64) c.fadeOut);
+            if (c.gainDb != 0.0f) co->setProperty ("gain", c.gainDb);
             co->setProperty ("midi", c.midi);
             if (c.cleanFile.isNotEmpty())
             {
@@ -487,6 +488,7 @@ bool Project::load (const File& f, Project& out)
                     ck.offset = (int64) c.getProperty ("offset", 0);
                     ck.fadeIn = (int64) c.getProperty ("fade_in", 0);
                     ck.fadeOut = (int64) c.getProperty ("fade_out", 0);
+                    ck.gainDb = (float) c.getProperty ("gain", 0.0);
                     ck.midi = (bool) c.getProperty ("midi", false);
                     ck.cleanFile = c.getProperty ("pulita", "").toString();
                     ck.cleanShift = (int64) c.getProperty ("pulita_sposta", 0);

@@ -213,7 +213,7 @@ private:
 
     struct ClipRt
     {
-        juce::int64 start = 0, length = 0, offset = 0, fadeIn = 0, fadeOut = 0;
+        juce::int64 start = 0, length = 0, offset = 0, fadeIn = 0, fadeOut = 0; float gain = 1.0f;
         int channels = 1;
         std::unique_ptr<juce::BufferingAudioReader> reader;
     };

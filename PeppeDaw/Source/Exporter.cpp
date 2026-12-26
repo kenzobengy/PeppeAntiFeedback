@@ -207,6 +207,7 @@ bool ExportWorker::exportStems (double outRate)
                 tmp.clear();
                 readers[ci]->read (&tmp, 0, len, s - c.start + (opt.useFx && c.fxFile.isNotEmpty() ? c.offset : t.soundOffset (c)), true, readers[ci]->numChannels > 1);
                 if (readers[ci]->numChannels == 1) tmp.copyFrom (1, 0, tmp, 0, 0, len);
+                if (c.gainDb != 0.0f) tmp.applyGain (0, len, Decibels::decibelsToGain (c.gainDb, -100.0f));
                 // dissolvenze della registrazione
                 for (int i = 0; i < len; ++i)
                 {

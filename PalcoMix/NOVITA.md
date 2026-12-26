@@ -1,5 +1,15 @@
 Finisci di mixare i brani di PalcoDaw da tablet o telefono Android.
 
+Novità della V9:
+- EQ avanzato con il grafico a 5 punti e gli stessi preset di PalcoDaw. Quello impostato sul computer arriva qui e si regola
+- Dissolvenze: trascini i quadratini arancioni sul pezzo, oppure Altro, Dissolvenze
+- Griglia a scelta: battuta, 1/2, 1/4, 1/8, 1/16
+- Più pezzi: ne scegli tanti insieme e li sposti, copi, elimini o ne cambi il gain
+- Effetti condivisi: ne crei quanti vuoi con + Effetto nel mixer e dentro ci metti i nostri plugin. Ogni mandata è PRE o POST. Nella timeline non ci sono più
+- Master: larghezza stereo e bassi in mono. Metronomo: il suo volume
+- Importi un file audio su una traccia o su una nuova, ed esporti anche le tracce separate
+- Invia il mix al computer: PalcoDaw V30 lo riapre in una copia del progetto
+
 Novità della V8:
 - Riverbero ed Echo / Delay dell'app non sono più già lì: trovi solo le mandate create in PalcoDaw. Se ne vuoi un'altra la aggiungi tu con + Effetto, e la togli con Togli
 - Un effetto condiviso che non riceve niente non lavora e non consuma CPU

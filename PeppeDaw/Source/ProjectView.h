@@ -206,6 +206,10 @@ private:
     void fillTemplates (juce::PopupMenu& m, const juce::Array<juce::File>& files);
     void templatePicked (int r, const juce::Array<juce::File>& files);
     void saveAs();
+   #if ! PALCO_STUDIO_FREE
+    void bringMixBack();                                    // mix fatto sul tablet: si apre in una copia del progetto
+    void showClipGain();
+   #endif
     bool canClean (int track) const;
     void showClean (int track);
     void applyClean (int track, const juce::String& name, const juce::File& wav, juce::int64 start, juce::int64 length);

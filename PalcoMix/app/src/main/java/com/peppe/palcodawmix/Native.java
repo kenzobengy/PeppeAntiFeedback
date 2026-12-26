@@ -25,7 +25,14 @@ final class Native {
     static native byte[] wave(String path, boolean mono, float head, int perPeak, long a, long b, int cols);
     static native byte[] levels(String path, boolean mono, float head, int frame, Step cb);
     static native boolean unpack(String in, String out, boolean mono, float head, int perPeak, Step cb);
-    static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, Step cb);
+    static native String bounce(long h, String out, double rate, long a, long b, int kbps, boolean norm, int stem, Step cb);
+
+    // audio importato
+    static native void extra(long h, int track, int k, String file, boolean mono);
+    static native long importNew(String out, boolean mono, float head, double from, double to);
+    static native boolean importPut(long j, float[] stereo, int frames);
+    static native long importEnd(long j, boolean keep);
+    static native boolean toWav(String in, boolean mono, float head, double rate, String out);
 
     // Pulisci
     static native long cleanNew(String[] paths, boolean[] mono, float head, double rate, long len);

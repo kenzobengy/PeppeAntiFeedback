@@ -6,6 +6,7 @@
 #include "CleanPanel.h"
 #include "Exporter.h"
 #include "AndroidExport.h"
+#include "MixReturn.h"
 #include "EqEditor.h"
 #include "Templates.h"
 #include "ProjectFiles.h"
@@ -2297,6 +2298,10 @@ void ProjectView::clipActions (PopupMenu& m, int64)
         {
             m.addItem (504, TR ("Duplica"), ok);
             m.addItem (505, TR ("Dividi qui"), ok);
+           #if ! PALCO_STUDIO_FREE
+            const auto& first = project.tracks[(size_t) selClips.begin()->first].clips[(size_t) selClips.begin()->second];
+            if (! first.midi) m.addItem (509, TR ("Gain...") + (first.gainDb != 0.0f ? "  " + String (first.gainDb > 0 ? "+" : "") + String (first.gainDb, 1) + " dB" : String()), ok);
+           #endif
         }
     }
     m.addItem (506, TR ("Marker qui"));
@@ -2313,6 +2318,9 @@ void ProjectView::clipAction (int id, int64 at)
     if (id == 505) splitAt (at);
     if (id == 506) addMarker (at);
     if (id == 507) zoomAll();
+   #if ! PALCO_STUDIO_FREE
+    if (id == 509 && ! selClips.empty()) showClipGain();
+   #endif
     if (id == 508 && ! selClips.empty()) showClean (selClips.begin()->first);
 }
 
@@ -3144,6 +3152,9 @@ void ProjectView::fillMenu (const String& name, PopupMenu& m)
         m.addSeparator();
         add (m, TR ("Esporta..."), [] (ProjectView& v) { v.showExport(); }, ok);
         add (m, TR ("Esporta per Android..."), [] (ProjectView& v) { v.showAndroidExport(); }, ok && project.mode != Mode::Bridge);
+       #if ! PALCO_STUDIO_FREE
+        add (m, TR ("Riporta il mix dal tablet..."), [] (ProjectView& v) { v.bringMixBack(); }, ok && project.mode != Mode::Bridge && ! project.untitled);
+       #endif
         if (! studio)
         {
             PopupMenu t;
@@ -3638,6 +3649,74 @@ void ProjectView::saveAs()
             if (onOpenFile) onOpenFile (pdaw);
     });
 }
+
+#if ! PALCO_STUDIO_FREE
+// gain delle sole registrazioni scelte: vale prima dei plugin, si annulla come un taglio
+void ProjectView::showClipGain()
+{
+    struct Box : Component
+    {
+        ProjectView& v; Slider s; Label l; std::vector<std::pair<std::pair<int, int>, float>> was; bool pushed = false; float base;
+        Box (ProjectView& o) : v (o)
+        {
+            for (auto& k : v.selClips) { auto& c = v.project.tracks[(size_t) k.first].clips[(size_t) k.second]; if (! c.midi) was.push_back ({ k, c.gainDb }); }
+            base = was.empty() ? 0.0f : was[0].second;
+            l.setText (was.size() > 1 ? TR ("Gain: cambia insieme tutte le registrazioni scelte") : TR ("Gain di questa registrazione"), dontSendNotification); l.setFont (FontOptions (15.0f)); addAndMakeVisible (l);
+            s.setSliderStyle (Slider::LinearHorizontal); s.setTextBoxStyle (Slider::TextBoxRight, false, 90, 30); s.setRange (-24.0, 24.0, 0.1); s.setTextValueSuffix (" dB"); s.setDoubleClickReturnValue (true, 0.0);
+            s.setValue (base, dontSendNotification);
+            s.onValueChange = [this] { set(); };
+            addAndMakeVisible (s); setSize (460, 84);
+        }
+        void set()
+        {
+            if (was.empty()) return;
+            if (! pushed) { v.pushUndo(); pushed = true; }
+            const float d = (float) s.getValue() - base;
+            for (auto& [k, g] : was) if (k.first < (int) v.project.tracks.size() && k.second < (int) v.project.tracks[(size_t) k.first].clips.size()) v.project.tracks[(size_t) k.first].clips[(size_t) k.second].gainDb = jlimit (-24.0f, 24.0f, g + d);
+            if (! s.isMouseButtonDown()) v.clipsEdited(); else { v.markDirty(); v.repaint(); }
+        }
+        void resized() override { auto r = getLocalBounds().reduced (10, 6); l.setBounds (r.removeFromTop (28)); s.setBounds (r); }
+    };
+    auto b = std::make_unique<Box> (*this);
+    auto* raw = b.get();
+    b->s.onDragEnd = [raw] { raw->set(); if (raw->pushed) raw->v.clipsEdited(); };
+    CallOutBox::launchAsynchronously (std::move (b), Rectangle<int> (Desktop::getMousePosition(), Desktop::getMousePosition()).withSizeKeepingCentre (2, 2), nullptr);
+}
+
+void ProjectView::bringMixBack()
+{
+    engine.stop();
+    updateTransportButtons();
+    chooser = std::make_unique<FileChooser> (TR ("Scegli il file arrivato dal tablet (.palcomix)"), File::getSpecialLocation (File::userHomeDirectory).getChildFile ("Downloads"), "*.palcomix;*.zip");
+    auto sp = Component::SafePointer<ProjectView> (this);
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [sp] (const FileChooser& fc) {
+        if (sp == nullptr || fc.getResult() == File()) return;
+        auto say = [] (const String& t) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, TR ("Riporta il mix dal tablet"), t); };
+        auto mix = std::make_shared<MixReturn>(); String err; StringArray other;
+        if (! mix->open (fc.getResult(), err)) { say (err); return; }
+        if (! mix->fits (sp->project, other)) { say (TR ("Questo mix \xc3\xa8 del progetto \"") + mix->projectName() + TR ("\": apri quello e riprova.")); return; }
+        auto go = [sp, mix, say] {
+            if (sp == nullptr) return;
+            sp->askNameAndPlace (TR ("Copia del progetto con il mix del tablet"), sp->project.folder.getParentDirectory(), sp->project.name + TR (" - mix tablet"), [sp, mix, say] (File dir, String n) {
+                if (sp == nullptr) return;
+                File pdaw; String e; Project p; StringArray notes;
+                MouseCursor::showWaitCursor();
+                const bool ok = ProjectFiles::copyTo (sp->engine, sp->project, dir, n, pdaw, e) && Project::load (pdaw, p) && mix->apply (p, notes, e) && p.saveTo (pdaw, false);
+                MouseCursor::hideWaitCursor();
+                if (! ok) { say (e.isNotEmpty() ? e : TR ("Impossibile aprire il progetto.")); return; }
+                notes.removeDuplicates (false);
+                auto open = sp->onOpenFile;
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, TR ("Mix riportato"), TR ("Si apre la copia \"") + n + TR ("\". Il progetto di prima non \xc3\xa8 cambiato.") + (notes.isEmpty() ? String() : TR ("\n\nDa sapere:\n") + "- " + notes.joinIntoString ("\n- ")));
+                if (open) open (pdaw);
+            });
+        };
+        if (other.isEmpty()) { go(); return; }
+        auto* aw = new AlertWindow (TR ("Riporta il mix dal tablet"), TR ("Dopo l'esportazione queste tracce hanno cambiato nome o posto: ") + other.joinIntoString (", ") + TR (".\nSe hai spostato le tracce il mix finirebbe su quelle sbagliate."), MessageBoxIconType::QuestionIcon, sp);
+        aw->addButton (TR ("Annulla"), 0, KeyPress (KeyPress::escapeKey)); aw->addButton (TR ("Continua"), 1);
+        aw->enterModalState (true, ModalCallbackFunction::create ([go] (int r) { if (r == 1) go(); }), true);
+    });
+}
+#endif
 
 void ProjectView::collectAll()
 {

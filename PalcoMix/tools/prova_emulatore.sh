@@ -33,7 +33,7 @@ python3 PalcoMix/tools/tocca.py 'Tastiera'; sleep 4; adb shell input tap 1808 52
 adb shell input tap 2130 1098; for k in 1 2 3 4 5 6; do sleep 3; adb logcat -d | grep -q palcomix-sf2 && break; done; sleep 1
 adb exec-out screencap -p > foto_b_brillante.png; adb logcat -d | grep "palcomix-sf2: t2 ''" || exit 1
 adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001 | grep 't2.flac.m' || exit 1
-adb shell input keyevent BACK; sleep 1; adb shell input tap 2494 108; sleep 2; adb shell input tap 1280 837; sleep 3; adb exec-out screencap -p > foto_c_uscita.png; adb shell input keyevent BACK; sleep 1; g; vivo
+adb shell input keyevent BACK; sleep 1; adb shell input tap 2494 108; sleep 2; adb shell input tap 1280 889; sleep 3; adb exec-out screencap -p > foto_c_uscita.png; adb shell input keyevent BACK; sleep 1; g; vivo
 python3 PalcoMix/tools/tocca.py Timeline; sleep 4; adb exec-out screencap -p > foto_5b_timeline.png; adb shell input tap 1100 800; sleep 2; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; vivo; python3 PalcoMix/tools/tocca.py Dividi; sleep 3; adb exec-out screencap -p > foto_6_timeline.png; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .; python3 PalcoMix/tools/tocca.py Livella; sleep 6; adb exec-out screencap -p > foto_7_livella.png; adb shell input keyevent BACK; sleep 1; adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 vivo
 # Pulisci: opzioni, ascolto delle tracce, prova di 15 secondi, pulizia vera
@@ -45,6 +45,13 @@ for k in $(seq 1 20); do sleep 5; adb logcat -d | grep -q palcomix-pulisci && br
 adb logcat -d | grep palcomix-pulisci || exit 1
 adb shell ls -la /sdcard/Android/data/$P/files/Brani/prova0001 | grep -E 'flac.p1_[0-9]+$' || exit 1
 u
+# audio importato: si sceglie un mp3 dalla finestra di Android, nasce una traccia nuova
+ffmpeg -v error -y -f lavfi -i 'sine=330:d=5:r=44100' -ac 2 coro.mp3; adb push coro.mp3 /sdcard/Download/coro.mp3; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/coro.mp3; sleep 2
+adb shell input tap 2494 108; sleep 2; adb shell input tap 1280 681; sleep 6; adb exec-out screencap -p > foto_d_scegli.png; u
+python3 PalcoMix/tools/tocca.py coro.mp3 || python3 PalcoMix/tools/tocca.py coro || { sed -e 's/></>\n</g' u.xml | grep -oE '(text|content-desc)="[^"]+"' | head -60; exit 1; }
+for k in $(seq 1 10); do sleep 3; adb logcat -d | grep -q palcomix-audio && break; done; sleep 4; adb exec-out screencap -p > foto_e_importata.png
+adb logcat -d | grep 'palcomix-audio: t-1 x0 2[34][0-9]* stereo' || { adb logcat -d | grep palcomix-audio; exit 1; }
+vivo; u
 python3 PalcoMix/tools/tocca.py Esporta; sleep 3
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml .
 python3 PalcoMix/tools/tocca.py Esporta; sleep 12

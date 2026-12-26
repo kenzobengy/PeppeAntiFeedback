@@ -40,8 +40,21 @@ final class Player {
                         need(Native.addWet(h, i, f, s.has("file") ? new File(dir, s.getString("file")).getPath() : "", s.optBoolean("pre")));
             }
             loadParts(i);
+            for (File f : extras(i)) extra(i, f);
         }
     }
+
+    // ------------------------------------------------ audio importato su una traccia: "t0.flac.x<numero><m o s>", si legge da numero x 4 miliardi
+    static final long FAR = 4000000000L;
+    static int extraNum(File f) { String n = f.getName(); return Integer.parseInt(n.substring(n.lastIndexOf(".x") + 2, n.length() - 1)); }
+    static boolean extraMono(File f) { return f.getName().endsWith("m"); }
+    java.util.List<File> extras(int t) {
+        java.util.List<File> l = new java.util.ArrayList<>();
+        try { String n = original(t).getName(); File[] a = dir.listFiles((d, x) -> x.startsWith(n) && x.substring(n.length()).matches("\\.x\\d+[ms]")); if (a != null) java.util.Collections.addAll(l, a); } catch (JSONException ignored) { }
+        l.sort((x, y) -> extraNum(x) - extraNum(y));
+        return l;
+    }
+    synchronized void extra(int t, File f) { if (h != 0) Native.extra(h, t, extraNum(f), f.getPath(), extraMono(f)); }
 
     // ------------------------------------------------ Pulisci: tratti puliti accanto alla registrazione, "t0.flac.p<numero>_<inizio>"
     private final java.util.Map<Integer, File> made = new java.util.concurrent.ConcurrentHashMap<>();      // strumenti MIDI rifatti qui
@@ -81,7 +94,7 @@ final class Player {
     float[] hum(int t) { return h != 0 ? Native.hum(h, t) : new float[0]; }
     /** suono e cassa si preparano fuori dal motore: la musica non si ferma */
     String amp(String who, int at, String nam, String ir, boolean full) { long r = Native.makeAmp(nam, ir, full, rate); String n = Native.ampNote(r); android.util.Log.i("palcomix-ampli", who + " " + at + " " + n); synchronized (this) { Native.giveAmp(h, r, who, at); } return n; }
-    String bounce(String out, long a, long b, int kbps, boolean norm, Native.Step cb) { stop(); return Native.bounce(h, out, rate, a, b, kbps, norm, cb); }
+    String bounce(String out, long a, long b, int kbps, boolean norm, int stem, Native.Step cb) { stop(); return Native.bounce(h, out, rate, a, b, kbps, norm, stem, cb); }
     boolean isPlaying() { return playing; }
     float cpu() { return playing ? cpu : 0; }
 

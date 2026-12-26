@@ -27,18 +27,18 @@ static bool isMidiFx (const PluginSlot& s) { return isPlugin (s, OurMidi::ids[0]
 static Live liveOf (const Track& t, bool noAnti)
 {
     Live v;
-    if (t.eq.enabled && t.eq.style != 1) v.from = t.eq.position;
     for (int s = 0; s < kSlots; ++s)
     {
         auto& ps = t.plugins[(size_t) s];
         if (ps.activeId().isNotEmpty() && ! ps.bypass && ! ps.disabled && ! isOurs (ps) && ! isMidiFx (ps) && ! (noAnti && AndroidWorker::isAntiFeedback (ps))) v.from = jmax (v.from, s + 1);
     }
-    v.eq = t.eq.enabled && t.eq.style == 1 && t.eq.position >= v.from;
+    v.eq = t.eq.enabled && t.eq.position >= v.from;          // semplice o avanzato, nell'app sono uguali
     for (int s = v.from; s < kSlots; ++s) v.wide = v.wide || (isOurs (t.plugins[(size_t) s]) && ! t.plugins[(size_t) s].disabled);
-    v.all = t.fx && v.from == 0 && ! (t.eq.enabled && t.eq.style != 1);
+    v.all = t.fx && v.from == 0;
     v.wide = t.wide.active() && (v.wide || v.all);          // la larghezza viene dopo gli effetti: se loro restano vivi, anche lei
     return v;
 }
+int AndroidWorker::liveFrom (const Track& t, bool noAnti) { return liveOf (t, noAnti).from; }
 static bool liveFx (const Project& p, int id, bool noAnti) { for (auto& t : p.tracks) if (t.fx && t.fxId == id) return liveOf (t, noAnti).all; return false; }
 // traccia suonata dal nostro Lettore SF2: nell'app viaggiano anche le note e il file, e il suono si puo cambiare. -1 = no
 #if PALCO_STUDIO_FREE
@@ -89,6 +89,12 @@ static Array<var> chainOf (AudioEngine& e, const Track& t, int index, const Live
         {
             auto* o = new DynamicObject();
             o->setProperty ("k", "eq"); o->setProperty ("on", 1); o->setProperty ("lo", t.eq.lowDb); o->setProperty ("mi", t.eq.midDb); o->setProperty ("hi", t.eq.highDb); o->setProperty ("mf", t.eq.midFreq);
+            if (t.eq.style != 1)
+            {
+                Array<var> b;
+                for (auto& k : t.eq.bands) { auto* q = new DynamicObject(); q->setProperty ("on", k.on ? 1 : 0); q->setProperty ("t", k.type); q->setProperty ("f", k.freq); q->setProperty ("g", k.gainDb); q->setProperty ("q", k.q); q->setProperty ("s", k.slope); b.add (var (q)); }
+                o->setProperty ("adv", 1); o->setProperty ("b", b);
+            }
             a.add (var (o));
         }
         if (s == kSlots) break;
@@ -322,7 +328,8 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
         jf.add (var (o));
     }
     auto* j = new DynamicObject();
-    j->setProperty ("palco", chains ? 2 : 1);                  // 2: serve l'app V2
+    bool points = false; for (size_t i = 0; i < N; ++i) points = points || (live[i].eq && project.tracks[i].eq.style != 1 && (project.tracks[i].fx || info[i] != nullptr));
+    j->setProperty ("palco", points ? 3 : chains ? 2 : 1);     // 2: serve l'app V2. 3: EQ avanzato, serve la V9
     j->setProperty ("id", Uuid().toString());
     j->setProperty ("titolo", opt.title);
     j->setProperty ("progetto", project.name);
@@ -334,6 +341,8 @@ bool AndroidWorker::run (std::function<void (double, String)> progress, std::fun
     j->setProperty ("bpm", project.bpm);
     j->setProperty ("battuta", String (project.sigNum) + "/" + String (project.sigDen));
     j->setProperty ("master", project.masterDb);
+    if (project.masterWide.active()) { auto* w = new DynamicObject(); w->setProperty ("width", project.masterWide.width * 100.0f); w->setProperty ("apri", project.masterWide.spread); w->setProperty ("bass", project.masterWide.bassMono ? 1 : 0); w->setProperty ("freq", project.masterWide.bassFreq); j->setProperty ("larghezza", var (w)); }
+    j->setProperty ("griglia", project.gridDiv);
     Array<var> mk;
     for (auto& m : project.markers)
         if (m.pos >= opt.start && m.pos < opt.end) { auto* o = new DynamicObject(); o->setProperty ("nome", m.name); o->setProperty ("pos", (int64) (m.pos - opt.start)); mk.add (var (o)); }

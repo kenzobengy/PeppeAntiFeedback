@@ -27,6 +27,7 @@ public:
 
     static bool hasSound (const Project&, const Track&, juce::int64 a, juce::int64 b);
     static bool isAntiFeedback (const PluginSlot&);
+    static int liveFrom (const Track&, bool noAntiFeedback);                // primo posto della catena che nell'app resta regolabile
     static juce::int64 estimate (const Project&, const AndroidOptions&);    // byte, circa
 private:
     AudioEngine& engine;

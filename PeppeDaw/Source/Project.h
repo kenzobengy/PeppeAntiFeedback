@@ -16,6 +16,7 @@ struct Clip
     juce::int64 length = 0;      // durata in campioni
     juce::int64 offset = 0;      // punto di partenza dentro il file (dopo un taglio)
     juce::int64 fadeIn = 0, fadeOut = 0;
+    float gainDb = 0.0f;         // volume di questa sola registrazione, prima dei plugin
     bool midi = false;
     juce::int64 end() const { return start + length; }
 

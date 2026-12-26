@@ -277,7 +277,7 @@ void CleanPanel::create (bool newTrack)
     auto c = std::make_shared<TrackCleaner> (*cleaner);
     if (only.getToggleState()) { c->onlyFrom = selA; c->onlyTo = selB; }
     // nella stessa traccia le dissolvenze le fa gia il programma
-    if (! newTrack) for (auto& k : c->target.clips) k.fadeIn = k.fadeOut = 0;
+    if (! newTrack) for (auto& k : c->target.clips) { k.fadeIn = k.fadeOut = 0; k.gainDb = 0.0f; }
     auto sp = view;
     const int tr = track;
     const auto name = trackName;
